@@ -46,6 +46,8 @@ export interface TraitScore {
   confidence: number
   reason: string
   meaning: string
+  /** A filter the search applied: met by every result, written from a template, never LLM-scored. */
+  hard: boolean
 }
 
 export interface Position {
@@ -138,6 +140,9 @@ export interface Trait {
   value: string
   temporal: string
   meaning: string
+  /** A filter shown as a trait (a hard trait); `keys` are the filters it stands for. */
+  hard?: boolean
+  keys?: string[]
 }
 
 export interface Pond {
