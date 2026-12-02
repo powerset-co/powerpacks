@@ -512,6 +512,63 @@ def accounts_refresh_prompt(app: App) -> None:
         app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
 
 
+# Answers Accounts as if Gmail held two mailboxes, one signed in and one whose sign-in expired, and
+# answers Reconnect and Remove without reaching Google or msgvault: Remove drops the mailbox from
+# later reads. `window.__qaPosts` records what was sent. A page reload drops it.
+FAKE_MAILBOXES = """(() => {
+  if (!window.__qaFetch) window.__qaFetch = window.fetch;
+  window.__qaPosts = [];
+  const removed = new Set();
+  const json = (body) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+  const mailbox = (name, health, note) => ({ source: 'gmail', name, health, note, messages: 1572, contacts: 40,
+    latest_message_at: new Date().toISOString(), last_sync_at: new Date().toISOString() });
+  window.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.startsWith('/accounts/api/reconnect') || url.startsWith('/accounts/api/remove')) {
+      const email = new URLSearchParams(String(init?.body ?? '')).get('email');
+      window.__qaPosts.push(`${url.split('/').pop()} ${email}`);
+      if (url.startsWith('/accounts/api/remove')) removed.add(email);
+      return json({ status: 'started' });
+    }
+    if (!url.startsWith('/accounts/api/accounts')) return window.__qaFetch(input, init);
+    // The other sources as the page server reads them, or none where it can't (no Messages store).
+    const body = await window.__qaFetch(input, init).then((r) => r.json())
+      .catch(() => ({ accounts: [], jobs: {}, scheduled: null }));
+    const gmail = [mailbox('casey@example.com', 'ok', 'Up to date'),
+                   mailbox('casey@oldjob.example.com', 'error', 'Sign-in expired')].filter((m) => !removed.has(m.name));
+    return json({ ...body, accounts: [...gmail, ...body.accounts.filter((a) => a.source !== 'gmail')] });
+  };
+  return true;
+})()"""
+EXPIRED = "[...document.querySelectorAll('[data-account=gmail]')].find((m) => m.textContent.includes('casey@oldjob.example.com'))"
+
+
+def accounts_gmail_remove(app: App) -> None:
+    """Gmail on Accounts reconnects an expired mailbox in place (it only pointed to Scheduled
+    tasks) and removes any mailbox, so one that can never sign in again (an old job's) can go.
+    Simulated through Accounts' own routes, so nothing reaches Google or the archive."""
+    try:
+        app.go("/people", {"css": "main"}, PAGE)
+        app.js(FAKE_MAILBOXES)
+        app.go("/accounts", {"text": "Gmail", "exact": True}, PAGE)
+        app.click({"text": "Gmail", "exact": True})
+        app.wait_for(f"!!{EXPIRED}", PAGE, "both mailboxes show")
+        if app.shows({"text": "Reconnect in Scheduled tasks"}):
+            raise Failed("an expired mailbox still sends the person to Scheduled tasks")
+        buttons = "[...document.querySelectorAll('[data-account=gmail] button')].map((b) => b.textContent.trim())"
+        if app.js(buttons) != ["Remove", "Reconnect", "Remove"]:
+            raise Failed(f"Gmail's buttons read {app.js(buttons)}, not Remove; Reconnect and Remove on the expired one")
+        app.picture("accounts-gmail-remove")
+        app.click({"css": "[data-account=gmail]:last-of-type button", "text": "Reconnect"})
+        app.wait_for("window.__qaPosts.includes('reconnect casey@oldjob.example.com')", CLICK, "Reconnect starts the sign-in")
+        app.click({"css": "[data-account=gmail]:last-of-type button", "text": "Remove"})
+        app.wait_for(f"!{EXPIRED}", WRITE, "the removed mailbox goes from the list")
+        if not app.js("document.body.textContent.includes('casey@example.com')"):
+            raise Failed("removing one mailbox dropped the other")
+    finally:
+        app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
+
+
 ACCESS = "[...document.querySelectorAll('form button[aria-pressed]')].find((b) => /^(Full Access|Ask First)$/.test(b.getAttribute('aria-label')))"
 
 
@@ -553,6 +610,7 @@ SCENARIOS = {
     "search-switch-fast": search_switch_fast,
     "refresh-toggle": refresh_toggle,
     "accounts-refresh-prompt": accounts_refresh_prompt,
+    "accounts-gmail-remove": accounts_gmail_remove,
     "chat-access-pill": chat_access_pill,
 }
 

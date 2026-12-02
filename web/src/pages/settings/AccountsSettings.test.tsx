@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { afterEach, expect, it, vi } from "vitest"
 import type { AccountsPayload } from "@/types/accounts"
 import { AccountsSettings } from "./AccountsSettings"
 
-const api = vi.hoisted(() => ({ fetchAccounts: vi.fn() }))
+const api = vi.hoisted(() => ({ fetchAccounts: vi.fn(), reconnectGmail: vi.fn(), removeGmail: vi.fn() }))
 vi.mock("@/lib/api/accounts", () => api)
 vi.mock("@/lib/desktop", () => ({ isDesktop: () => false }))
 afterEach(() => {
@@ -59,19 +59,27 @@ it("shows loading placeholders, then expandable account data", async () => {
   fireEvent.click(title)
   expect(details.open).toBe(false)
 })
-it("keeps each Gmail mailbox and sends an expired one to Scheduled tasks to reconnect", async () => {
+it("keeps each Gmail mailbox, reconnects an expired one in place, and removes any", async () => {
   api.fetchAccounts.mockResolvedValue({
     ...PAYLOAD,
     accounts: [PAYLOAD.accounts[0], { ...PAYLOAD.accounts[0], name: "jordan@example.com", health: "error" }],
   })
+  api.reconnectGmail.mockResolvedValue(undefined)
+  api.removeGmail.mockResolvedValue(undefined)
   mount()
   fireEvent.click(await screen.findByText("Gmail"))
   expect(screen.getByText("casey@example.com")).toBeTruthy()
   expect(screen.getByText("jordan@example.com")).toBeTruthy()
-  expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull()
-  expect(screen.getByRole("link", { name: "Reconnect in Scheduled tasks" }).getAttribute("href")).toBe(
-    "/tasks",
-  )
+  expect(screen.queryByRole("link", { name: /Scheduled tasks/ })).toBeNull()
+  // Only the expired mailbox offers Reconnect; every mailbox offers Remove.
+  expect(screen.getAllByRole("button", { name: "Reconnect" })).toHaveLength(1)
+  expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(2)
+  fireEvent.click(screen.getByRole("button", { name: "Reconnect" }))
+  expect(api.reconnectGmail).toHaveBeenCalledWith("jordan@example.com")
+  const jordan = screen.getByText("jordan@example.com").closest("[data-account]")
+  if (!(jordan instanceof HTMLElement)) throw new Error("Expected the expired mailbox")
+  fireEvent.click(within(jordan).getByRole("button", { name: "Remove" }))
+  expect(api.removeGmail).toHaveBeenCalledWith("jordan@example.com")
 })
 it("never syncs from a card, and shows a running sync's step", async () => {
   const account = {

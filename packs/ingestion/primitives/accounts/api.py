@@ -15,6 +15,9 @@ POST /accounts/api/sync       source=imessage|whatsapp, or source=gmail&email=<a
                               sync that one card
 POST /accounts/api/reconnect  email=<gmail>: open msgvault's Google sign-in, then sync
                               that account as soon as the sign-in lands
+POST /accounts/api/remove     email=<gmail>: stop listing, signing in and syncing that mailbox;
+                              its mail stays in msgvault and still counts for contacts. Signing
+                              it in again (Add a mailbox) brings it back.
 
 One user, one process. Jobs live in memory, keyed by card, so a reloaded page still
 sees a running sync (a server restart forgets it; msgvault resumes on the next sync).
@@ -25,6 +28,7 @@ Starting a job that is already running is a no-op. The sync functions take turns
 refresh_sources' lock file (shared with the scheduled run); a Reconnect waits for the
 browser sign-in before that, so an abandoned sign-in never blocks other syncs. 
 Changelog:
+  2026-12-02: POST remove, so a mailbox that can never sign in again (an old job's) can go.
   2026-11-12: a mailbox msgvault gains after the check shows on the next read; it used to wait out the
       TTL (Add a mailbox on Accounts showed nothing until a reload minutes later).
   2026-11-04: signed-in takes ?sources=; both routes share one Gmail check (token change, job end, TTL).
@@ -64,6 +68,7 @@ from packs.ingestion.primitives.refresh.refresh_sources import (
 )
 from packs.ingestion.primitives.refresh.daily import read_settings
 from packs.ingestion.primitives.setup.automations.accounts import add_account
+from packs.ingestion.primitives.setup.automations.msgvault_home import set_mailbox_removed
 from packs.ingestion.primitives.setup.automations.chrome_profiles import chrome_profiles, copied_from, use_chrome_profile
 
 ACCOUNTS_PATH = "/accounts/api/accounts"
@@ -72,6 +77,7 @@ CHROME_PROFILES_PATH = "/accounts/api/chrome-profiles"
 CHROME_PROFILE_PATH = "/accounts/api/chrome-profile"
 SYNC_PATH = "/accounts/api/sync"
 RECONNECT_PATH = "/accounts/api/reconnect"
+REMOVE_PATH = "/accounts/api/remove"
 
 MESSAGE_SYNCS: dict[str, Callable[[], SourceResult]] = {"imessage": sync_imessage, "whatsapp": sync_whatsapp}
 
@@ -137,7 +143,7 @@ class AccountsApi:
         return settings.summary() if settings.enabled else None
 
     def post(self, handler: BaseHTTPRequestHandler, parsed: urllib.parse.ParseResult) -> bool:
-        if parsed.path not in (SYNC_PATH, RECONNECT_PATH, CHROME_PROFILE_PATH):
+        if parsed.path not in (SYNC_PATH, RECONNECT_PATH, REMOVE_PATH, CHROME_PROFILE_PATH):
             return False
         length = int(handler.headers.get("Content-Length") or 0)
         form = {key: values[0] for key, values in urllib.parse.parse_qs(handler.rfile.read(length).decode()).items()}
@@ -145,6 +151,11 @@ class AccountsApi:
         if parsed.path == CHROME_PROFILE_PATH:
             use_chrome_profile(form["folder"])
             _send_json(handler, {"status": "copied"})
+            return True
+        if parsed.path == REMOVE_PATH and email:
+            set_mailbox_removed(MSGVAULT_HOME, email, True)
+            self.jobs.pop(email, None)
+            _send_json(handler, {"status": "removed"})
             return True
         if parsed.path == SYNC_PATH and source in MESSAGE_SYNCS:
             self._start(source, lambda: self._sync(source, lambda: [MESSAGE_SYNCS[source]()]))

@@ -12,6 +12,8 @@ account — and `CHECK_BUCKETS` says which payload lists each verdict lands in.
 nested dict.
 
 Changelog:
+  2026-12-02: `stored_mailboxes` leaves out the mailboxes removed on Accounts; a sign-in that
+    lands for one brings it back.
   2026-11-04: `check_account` asks Google about the saved token (gmail_token.py) and
     `stored_mailboxes` reads msgvault's `sources` table read-only: neither runs msgvault,
     which opens and migrates the whole archive per command and timed out on large ones
@@ -63,7 +65,9 @@ from packs.ingestion.primitives.setup.automations.msgvault_home import (  # noqa
     db_path,
     load_setup_state,
     parse_client_secret_paths,
+    removed_mailboxes,
     run_msgvault,
+    set_mailbox_removed,
     validate_client_secret,
 )
 from packs.ingestion.primitives.setup.automations.shell import (  # noqa: E402
@@ -282,6 +286,7 @@ def add_account(home: Path, email: str, app_name: str, *, headless: bool, force:
         result = oauth_browser.authorize_account(home, email, app_name, force=force, on_progress=on_progress)
         if result["status"] == "ok":
             progress("msgvault account authorized.")
+            set_mailbox_removed(home, email, False)
         return {**result, "email": email, "oauth_app": app_name or "default"}
     cmd = ["msgvault", "--home", str(home), "add-account", email, "--headless"]
     if force:
@@ -319,7 +324,7 @@ def stored_accounts(home: Path) -> tuple[list[dict[str, Any]], str]:
 
 
 def stored_mailboxes(home: Path) -> tuple[str, ...]:
-    """The Gmail addresses msgvault holds, lower-cased and sorted: its `sources` rows, read
+    """The Gmail addresses msgvault holds and Accounts didn't remove, lower-cased and sorted: its `sources` rows, read
     read-only. `list-accounts` answers the same but opens and migrates the whole archive first,
     which takes longer than its timeout on a large one, and then no mailbox showed at all. A
     database msgvault opened but never added an account to has no `sources` table: no mailboxes."""
@@ -335,7 +340,8 @@ def stored_mailboxes(home: Path) -> tuple[str, ...]:
         accounts, _ = stored_accounts(home)
         rows = [(account.get("email") or account.get("identifier"),) for account in accounts
                 if str(account.get("type") or account.get("source_type") or "gmail").lower() == "gmail"]
-    return tuple(sorted({str(identifier or "").strip().lower() for (identifier,) in rows} - {""}))
+    removed = removed_mailboxes(home)
+    return tuple(sorted({str(identifier or "").strip().lower() for (identifier,) in rows} - {""} - removed))
 
 
 def status_payload(home: Path) -> dict[str, Any]:
