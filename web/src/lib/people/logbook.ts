@@ -8,21 +8,24 @@ import { sentence } from "./copy"
 
 /** Nested under /people so the People list stays mounted behind the reader. */
 export const LOGBOOK_PATH = "/people/logbook"
+/** The Logbook page's list, and the reader nested under it the same way. */
+export const LOGBOOK_LIST_PATH = "/logbook"
+export const LOGBOOK_READ_PATH = "/logbook/read"
 const ENTRY_PARAM = "entry"
 
-/** The reader over these saved entries; none reads every saved entry. */
-export function readerHref(slugs: readonly string[]): string {
+/** The reader at `path` over these saved entries; none reads every saved entry. */
+export function readerHref(slugs: readonly string[], path: string = LOGBOOK_PATH): string {
   const query = new URLSearchParams(slugs.map((slug) => [ENTRY_PARAM, slug])).toString()
-  return query ? `${LOGBOOK_PATH}?${query}` : LOGBOOK_PATH
+  return query ? `${path}?${query}` : path
 }
 
-/** The history state a reader opened from People carries: Back returns there. */
+/** The history state a reader opened from the list it covers carries: Back returns there. */
 export interface ReaderState {
-  fromPeople: boolean
+  fromList: boolean
 }
 
-export function openedFromPeople(state: unknown): boolean {
-  return isRecord(state) && state.fromPeople === true
+export function openedFromList(state: unknown): boolean {
+  return isRecord(state) && state.fromList === true
 }
 
 export function readerScope(params: URLSearchParams): string[] {

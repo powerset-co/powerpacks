@@ -21,7 +21,7 @@ import {
   TasksIcon,
   TeamIcon,
 } from "./icons/nav"
-import { HiveIcon } from "./icons/actions"
+import { BookIcon, HiveIcon } from "./icons/actions"
 import { Building2, CircleUserRound } from "lucide-react"
 import { PowersetMark } from "./PowersetMark"
 import { useStoredSize } from "@/hooks/useStoredSize"
@@ -36,6 +36,7 @@ const ICONS: Record<PageKey, ComponentType<SVGProps<SVGSVGElement>>> = {
   agent: ChatIcon,
   searches: SearchesIcon,
   people: PeopleIcon,
+  logbook: BookIcon,
   companies: Building2,
   sets: HiveIcon,
   team: TeamIcon,

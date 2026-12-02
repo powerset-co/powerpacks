@@ -586,6 +586,64 @@ def chat_access_pill(app: App) -> None:
             raise Failed(f"the pill reads {label} but aria-pressed is {pressed}")
 
 
+# Answers the Logbook routes with synthetic saved logbooks, so the page and reader show the same
+# on any root. A page reload drops it.
+FAKE_LOGBOOKS = """(() => {
+  if (!window.__qaFetch) window.__qaFetch = window.fetch;
+  const json = (body) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+  const entry = (slug, name, kind, channels, messages, last_at) => ({ slug, name, kind,
+    parent_id: kind === 'person' ? slug : null, messages, channels, first_at: '2019-03-01T12:00:00Z', last_at });
+  const entries = [
+    entry('quinn-ivers', 'Quinn Ivers', 'person', ['gmail', 'imessage', 'whatsapp'], 412, '2026-12-01T12:00:00Z'),
+    entry('family', 'Family', 'group', ['imessage'], 1320, '2026-11-30T12:00:00Z'),
+    entry('jordan-bravo', 'Jordan Bravo', 'person', ['gmail', 'imessage'], 286, '2026-11-29T12:00:00Z'),
+    entry('casey-delta', 'Casey Delta', 'person', ['gmail', 'whatsapp'], 143, '2026-11-24T12:00:00Z'),
+  ];
+  window.fetch = async (input, init) => {
+    const url = new URL(String(input), location.origin);
+    if (url.pathname === '/api/people/logbook/entries') return json({ entries });
+    if (url.pathname === '/api/people/logbook/entry') {
+      const found = entries.find((e) => e.slug === url.searchParams.get('slug'));
+      const path = `${found.slug}/gmail/coffee.md`;
+      return json({ ...found, conversations: [{ path, channel: 'gmail', kind: 'thread', title: 'Coffee next week?',
+        messages: 2, first_at: found.last_at, last_at: found.last_at }] });
+    }
+    if (url.pathname === '/api/people/logbook/conversation') {
+      return json({ participants: null, messages: [
+        { at: '2026-11-20 09:12', sender: 'Jordan Bravo', text: 'Are you around next week?' },
+        { at: '2026-11-20 09:40', sender: 'me', text: 'Tuesday works. Lunch?' }] });
+    }
+    return window.__qaFetch(input, init);
+  };
+  return true;
+})()"""
+LOGBOOK_ROW = {"css": "[data-logbook-row='jordan-bravo']"}
+
+
+def logbook_open(app: App) -> None:
+    """Logbook in the side nav lists the saved logbooks; a row opens the reader on that person,
+    and Back returns to the list with its search as it was."""
+    try:
+        # From a page that reads no logbook, so no real read is in flight when the fake goes in.
+        app.go("/tasks", {"css": "main"}, PAGE)
+        app.js(FAKE_LOGBOOKS)
+        app.click({"css": "[data-nav=logbook]"})
+        app.wait_for(LOGBOOK_ROW, PAGE, "the saved logbooks list")
+        app.picture("logbook-list")
+        app.click({"css": "input[aria-label='Search logbooks']"})
+        app.type("jor")
+        app.wait_for("document.querySelectorAll('[data-logbook-row]').length === 1", CLICK, "the search narrows the list")
+        app.click(LOGBOOK_ROW)
+        app.wait_for({"css": "[data-logbook] .logbook-main", "text": "Tuesday works"}, PAGE, "the reader opens on the conversation")
+        app.picture("logbook-reader")
+        app.click({"css": "[data-back]"})
+        app.wait_for(LOGBOOK_ROW, CLICK, "Back returns to the list")
+        if app.value("input[aria-label='Search logbooks']") != "jor":
+            raise Failed("Back lost the list's search")
+    finally:
+        app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
+
+
 SCENARIOS = {
     "people-open": people_open,
     "people-menus": people_menus,
@@ -612,6 +670,7 @@ SCENARIOS = {
     "accounts-refresh-prompt": accounts_refresh_prompt,
     "accounts-gmail-remove": accounts_gmail_remove,
     "chat-access-pill": chat_access_pill,
+    "logbook-open": logbook_open,
 }
 
 # Need the desktop bridge (chat runs only in the app): left out of a --browser run.
