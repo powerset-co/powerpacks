@@ -622,7 +622,7 @@ LOGBOOK_ROW = {"css": "[data-logbook-row='jordan-bravo']"}
 
 def logbook_open(app: App) -> None:
     """Logbook in the side nav lists the saved logbooks; a row opens the reader on that person,
-    and Back returns to the list with its search as it was."""
+    Back returns to the list with its search as it was, and Add opens a name search."""
     try:
         # From a page that reads no logbook, so no real read is in flight when the fake goes in.
         app.go("/tasks", {"css": "main"}, PAGE)
@@ -640,6 +640,14 @@ def logbook_open(app: App) -> None:
         app.wait_for(LOGBOOK_ROW, CLICK, "Back returns to the list")
         if app.value("input[aria-label='Search logbooks']") != "jor":
             raise Failed("Back lost the list's search")
+        app.click({"text": "Add", "exact": True})
+        app.wait_for(
+            "document.activeElement?.getAttribute('aria-label') === 'Search people by name'",
+            CLICK,
+            "Add opens the name search, ready to type",
+        )
+        app.key("Escape")
+        app.wait_for("!document.querySelector('[role=dialog]')", CLICK, "Escape closes Add")
     finally:
         app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
 

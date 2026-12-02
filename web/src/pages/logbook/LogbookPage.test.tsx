@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { DM, MESSAGES, entryDetail, logbookStatus, savedEntry } from "@/testing/logbook-fixture"
 import { LogbookReader } from "@/pages/people/logbook/LogbookReader"
+import { PAYLOAD } from "@/testing/people-fixture"
+import { pageResponse } from "@/testing/people-server"
 
 import { LogbookPage } from "./LogbookPage"
 
@@ -22,7 +24,15 @@ function respond(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { "Content-Type": "application/json" } })
 }
 
-function serve(url: string): Promise<Response> {
+// The bodies of POSTs to the build route.
+let built: unknown[] = []
+
+function serve(url: string, init?: RequestInit): Promise<Response> {
+  if (url.includes("/api/people/page")) return Promise.resolve(pageResponse(url, PAYLOAD))
+  if (init?.method === "POST") {
+    built.push(JSON.parse(typeof init.body === "string" ? init.body : ""))
+    return Promise.resolve(respond(logbookStatus({ status: "building", people: ["p3"] })))
+  }
   if (url.includes("/logbook/entries")) return Promise.resolve(respond({ entries: [CASEY, FAMILY] }))
   if (url.includes("/logbook/entry?")) return Promise.resolve(respond(entryDetail(CASEY, [DM])))
   if (url.includes("/logbook/conversation?")) {
@@ -55,6 +65,7 @@ function renderAt(path: string) {
 }
 
 beforeEach(() => {
+  built = []
   vi.stubGlobal("fetch", vi.fn(serve))
   Element.prototype.scrollTo = vi.fn()
   HTMLElement.prototype.animate = vi.fn()
@@ -116,5 +127,20 @@ describe("LogbookPage", () => {
     renderAt("/logbook/read?entry=casey-delta-p2")
     fireEvent.click(await screen.findByRole("button", { name: "Logbook" }))
     await waitFor(() => expect(at()).toBe("/logbook"))
+  })
+
+  it("Add searches People by name and builds the picked person's logbook", async () => {
+    renderAt("/logbook")
+    fireEvent.click(await screen.findByRole("button", { name: "Add" }))
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search people by name" }), {
+      target: { value: "e" },
+    })
+    // Casey already has a logbook: Open, not Add.
+    const casey = await screen.findByText("Casey Delta", { selector: "[data-add-person] span" })
+    expect(casey.closest("li")?.querySelector("button")?.textContent).toBe("Open")
+    const riley = screen.getByText("Riley Echo", { selector: "[data-add-person] span" })
+    fireEvent.click(riley.closest("li")?.querySelector("button") ?? riley)
+    await waitFor(() => expect(built).toEqual([{ people: ["p3"] }]))
+    expect(screen.queryByRole("searchbox", { name: "Search people by name" })).toBeNull()
   })
 })

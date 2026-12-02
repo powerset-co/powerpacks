@@ -30,6 +30,8 @@ import { CARD, WIDE_ONLY } from "@/pages/companies/table"
 import { useLogbook } from "@/pages/people/hooks/useLogbook"
 import type { ReaderContext } from "@/pages/people/logbook/LogbookReader"
 import { entriesQuery } from "@/pages/people/logbook/queries"
+
+import { AddLogbook } from "./AddLogbook"
 // The People page's cover: the reader over the list in one grid cell, the list kept laid out.
 import "@/pages/people/styles/page.css"
 
@@ -57,18 +59,32 @@ export function LogbookPage() {
   const navigate = useNavigate()
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const dismiss = useCallback(() => setToast(null), [])
-  // A refresh from the reader rewrites the entry it is open on; the saved reads refetch.
-  const logbook = useLogbook(setToast, () => undefined)
+  const open = useCallback(
+    (slugs: readonly string[]) => {
+      const state: ReaderState = { fromList: true }
+      void navigate(readerHref(slugs, LOGBOOK_READ_PATH), { state })
+    },
+    [navigate],
+  )
+  // A build from Add opens what it saved, as People's does; a refresh from the reader rewrites
+  // the entry already open, and the saved reads refetch.
+  const opened = useCallback(
+    (slugs: readonly string[]) => {
+      if (!reading) open(slugs)
+    },
+    [reading, open],
+  )
+  const logbook = useLogbook(setToast, opened)
   const context: ReaderContext = { ...logbook, list: pageAt(LOGBOOK_LIST_PATH) }
-  const open = (slug: string) => {
-    const state: ReaderState = { fromList: true }
-    void navigate(readerHref([slug], LOGBOOK_READ_PATH), { state })
-  }
 
   return (
     <div className="people-page" data-reading={reading || undefined}>
       <div ref={list} className="people-page-list" aria-hidden={reading || undefined}>
-        <List onOpen={open} />
+        <List
+          building={logbook.building}
+          onAdd={(id) => void logbook.build([id])}
+          onOpen={(slug) => open([slug])}
+        />
       </div>
       <Outlet context={context} />
       <Toast toast={toast} onDismiss={dismiss} className="toast leading-[1.45]" />
@@ -76,8 +92,23 @@ export function LogbookPage() {
   )
 }
 
-function List({ onOpen }: { onOpen: (slug: string) => void }) {
+function List({
+  building,
+  onAdd,
+  onOpen,
+}: {
+  building: boolean
+  onAdd: (parentId: string) => void
+  onOpen: (slug: string) => void
+}) {
   const entries = useQuery(entriesQuery)
+  const saved = useMemo(
+    () =>
+      new Map(
+        (entries.data ?? []).flatMap((entry) => (entry.parent_id ? [[entry.parent_id, entry.slug]] : [])),
+      ),
+    [entries.data],
+  )
   const [text, setText] = useState("")
   const all = useMemo(() => (entries.data ? scopedEntries(entries.data, []) : []), [entries.data])
   const needle = text.trim().toLowerCase()
@@ -139,7 +170,10 @@ function List({ onOpen }: { onOpen: (slug: string) => void }) {
   }
 
   return (
-    <Page title={LOGBOOK.title}>
+    <Page
+      title={LOGBOOK.title}
+      actions={<AddLogbook saved={saved} building={building} onAdd={onAdd} onOpen={onOpen} />}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <SearchField
           className="w-full sm:w-[300px]"
