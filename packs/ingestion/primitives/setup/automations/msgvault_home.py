@@ -11,6 +11,8 @@ init-db), OAuth-app name validation, and the deterministic
 re-guards the file's shape.
 
 Changelog:
+  2026-12-02: `removed_mailboxes` / `set_mailbox_removed`: a mailbox removed on Accounts stays in
+    the archive (its mail and contacts kept) but is no longer listed, signed in or synced.
   2026-10-05: removed `local_msg_vault_projects`; setup never adopts other visible projects.
   2026-09-23 (typed rows): the `oauth_apps` walk is now the named boundary
     `oauth_apps` / `oauth_app_record`, so `load_setup_state` and
@@ -198,6 +200,26 @@ def save_setup_state(home: Path, state: dict[str, Any]) -> None:
     current = read_state_document(home)
     current.update({key: value for key, value in state.items() if value})
     path.write_text(json.dumps(current, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def removed_mailboxes(home: Path) -> frozenset[str]:
+    """The mailboxes removed on Accounts, lower-cased."""
+    raw = read_state_document(home).get("removed_mailboxes")
+    return frozenset(str(email).strip().lower() for email in raw) if isinstance(raw, list) else frozenset()
+
+
+def set_mailbox_removed(home: Path, email: str, removed: bool) -> None:
+    """Remove a mailbox from Accounts, or bring it back (a new sign-in for it does)."""
+    email = email.strip().lower()
+    current = removed_mailboxes(home)
+    wanted = current | {email} if removed else current - {email}
+    if wanted == current:
+        return
+    path = setup_state_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document = read_state_document(home)
+    document["removed_mailboxes"] = sorted(wanted)
+    path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def save_oauth_app_state(home: Path, app_name: str, state: dict[str, Any]) -> None:

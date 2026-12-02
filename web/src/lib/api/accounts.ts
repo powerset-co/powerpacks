@@ -71,3 +71,8 @@ export function copyChromeProfile(folder: string): Promise<void> {
 export function reconnectGmail(email: string): Promise<void> {
   return post("/accounts/api/reconnect", { email }, "Couldn't start the sign-in.")
 }
+
+/** Stops listing and syncing one Gmail mailbox; its mail stays and still counts for contacts. */
+export function removeGmail(email: string): Promise<void> {
+  return post("/accounts/api/remove", { email }, "Couldn't remove that mailbox.")
+}

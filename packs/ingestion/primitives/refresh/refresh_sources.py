@@ -21,6 +21,7 @@ Sync buttons (and its automatic sync after a Gmail reconnect). Each holds
 scheduled run are different processes, and their imports rewrite the same files.
 
 Changelog:
+  2026-12-02: Gmail syncs only the mailboxes Accounts lists; a removed one's mail still feeds contacts.
   2026-09-28: created; replaces the Codex App automation of PR #365.
 """
 
@@ -52,6 +53,7 @@ from packs.ingestion.primitives.discover.messages.wacli.paths import DEFAULT_STO
 from packs.ingestion.primitives.imports.gmail.importer import GmailImport  # noqa: E402
 from packs.ingestion.primitives.imports.messages.importer import MessagesImport  # noqa: E402
 from packs.ingestion.primitives.setup.automations import accounts  # noqa: E402
+from packs.ingestion.primitives.setup.automations.msgvault_home import removed_mailboxes  # noqa: E402
 
 Outcome = Literal["refreshed", "needs_you", "failed", "not_connected"]
 
@@ -106,7 +108,10 @@ def sync_gmail(only: str | None = None) -> list[SourceResult]:
 
 
 def _sync_gmail(only: str | None) -> list[SourceResult]:
-    emails = _msgvault_emails()
+    stored = _msgvault_emails()
+    # A mailbox removed on Accounts is no longer signed in or synced; its mail still counts for contacts.
+    removed = removed_mailboxes(MSGVAULT_HOME)
+    emails = [email for email in stored if email.lower() not in removed]
     if not emails:
         return [SourceResult("gmail", "not_connected", "No Gmail account in msgvault.")]
     selected = [only] if only else emails
@@ -121,12 +126,12 @@ def _sync_gmail(only: str | None) -> list[SourceResult]:
         if check["error_accounts"]:
             return [SourceResult("gmail", "failed", "Couldn't reach Google to check sign-ins.", check["error_accounts"])]
 
-    config = resolve_discovery_inputs(account_emails=emails)
+    config = resolve_discovery_inputs(account_emails=stored)
     for email in check["healthy_accounts"]:
         synced = sync_msgvault_account(email, config.msgvault_db, config.sync_query)
         if synced["status"] == "failed":
             return [SourceResult("gmail", "failed", f"msgvault sync failed for {email}.", [email])]
-    discovered = GmailDiscovery(account_emails=emails, skip_msgvault_sync=True).run()
+    discovered = GmailDiscovery(account_emails=stored, skip_msgvault_sync=True).run()
     if discovered.status == "failed":
         return [SourceResult("gmail", "failed", "Gmail discovery failed.", emails)]
     if GmailImport().run().status == "failed":

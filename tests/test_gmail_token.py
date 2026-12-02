@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from packs.ingestion.primitives.setup.automations import accounts, gmail_token
+from packs.ingestion.primitives.setup.automations import accounts, gmail_token, msgvault_home
 
 NOW = datetime(2026, 11, 4, 12, 0, tzinfo=timezone.utc)
 CLIENT = {"installed": {"client_id": "app-1.apps.googleusercontent.com", "client_secret": "synthetic-secret"}}
@@ -118,6 +118,19 @@ class GmailTokenTest(unittest.TestCase):
         with patch.object(accounts, "run_msgvault") as msgvault:
             self.assertEqual(accounts.stored_mailboxes(self.home), ("casey@example.com", "jordan@example.com"))
         msgvault.assert_not_called()
+
+    def test_a_removed_mailbox_is_left_out_until_it_signs_in_again(self):
+        with closing(sqlite3.connect(self.home / "msgvault.db")) as conn:
+            conn.executescript("""
+                CREATE TABLE sources (id INTEGER, source_type TEXT, identifier TEXT);
+                INSERT INTO sources VALUES (1, 'gmail', 'casey@example.com'), (2, 'gmail', 'jordan@example.com');
+            """)
+            conn.commit()
+        msgvault_home.set_mailbox_removed(self.home, "Jordan@Example.com", True)
+        self.assertEqual(accounts.stored_mailboxes(self.home), ("casey@example.com",))
+        with patch.object(accounts.oauth_browser, "authorize_account", return_value={"status": "ok"}):
+            accounts.add_account(self.home, "jordan@example.com", "", headless=False, force=True)
+        self.assertEqual(accounts.stored_mailboxes(self.home), ("casey@example.com", "jordan@example.com"))
 
     def test_a_database_without_accounts_holds_no_mailboxes(self):
         with closing(sqlite3.connect(self.home / "msgvault.db")) as conn:

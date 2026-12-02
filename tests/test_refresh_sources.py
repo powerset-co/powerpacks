@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from packs.ingestion.primitives.refresh import refresh_sources
-from packs.ingestion.primitives.setup.automations import accounts
+from packs.ingestion.primitives.setup.automations import accounts, msgvault_home
 
 
 def health(*, healthy=(), expired=(), missing=(), errors=()):
@@ -107,6 +107,18 @@ class GmailRefreshAuthorizationTests(unittest.TestCase):
         authorize.assert_not_called()
         self.sync.assert_not_called()
         self.assertEqual(result[0].outcome, "needs_you")
+
+    def test_a_removed_mailbox_is_never_signed_in_or_synced_but_its_mail_still_feeds_contacts(self):
+        msgvault_home.set_mailbox_removed(self.home, "Casey@Example.com", True)
+        with patch.object(accounts, "check_accounts_payload", return_value=health(healthy=["jordan@example.com"])) as check, \
+            patch.object(accounts, "add_account") as authorize, \
+            patch.object(refresh_sources.GmailDiscovery, "__init__", return_value=None) as discovery:
+            result = refresh_sources._sync_gmail(None)
+        check.assert_called_once_with(self.home, ["jordan@example.com"])
+        authorize.assert_not_called()
+        self.sync.assert_called_once_with("jordan@example.com", self.home / "archive.db", "after:2025/01/01")
+        discovery.assert_called_once_with(account_emails=["casey@example.com", "jordan@example.com"], skip_msgvault_sync=True)
+        self.assertEqual([item.outcome for item in result], ["refreshed"])
 
     def test_empty_vault_does_not_probe_or_authorize(self):
         with patch.object(refresh_sources, "_msgvault_emails", return_value=[]), \

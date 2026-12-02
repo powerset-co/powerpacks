@@ -1,12 +1,13 @@
-import { useQuery } from "@tanstack/react-query"
-import { type ReactNode } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { type ReactNode, useState } from "react"
 import { Link } from "react-router-dom"
 import { TriangleAlert } from "lucide-react"
 
 import { EmptyState, CHANNEL_ICON, Spinner } from "@/components/shared"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { fetchAccounts } from "@/lib/api/accounts"
+import { fetchAccounts, reconnectGmail, removeGmail } from "@/lib/api/accounts"
 import { errorText } from "@/lib/api/http"
 import { CHANNELS } from "@/lib/channels"
 import { ago, stamp } from "@/lib/copy"
@@ -179,16 +180,12 @@ function AccountDetails({ account, job }: AccountDetailsProps) {
   )
 }
 
-/** What a card asks of the person: an expired Gmail sign-in points to Scheduled tasks, which
- *  reconnects it; a stale LinkedIn export to LinkedIn's download. Syncing is Scheduled tasks'
- *  (Refresh now and the daily run), so no card syncs on its own. */
+/** What a card asks of the person: a Gmail mailbox reconnects (when its sign-in expired) or is
+ *  removed right here; a stale LinkedIn export goes to LinkedIn's download. Syncing is Scheduled
+ *  tasks' (Refresh now and the daily run), so no card syncs on its own. */
 function CardAction({ account }: { account: Account }) {
-  if (account.source === "gmail" && account.health === "error")
-    return (
-      <Link to="/tasks" className="text-xs text-primary no-underline hover:underline">
-        Reconnect in Scheduled tasks
-      </Link>
-    )
+  if (account.source === "gmail")
+    return <MailboxActions email={account.name} expired={account.health === "error"} />
   if (account.source !== "linkedin" || account.health !== "warning") return null
   return (
     <a
@@ -199,6 +196,36 @@ function CardAction({ account }: { account: Account }) {
     >
       Download from LinkedIn
     </a>
+  )
+}
+
+/** Reconnect opens Google's sign-in and syncs once it lands; Remove stops listing and syncing the
+ *  mailbox (one that can never sign in again, like an old job's). Its mail stays on this Mac. */
+function MailboxActions({ email, expired }: { email: string; expired: boolean }) {
+  const client = useQueryClient()
+  const [error, setError] = useState<string | null>(null)
+  const act = (action: (email: string) => Promise<void>) => {
+    setError(null)
+    action(email)
+      .catch((caught: unknown) => setError(errorText(caught)))
+      .finally(() => void client.invalidateQueries({ queryKey: ["accounts"] }))
+  }
+  return (
+    <>
+      {expired && (
+        <Button size="sm" variant="bad" onClick={() => act(reconnectGmail)}>
+          Reconnect
+        </Button>
+      )}
+      <Button size="sm" variant="ghost" onClick={() => act(removeGmail)}>
+        Remove
+      </Button>
+      {error && (
+        <span role="alert" className="text-bad">
+          {error}
+        </span>
+      )}
+    </>
   )
 }
 

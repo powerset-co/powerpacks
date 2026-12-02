@@ -175,6 +175,17 @@ class AccountsJobsTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+    def test_remove_stops_listing_a_mailbox_and_drops_its_job(self):
+        api = AccountsApi()
+        api.jobs["jordan@example.com"] = Job("failed", "Sign-in didn't finish. Try Reconnect again.")
+        body = b"email=jordan%40example.com"
+        handler = Mock(wfile=io.BytesIO(), rfile=io.BytesIO(body), headers={"Content-Length": str(len(body))})
+        with patch.object(api_module, "set_mailbox_removed") as remove:
+            self.assertTrue(api.post(handler, urlparse("/accounts/api/remove")))
+        remove.assert_called_once_with(api_module.MSGVAULT_HOME, "jordan@example.com", True)
+        self.assertNotIn("jordan@example.com", api.jobs)
+        self.assertEqual(json.loads(handler.wfile.getvalue()), {"status": "removed"})
+
 
 class SignedInTest(unittest.TestCase):
     """accounts.signed_in: each source's sign-in, read where it lives (setup and Connect share it)."""
