@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { useEffect, useRef, useState } from "react"
 
-import { Avatar, EmptyState, SearchField, SourcePills } from "@/components/shared"
+import { Avatar, EmptyState, SearchField, SourcePills, Spinner } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -18,7 +18,7 @@ import { LOGBOOK } from "@/lib/people/copy"
 // The channels a logbook is built from (logbook_sources.py): someone with none of them has nothing to save.
 const MESSAGE_CHANNELS = new Set(["gmail", "imessage", "whatsapp"])
 const SHOWN = 20
-// Open and Add, one width so the column lines up.
+// Open and Add (and the page's Add), one width so they line up and never resize.
 const ROW_BUTTON = "w-16 shrink-0"
 // Typing settles this long before the list asks again.
 const TYPING_MS = 200
@@ -121,7 +121,14 @@ export function AddLogbook({
   return (
     <Dialog open={open} onOpenChange={close}>
       <DialogTrigger asChild>
-        <Button disabled={building}>{building ? LOGBOOK.building : "Add"}</Button>
+        {/* While a build runs the button keeps its size: a spinner in place of the word. */}
+        <Button
+          className={ROW_BUTTON}
+          disabled={building}
+          aria-label={building ? LOGBOOK.building : undefined}
+        >
+          {building ? <Spinner /> : "Add"}
+        </Button>
       </DialogTrigger>
       <DialogContent
         className="w-[min(520px,calc(100%-32px))] gap-4 p-6"
