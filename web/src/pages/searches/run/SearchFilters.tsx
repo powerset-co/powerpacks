@@ -32,7 +32,7 @@ export function SearchFilters({ title, pond }: SearchFiltersProps) {
           <TraitChips traits={soft} />
           {hard.map((trait) => (
             <span key={trait.value} className={CHIP}>
-              {trait.value} <span className="text-faint">(hard)</span>
+              {trait.value}
             </span>
           ))}
         </Row>

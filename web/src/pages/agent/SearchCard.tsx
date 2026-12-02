@@ -3,7 +3,6 @@ import {
   Check,
   ChevronDown,
   Clock,
-  Filter,
   History,
   Infinity as InfinityIcon,
   Info,
@@ -591,8 +590,7 @@ function TraitChip({
   )
 }
 
-/** A hard trait: a filter the search applies, so it has no temporal to cycle and no judge scores
- *  it. × removes its filters. */
+/** A filter as a trait: the all-time trait chip without a temporal to cycle. × removes its filters. */
 function HardChip({
   trait,
   editable,
@@ -602,14 +600,19 @@ function HardChip({
   editable: boolean
   onRemove: () => void
 }) {
+  const all = TEMPORAL.all
+  if (!all) return null
+  const Icon = all.icon
   return (
     <span
-      className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-line bg-secondary px-2.5 py-1 text-xs leading-5 text-foreground"
-      title="A filter: everyone the search finds has it"
+      className={cn(
+        "group inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs leading-5",
+        all.chip,
+      )}
     >
-      <Filter className="size-3 shrink-0 opacity-70" />
+      <span className={cn("size-1.5 shrink-0 rounded-full", all.dot)} />
+      <Icon className="size-3 shrink-0 opacity-70" />
       <span className="truncate">{trait.value}</span>
-      <span className="shrink-0 text-[10px] font-medium uppercase tracking-wider opacity-60">Hard</span>
       {editable && (
         <span className="inline-flex max-w-0 items-center overflow-hidden opacity-0 transition-all duration-med group-focus-within:max-w-[20px] group-focus-within:opacity-100 group-hover:max-w-[20px] group-hover:opacity-100">
           <button type="button" aria-label={`Remove ${trait.value}`} onClick={onRemove} className={REMOVE}>

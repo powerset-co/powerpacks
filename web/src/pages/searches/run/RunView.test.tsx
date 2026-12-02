@@ -230,9 +230,9 @@ describe("RunView", () => {
     // Every other filter is a hard trait: in the words prepare wrote, or (saved without one) read
     // from its value.
     expect(filters.getByText("Based in Austin Metropolitan Area").textContent).toBe(
-      "Based in Austin Metropolitan Area (hard)",
+      "Based in Austin Metropolitan Area",
     )
-    expect(filters.getByText("Experience: 3+ years").textContent).toBe("Experience: 3+ years (hard)")
+    expect(filters.getByText("Experience: 3+ years").textContent).toBe("Experience: 3+ years")
     expect(filters.queryByText("Location")).toBeNull()
     // As the cloud app's row: each trait's share with its name and reason, nothing else. The
     // pond's own score (80%) only orders the list; the overall reasoning is the drawer's.

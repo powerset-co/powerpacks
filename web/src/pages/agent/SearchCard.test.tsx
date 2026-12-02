@@ -102,8 +102,10 @@ it("folds a card that no longer asks under its query, and opens to the traits an
   expect(screen.queryByText("Search Filters")).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "Show filters" }))
   expect(screen.getByText("VP of Finance").parentElement?.textContent).toContain("Current")
-  // Every filter but Seniority and Role Keywords shows as a hard trait, not a row.
-  expect(screen.getByText("Based in New York Metropolitan Area").parentElement?.textContent).toContain("Hard")
+  // Every filter but Seniority and Role Keywords shows as a trait chip, not a row.
+  expect(screen.getByText("Based in New York Metropolitan Area").parentElement?.textContent).toBe(
+    "Based in New York Metropolitan Area",
+  )
   expect(screen.getByText("Over 5 years of experience")).toBeTruthy()
   expect(screen.queryByText("Metro Areas:")).toBeNull()
   expect(screen.queryByText("Experience:")).toBeNull()
