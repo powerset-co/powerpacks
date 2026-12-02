@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Filter,
   History,
   Infinity as InfinityIcon,
   Info,
@@ -12,44 +13,29 @@ import {
   X,
 } from "lucide-react"
 
-import { Select } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { CheckboxScrollList } from "@/components/ui/checkbox-scroll-list"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog"
-import { Textarea } from "@/components/ui/textarea"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { AutocompleteInput, type EntityValue } from "./AutocompleteInput"
 import type { PreparedSearch, SearchTrait } from "@/lib/agent/preparedSearch"
 import { type ExpandedFilters, fromExpanded, toExpanded } from "@/lib/agent/expandedFilters"
 import { ENTITY_TYPES, SECTOR_TYPES, SENIORITY_BANDS as BAND_ITEMS } from "@/lib/agent/companyFilters"
 import {
   FIELDS,
+  FILTER_ROWS,
   KEYWORDS,
-  LEAD_KEYS,
-  ROLE_QUERY,
   TEMPORALS,
+  type FilterTrait,
   type Control,
   type Field,
   type Values,
   fieldHasValue,
   filledFields,
+  filterTraits,
   names,
-  pairText,
-  range,
-  previewShows,
   previewTitle,
-  scalar,
 } from "@/lib/agent/searchFields"
 import { runCommand, send, useAgent } from "@/lib/agent/store"
 import { useSearchScope } from "@/lib/agent/useSearchScope"
-import { body } from "@/lib/api/http"
 import { titleCase } from "@/lib/people/copy"
 import { cn } from "@/lib/utils"
 import type { FilterValue } from "@/types/searches"
@@ -65,26 +51,9 @@ const LABELS: Record<string, Record<string, string>> = {
 }
 
 // The card follows the cloud app's search screen (network-search-app PowerSearchV2): the query
-// and the set over a rule, Traits, then Search Filters with Role Query, Seniority and Role
-// Keywords first and every other filter as a titled row of chips, the estimate, and Edit Filters
-// beside Run Search.
-
-/** The location keys as their own rows, titled as the cloud app titles them. */
-const LOCATION_LABELS: Record<string, string> = {
-  cities: "Cities",
-  states: "States",
-  metro_areas: "Metro Areas",
-  macro_regions: "Regions",
-  countries: "Countries",
-  company_cities: "Company Cities",
-  company_states: "Company States",
-  company_metro_areas: "Company Metro Areas",
-  company_macro_regions: "Company Regions",
-  company_countries: "Company Countries",
-}
-
-/** The cloud app's order for the location rows. */
-const LOCATION_ORDER = Object.keys(LOCATION_LABELS)
+// and the set over a rule, Traits (the LLM's soft ones, then every filter as a hard trait), then
+// Search Filters with Seniority and Role Keywords only, the estimate, and Edit Filters (which edits
+// every filter) beside Run Search.
 
 /** A list row shows its first ten names, then "+ N hidden", as the cloud app's does. */
 const SHOWN_NAMES = 10
@@ -105,10 +74,6 @@ const BADGE_ACTION =
   "inline-flex cursor-pointer items-center gap-1 rounded-full border border-line bg-transparent px-2.5 py-0.5 text-xs font-semibold leading-5 text-foreground transition-colors duration-fast ease-out hover:bg-secondary"
 const ADD_FIELD =
   "w-full rounded-[var(--radius-s)] border border-line bg-transparent px-2 py-1.5 text-[13px] text-foreground outline-none placeholder:text-faint focus:border-primary focus-visible:outline-none"
-const FIELD =
-  "rounded-[var(--radius-s)] border border-line bg-transparent px-2 py-1 text-[12px] text-foreground outline-none focus:border-primary focus-visible:outline-none"
-// A select at the chip's size: the shared Select's trigger in the FIELD style.
-const PICKER = cn(FIELD, "h-auto gap-1 border-line pr-1.5 text-muted-foreground")
 const REMOVE =
   "inline-grid size-4 shrink-0 cursor-pointer place-items-center rounded-sm border-0 bg-transparent p-0 text-muted-foreground transition-colors duration-fast ease-out hover:text-bad"
 const TEXT_BUTTON =
@@ -123,28 +88,9 @@ function approxCount(count: number): number {
   return count
 }
 
-/** A typed number or date as the payload holds it; nothing typed removes the key. */
-function parsed(text: string, type: "number" | "date"): FilterValue | null {
-  const trimmed = text.trim()
-  if (trimmed === "") return null
-  return type === "number" ? Number(trimmed) : trimmed
-}
-
-/** Typed text as the payload holds the key: a number stays a number while the text reads as one. */
-function typedScalar(text: string, previous: FilterValue | null | undefined): FilterValue | null {
-  if (text === "") return null
-  return typeof previous === "number" && !Number.isNaN(Number(text)) ? Number(text) : text
-}
-
 function withNames(values: Values, key: string, list: string[]): Values {
   const next = new Map(values)
   next.set(key, list.length > 0 ? list : null)
-  return next
-}
-
-function withValue(values: Values, key: string, value: FilterValue | null): Values {
-  const next = new Map(values)
-  next.set(key, value)
   return next
 }
 
@@ -186,13 +132,14 @@ function modifyEdits(
     filters: {},
   }
   if (query.trim() !== search.query) body.query = query.trim()
-  if (JSON.stringify(traits) !== JSON.stringify(search.traits)) body.traits = traits
+  if (JSON.stringify(traits) !== JSON.stringify(softTraits(search.traits))) body.traits = traits
   // A changed query or trait value is a new search: the next prepare derives its own filters, so
   // the filters edited on this card do not go with it. A temporal change alone is an in-place edit
   // and travels with them.
   const values_ = (list: SearchTrait[]) => list.map((trait) => trait.value)
   const newSearch =
-    body.query !== undefined || JSON.stringify(values_(traits)) !== JSON.stringify(values_(search.traits))
+    body.query !== undefined ||
+    JSON.stringify(values_(traits)) !== JSON.stringify(values_(softTraits(search.traits)))
   if (newSearch) return body
   const prepared = preparedValues(search)
   const sent = clean(values)
@@ -203,12 +150,20 @@ function modifyEdits(
   return body
 }
 
+/**
+ * The traits the card edits: the LLM's soft ones. The hard ones are the filters, written from them
+ * on every prepare and edit, so the card shows them from the values and never sends them.
+ */
+function softTraits(traits: readonly SearchTrait[]): SearchTrait[] {
+  return traits.filter((trait) => !trait.hard)
+}
+
 /** A changed query or trait value: a new prepare, which only the agent can restate. */
 function isNewSearch(search: PreparedSearch, edits: CardEdits): boolean {
   const values = (list: SearchTrait[]) => JSON.stringify(list.map((trait) => trait.value))
   return (
     edits.query !== undefined ||
-    (edits.traits !== undefined && values(edits.traits) !== values(search.traits))
+    (edits.traits !== undefined && values(edits.traits) !== values(softTraits(search.traits)))
   )
 }
 
@@ -282,13 +237,10 @@ interface Draft {
 const NO_DRAFT: Draft = { text: "" }
 
 /** A row of the filters: its title over its chips, as the cloud app lays them out. */
-function FilterRow({ label, colon, children }: { label: string; colon?: boolean; children: ReactNode }) {
+function FilterRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <p className="m-0 text-sm font-medium text-foreground">
-        {label}
-        {colon ? ":" : null}
-      </p>
+      <p className="m-0 text-sm font-medium text-foreground">{label}</p>
       <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-2">{children}</div>
     </div>
   )
@@ -315,45 +267,6 @@ function Badge({
         </button>
       )}
     </span>
-  )
-}
-
-/** "+ Add" opening a search over the server's autocomplete: locations or roles. */
-function LookupAdd({
-  label,
-  lookup,
-  onPick,
-}: {
-  label: string
-  lookup: "locations" | "roles"
-  onPick: (item: EntityValue) => void
-}) {
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button type="button" aria-label={`Add ${label}`} className={BADGE_ACTION}>
-          <Plus className="size-3" />
-          Add
-        </button>
-      </PopoverTrigger>
-      <PopoverContent className="w-80" align="start">
-        <AutocompleteInput
-          label={`Search ${label}`}
-          placeholder={lookup === "locations" ? "Search cities, metros, states, countries…" : "Search roles…"}
-          allowCustom={false}
-          value={[]}
-          onSearch={async (query) => {
-            const response = await fetch(`/api/autocomplete/${lookup}?q=${encodeURIComponent(query)}`)
-            if (!response.ok) throw new Error(await response.text())
-            return (await body<{ suggestions: EntityValue[] }>(response)).suggestions
-          }}
-          onChange={(selected) => {
-            const item = selected[0]
-            if (item) onPick(item)
-          }}
-        />
-      </PopoverContent>
-    </Popover>
   )
 }
 
@@ -529,11 +442,10 @@ function useFoldedNames<T>(items: T[]): [T[], ReactNode] {
   ]
 }
 
-/** One field's row (or, for locations, one row per kind), edited in place while the card asks. */
+/** A filter row (Seniority, Role Keywords): its chips, edited in place while the card asks. */
 function FieldRow({
   field,
   values,
-  prepared,
   editable,
   onChange,
   draft,
@@ -541,234 +453,27 @@ function FieldRow({
 }: {
   field: Field
   values: Values
-  /** The values as prepared: a number stays a number however the field is retyped. */
-  prepared: Values
   editable: boolean
   onChange: (values: Values) => void
   draft: Draft
   onDraft: (draft: Draft) => void
 }) {
   const control: Control = field.control
-  const lead = "key" in control && LEAD_KEYS.includes(control.key)
-  const label = previewTitle(field)
-  switch (control.kind) {
-    case "chips":
-      return (
-        <FilterRow label={label} colon={!lead}>
-          <Chips
-            field={field}
-            control={control}
-            values={values}
-            editable={editable}
-            onChange={onChange}
-            draft={draft}
-            onDraft={onDraft}
-          />
-        </FilterRow>
-      )
-    case "kinds": {
-      // Each kind is its own row (Cities, Metro Areas); one Add after the last finds any kind.
-      const groups = Object.keys(control.keys)
-        .sort((a, b) => LOCATION_ORDER.indexOf(a) - LOCATION_ORDER.indexOf(b))
-        .map((key) => ({ key, items: names(values.get(key)) }))
-        .filter((group) => group.items.length > 0)
-      const add = editable ? (
-        <LookupAdd
-          label={field.label}
-          lookup="locations"
-          onPick={(item) => {
-            const kind = {
-              city: "cities",
-              state: "states",
-              country: "countries",
-              metro_area: "metro_areas",
-              macro_region: "macro_regions",
-            }[item.type ?? ""]
-            if (!kind) return
-            const key = Object.hasOwn(control.keys, kind) ? kind : `company_${kind}`
-            if (!Object.hasOwn(control.keys, key)) return
-            const list = names(values.get(key))
-            if (!list.includes(item.display_value))
-              onChange(withNames(values, key, [...list, item.display_value]))
-          }}
-        />
-      ) : null
-      if (groups.length === 0)
-        return add ? (
-          <FilterRow label={label} colon>
-            {add}
-          </FilterRow>
-        ) : null
-      return (
-        <>
-          {groups.map(({ key, items }, at) => (
-            <FilterRow key={key} label={LOCATION_LABELS[key] ?? key} colon>
-              {items.map((name, index) => (
-                <Badge
-                  key={`${name}:${index}`}
-                  label={name}
-                  onRemove={
-                    editable
-                      ? () =>
-                          onChange(
-                            withNames(
-                              values,
-                              key,
-                              items.filter((_, other) => other !== index),
-                            ),
-                          )
-                      : undefined
-                  }
-                >
-                  {name}
-                </Badge>
-              ))}
-              {at === groups.length - 1 && add}
-            </FilterRow>
-          ))}
-        </>
-      )
-    }
-    case "text": {
-      const text = scalar(values.get(control.key))
-      if (control.key === ROLE_QUERY) {
-        const paragraph = <span className="text-sm text-muted-foreground">{text}</span>
-        return (
-          <div className="flex min-w-0 flex-col gap-1">
-            <p className="m-0 text-sm font-medium text-foreground">Role Query</p>
-            {editable ? (
-              <Dialog>
-                <DialogTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Edit role query"
-                    className="group -mx-1.5 cursor-pointer rounded-[var(--radius-s)] border-0 bg-transparent px-1.5 py-1 text-left break-words transition-colors duration-fast ease-out hover:bg-secondary"
-                  >
-                    {text ? paragraph : <span className="text-sm text-faint">Describe the role…</span>}
-                    <Pencil className="ml-1.5 inline size-3 text-faint opacity-0 transition-opacity duration-fast group-hover:opacity-100" />
-                  </button>
-                </DialogTrigger>
-                <DialogContent className="sm:max-w-2xl" aria-describedby={undefined}>
-                  <DialogHeader>
-                    <DialogTitle>Role query</DialogTitle>
-                  </DialogHeader>
-                  <Textarea
-                    aria-label="Role query"
-                    value={text}
-                    onChange={(event) => onChange(withValue(values, control.key, event.target.value || null))}
-                    className="min-h-64 max-h-[60vh] resize-y"
-                  />
-                  <DialogClose asChild>
-                    <Button className="justify-self-end">Done</Button>
-                  </DialogClose>
-                </DialogContent>
-              </Dialog>
-            ) : (
-              <p className="m-0 break-words">{paragraph}</p>
-            )}
-          </div>
-        )
-      }
-      return (
-        <FilterRow label={label} colon>
-          {editable ? (
-            <input
-              aria-label={field.label}
-              value={text}
-              onChange={(event) =>
-                onChange(
-                  withValue(values, control.key, typedScalar(event.target.value, prepared.get(control.key))),
-                )
-              }
-              className={cn(FIELD, "w-full")}
-            />
-          ) : (
-            <Badge label={text}>{text}</Badge>
-          )}
-        </FilterRow>
-      )
-    }
-    case "pair": {
-      // Money reads in millions; the payload holds dollars.
-      const scale = control.scale ?? 1
-      const shown = (value: FilterValue | null | undefined) =>
-        typeof value === "number" ? String(value / scale) : scalar(value)
-      const typed = (text: string) => {
-        const value = parsed(text, control.type)
-        return typeof value === "number" ? value * scale : value
-      }
-      const [low = "", high = ""] = control.keys.map((key) => shown(values.get(key)))
-      return (
-        <FilterRow label={label} colon>
-          {editable ? (
-            control.keys.map((key, index) => (
-              <span key={key} className="inline-flex items-center gap-1.5">
-                {index === 1 && <span className="text-faint">–</span>}
-                <input
-                  aria-label={`${field.label} ${index === 0 ? "min" : "max"}`}
-                  type={control.type}
-                  placeholder={index === 0 ? "min" : "max"}
-                  value={index === 0 ? low : high}
-                  onChange={(event) => onChange(withValue(values, key, typed(event.target.value)))}
-                  className={cn(FIELD, control.type === "number" ? "w-20" : "w-36")}
-                />
-              </span>
-            ))
-          ) : (
-            <Badge label={field.label}>{pairText(control.keys[0], low, high)}</Badge>
-          )}
-        </FilterRow>
-      )
-    }
-    case "select-pair": {
-      const [low = "", high = ""] = control.keys.map((key) => scalar(values.get(key)))
-      return (
-        <FilterRow label={label} colon>
-          {editable ? (
-            control.keys.map((key, index) => (
-              <span key={key} className="inline-flex items-center gap-1.5">
-                {index === 1 && <span className="text-faint">–</span>}
-                <Select
-                  aria-label={`${field.label} ${index === 0 ? "min" : "max"}`}
-                  value={index === 0 ? low : high}
-                  onChange={(next) => onChange(withValue(values, key, next || null))}
-                  className={PICKER}
-                  options={[
-                    { value: "", label: "any" },
-                    ...control.options.map((option) => ({ value: option, label: option })),
-                  ]}
-                />
-              </span>
-            ))
-          ) : (
-            <Badge label={field.label}>{range(low, high)}</Badge>
-          )}
-        </FilterRow>
-      )
-    }
-    case "toggle": {
-      const on = values.get(control.key) === true
-      return (
-        <FilterRow label={label} colon>
-          {editable ? (
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[13px]">
-              <input
-                type="checkbox"
-                aria-label={field.label}
-                checked={on}
-                onChange={(event) =>
-                  onChange(withValue(values, control.key, event.target.checked ? true : null))
-                }
-              />
-              yes
-            </label>
-          ) : (
-            <Badge label={field.label}>{on ? "Yes" : "No"}</Badge>
-          )}
-        </FilterRow>
-      )
-    }
-  }
+  // The other filters show as hard traits; Edit Filters edits them.
+  if (control.kind !== "chips") return null
+  return (
+    <FilterRow label={previewTitle(field)}>
+      <Chips
+        field={field}
+        control={control}
+        values={values}
+        editable={editable}
+        onChange={onChange}
+        draft={draft}
+        onDraft={onDraft}
+      />
+    </FilterRow>
+  )
 }
 
 /** The cloud app's trait temporals: current in blue, past in amber, all neutral. */
@@ -886,19 +591,54 @@ function TraitChip({
   )
 }
 
-/** The traits, and while editing a dashed "+ Add" that opens a field in its place. */
+/** A hard trait: a filter the search applies, so it has no temporal to cycle and no judge scores
+ *  it. × removes its filters. */
+function HardChip({
+  trait,
+  editable,
+  onRemove,
+}: {
+  trait: FilterTrait
+  editable: boolean
+  onRemove: () => void
+}) {
+  return (
+    <span
+      className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-line bg-secondary px-2.5 py-1 text-xs leading-5 text-foreground"
+      title="A filter: everyone the search finds has it"
+    >
+      <Filter className="size-3 shrink-0 opacity-70" />
+      <span className="truncate">{trait.value}</span>
+      <span className="shrink-0 text-[10px] font-medium uppercase tracking-wider opacity-60">Hard</span>
+      {editable && (
+        <span className="inline-flex max-w-0 items-center overflow-hidden opacity-0 transition-all duration-med group-focus-within:max-w-[20px] group-focus-within:opacity-100 group-hover:max-w-[20px] group-hover:opacity-100">
+          <button type="button" aria-label={`Remove ${trait.value}`} onClick={onRemove} className={REMOVE}>
+            <X className="size-3" />
+          </button>
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** The traits, the filters as hard traits, and while editing a dashed "+ Add" that opens a field
+ *  in its place. */
 function Traits({
   traits,
+  filters,
   editable,
   typed,
   onTyped,
   onChange,
+  onRemoveFilter,
 }: {
   traits: SearchTrait[]
+  filters: FilterTrait[]
   editable: boolean
   typed: string
   onTyped: (value: string) => void
   onChange: (traits: SearchTrait[]) => void
+  onRemoveFilter: (keys: string[]) => void
 }) {
   const [adding, setAdding] = useState(false)
   const add = () => {
@@ -920,6 +660,14 @@ function Traits({
             editable={editable}
             onChange={(next) => onChange(traits.map((each, at) => (at === index ? next : each)))}
             onRemove={() => onChange(traits.filter((_, at) => at !== index))}
+          />
+        ))}
+        {filters.map((filter) => (
+          <HardChip
+            key={filter.value}
+            trait={filter}
+            editable={editable}
+            onRemove={() => onRemoveFilter(filter.keys)}
           />
         ))}
         {editable &&
@@ -1006,7 +754,7 @@ function fieldOf(key: string): Field | undefined {
 export function SearchCard({ search, actions, step }: SearchCardProps) {
   const [query, setQuery] = useState(search.query)
   const [values, setValues] = useState<Values>(() => preparedValues(search))
-  const [traits, setTraits] = useState(search.traits)
+  const [traits, setTraits] = useState(() => softTraits(search.traits))
   const [newTrait, setNewTrait] = useState("")
   // The Edit Filters modal works on a copy; Apply writes it back, Cancel drops it.
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -1020,7 +768,7 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
   const prepared = preparedValues(search)
   const shown = actions || submitted
   const shownValues = shown ? values : prepared
-  const shownTraits = shown ? traits : search.traits
+  const shownTraits = shown ? traits : softTraits(search.traits)
   const shownQuery = shown ? query : search.query
   const unfolded = actions || open
 
@@ -1081,21 +829,15 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
 
   const edits = modifyEdits(search, query, valuesWithDrafts(), traitsWithTyped())
   const dirty =
-    JSON.stringify(edits) !== JSON.stringify(modifyEdits(search, search.query, prepared, search.traits))
+    JSON.stringify(edits) !==
+    JSON.stringify(modifyEdits(search, search.query, prepared, softTraits(search.traits)))
 
   function reset() {
     setQuery(search.query)
     setValues(prepared)
     setDrafts({})
-    setTraits(search.traits)
+    setTraits(softTraits(search.traits))
     setNewTrait("")
-  }
-
-  // Every field but an id list with nothing in it (ids come from the expand step, never typed).
-  function offered(field: Field): boolean {
-    const control = field.control
-    if (control.kind === "chips" && control.readonly) return fieldHasValue(field, shownValues)
-    return true
   }
 
   // What the run needs before Run Search: a search prepared with role keywords keeps at least one
@@ -1114,7 +856,6 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
         key={field.label}
         field={field}
         values={shownValues}
-        prepared={prepared}
         editable={actions}
         onChange={setValues}
         draft={drafts[field.label] ?? NO_DRAFT}
@@ -1132,22 +873,17 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
     )
   }
 
-  // Role Query, Seniority and Role Keywords lead, as the cloud app has them; Seniority and Role
-  // Keywords stay while editing so they can be filled. The rest follow in the table's order. Read-
-  // only, a row emptied before Run Search is gone; while editing it stays, so it can be refilled.
-  const lead = LEAD_KEYS.map(fieldOf)
+  // Seniority and Role Keywords are the only filter rows; they stay while editing so they can be
+  // filled. Every other filter shows as a hard trait, and Edit Filters edits them all.
+  const lead = FILTER_ROWS.map(fieldOf)
     .filter((field): field is Field => field !== undefined)
-    .filter(
-      (field) =>
-        fieldHasValue(field, shownValues) ||
-        (actions &&
-          (fieldHasValue(field, prepared) || ("key" in field.control && field.control.key !== ROLE_QUERY))),
-    )
-  const rest = filledFields(shownValues, prepared)
-    .filter((field) => !("key" in field.control && LEAD_KEYS.includes(field.control.key)))
-    .filter(previewShows)
-    .filter(offered)
     .filter((field) => actions || fieldHasValue(field, shownValues))
+  const hard = filterTraits(search.traits, shownValues, prepared)
+  const removeFilter = (keys: string[]) => {
+    const next = new Map(values)
+    for (const key of keys) next.set(key, null)
+    setValues(next)
+  }
   const applied = [...shownValues.values()].filter(filled).length
   const estimate = search.estimate
 
@@ -1205,13 +941,15 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
 
       {unfolded && (
         <div className="mt-5 flex min-w-0 flex-col gap-6 border-t border-line pt-6">
-          {(shownTraits.length > 0 || actions) && (
+          {(shownTraits.length > 0 || hard.length > 0 || actions) && (
             <Traits
               traits={shownTraits}
+              filters={hard}
               editable={actions}
               typed={newTrait}
               onTyped={setNewTrait}
               onChange={setTraits}
+              onRemoveFilter={removeFilter}
             />
           )}
 
@@ -1225,10 +963,7 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
                 </button>
               )}
             </p>
-            <div className="flex min-w-0 flex-col gap-4">
-              {lead.map(row)}
-              {rest.map(row)}
-            </div>
+            <div className="flex min-w-0 flex-col gap-4">{lead.map(row)}</div>
             {needsFilter && !needsKeyword && (
               <p role="alert" className="m-0 mt-4 text-xs text-warn">
                 Add a filter to run this search.

@@ -269,19 +269,12 @@ def trait_lines(state: dict[str, Any]) -> str:
     role_query = expand.get("role_semantic_query")
     if role_query:
         lines.append(f"- Role search: {role_query}")
+    # Places, companies, sectors, years and ages are filters every candidate already passed
+    # (hard traits): the screen is told only what a filter cannot decide.
     for key in [
         "role_tracks",
         "seniority_bands",
-        "cities",
-        "metro_areas",
-        "company_names",
         "company_semantic_queries",
-        "sector_types",
-        "entity_types",
-        "years_experience_min",
-        "years_experience_max",
-        "age_min",
-        "age_max",
     ]:
         value = expand.get(key)
         if value not in (None, [], ""):

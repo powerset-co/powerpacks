@@ -1,8 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeAll, expect, it, vi } from "vitest"
 
-import { pick } from "@/testing/select"
-
 // The modal's scroll area watches element sizes; jsdom has no ResizeObserver.
 beforeAll(() => {
   if (!("ResizeObserver" in globalThis))
@@ -16,7 +14,7 @@ beforeAll(() => {
 })
 
 import type { PreparedSearch } from "@/lib/agent/preparedSearch"
-import { FIELDS, fieldKeys, previewFields } from "@/lib/agent/searchFields"
+import { FIELDS, fieldKeys, filterTraits } from "@/lib/agent/searchFields"
 import { isRecord } from "@/lib/utils"
 
 import { SearchCard } from "./SearchCard"
@@ -48,6 +46,21 @@ const SEARCH: PreparedSearch = {
   traits: [
     { value: "VP of Finance", temporal: "current", meaning: "role" },
     { value: "investment banking", temporal: "past", meaning: "experience" },
+    // The filters as hard traits, as prepare writes them.
+    {
+      value: "Based in New York Metropolitan Area",
+      temporal: "current",
+      meaning: "location",
+      hard: true,
+      keys: ["metro_areas"],
+    },
+    {
+      value: "Over 5 years of experience",
+      temporal: "all",
+      meaning: "experience",
+      hard: true,
+      keys: ["years_experience_min"],
+    },
   ],
   notes: [],
   blockers: [],
@@ -89,11 +102,12 @@ it("folds a card that no longer asks under its query, and opens to the traits an
   expect(screen.queryByText("Search Filters")).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "Show filters" }))
   expect(screen.getByText("VP of Finance").parentElement?.textContent).toContain("Current")
-  expect(screen.getByText("Metro Areas:")).toBeTruthy()
-  expect(screen.getByText("New York Metropolitan Area")).toBeTruthy()
+  // Every filter but Seniority and Role Keywords shows as a hard trait, not a row.
+  expect(screen.getByText("Based in New York Metropolitan Area").parentElement?.textContent).toContain("Hard")
+  expect(screen.getByText("Over 5 years of experience")).toBeTruthy()
+  expect(screen.queryByText("Metro Areas:")).toBeNull()
+  expect(screen.queryByText("Experience:")).toBeNull()
   expect(screen.getByText("Vice-President")).toBeTruthy()
-  expect(screen.getByText("Experience:")).toBeTruthy()
-  expect(screen.getByText("5+ years")).toBeTruthy()
   expect(screen.getByText("VP Finance")).toBeTruthy()
   // The canonical role ids stay in the search but off the card, as on the cloud app.
   expect(screen.queryByText("Finance Lead")).toBeNull()
@@ -129,7 +143,7 @@ it("sends a changed query and the traits as a new search, without the filters ed
   fireEvent.click(screen.getByRole("button", { name: "Remove director" }))
   fireEvent.click(screen.getByRole("button", { name: "Edit Seniority" }))
   fireEvent.click(screen.getByRole("checkbox", { name: "C-Suite" }))
-  fireEvent.change(screen.getByRole("spinbutton", { name: "Years max" }), { target: { value: "12" } })
+  fireEvent.click(screen.getByRole("button", { name: "Remove Over 5 years of experience" }))
   fireEvent.click(screen.getByRole("button", { name: "Add Keywords" }))
   const keyword = screen.getByRole("textbox", { name: "Add Keywords" })
   fireEvent.change(keyword, { target: { value: "head of finance" } })
@@ -153,8 +167,9 @@ it("sends a changed query and the traits as a new search, without the filters ed
 
 it("sends a removed filter as null and an emptied list as null", () => {
   render(<SearchCard search={SEARCH} actions={true} />)
-  fireEvent.click(screen.getByRole("button", { name: "Remove New York Metropolitan Area" }))
-  fireEvent.change(screen.getByRole("spinbutton", { name: "Years min" }), { target: { value: "" } })
+  fireEvent.click(screen.getByRole("button", { name: "Remove Based in New York Metropolitan Area" }))
+  fireEvent.click(screen.getByRole("button", { name: "Remove Over 5 years of experience" }))
+  expect(screen.queryByText("Over 5 years of experience")).toBeNull()
   execute()
   // The traits did not change, so none are sent: to the agent, traits sent mean a new search.
   expect(sent()).toEqual({ filters: { metro_areas: null, years_experience_min: null } })
@@ -172,9 +187,8 @@ it("adds a filter the search did not come with through the Edit Filters modal", 
   fireEvent.change(company, { target: { value: "Stripe" } })
   fireEvent.keyDown(company, { key: "Enter" })
   fireEvent.click(within(dialog).getByRole("button", { name: "Apply Filters" }))
-  // Applied: the card's preview layer shows the company beside the prepared rows.
-  expect(screen.getByText("Companies:")).toBeTruthy()
-  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Companies 1" }).value).toBe("Stripe")
+  // Applied: the company shows as a hard trait beside the prepared ones.
+  expect(screen.getByText("Companies: Stripe")).toBeTruthy()
   execute()
   expect(sent().filters).toEqual({ company_names: ["Stripe"] })
 })
@@ -219,47 +233,11 @@ it("drops the modal's edits on Cancel", () => {
   expect(store.send).toHaveBeenCalledWith("execute")
 })
 
-it("selects a location with its returned type", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          suggestions: [
-            { id: "Brooklyn", display_value: "Brooklyn", type: "city" },
-            { id: "New York", display_value: "New York", type: "state" },
-          ],
-        }),
-      ),
-    ),
-  )
-  render(<SearchCard search={SEARCH} actions={true} />)
-  fireEvent.click(screen.getByRole("button", { name: "Add Location" }))
-  fireEvent.change(screen.getByRole("textbox", { name: "Search Location" }), { target: { value: "New" } })
-  fireEvent.click(await screen.findByRole("button", { name: "Brooklyn city" }))
-  fireEvent.click(screen.getByRole("button", { name: "New York state" }))
-  execute()
-  expect(sent().filters.cities).toEqual(["Brooklyn"])
-  expect(sent().filters.states).toEqual(["New York"])
-  vi.unstubAllGlobals()
-})
-
 it("sends no traits for a search that came with none and still has none", () => {
   render(<SearchCard search={{ ...SEARCH, traits: [] }} actions={true} />)
   fireEvent.click(screen.getByRole("button", { name: "Remove director" }))
   execute()
   expect(sent()).toEqual({ filters: { seniority_bands: ["vice-president"] } })
-})
-
-it("sends a changed end of a select pair, the other end untouched", () => {
-  const search: PreparedSearch = {
-    ...SEARCH,
-    filters: [...SEARCH.filters, { key: "funding_stage_min", value: "seed" }],
-  }
-  render(<SearchCard search={search} actions={true} />)
-  pick("Stage max", "series_b")
-  execute()
-  expect(sent().filters).toEqual({ funding_stage_max: "series_b" })
 })
 
 it("cycles the temporal from the trait chip and edits its value behind the pencil", () => {
@@ -286,23 +264,19 @@ it("sends a temporal change with the filter edits beside it: an in-place edit, n
   })
 })
 
-it("shows money in millions and sends dollars", () => {
+it("shows money in millions", () => {
   const search: PreparedSearch = {
     ...SEARCH,
     filters: [...SEARCH.filters, { key: "funding_amount_min", value: 2_500_000 }],
   }
   render(<SearchCard search={search} actions={true} />)
-  expect(screen.getByRole<HTMLInputElement>("spinbutton", { name: "Funding ($M) min" }).value).toBe("2.5")
-  fireEvent.change(screen.getByRole("spinbutton", { name: "Funding ($M) max" }), { target: { value: "40" } })
-  execute()
-  expect(sent().filters).toEqual({ funding_amount_max: 40_000_000 })
+  // A filter without a hard trait (one Edit Filters added) reads from its value.
+  expect(screen.getByText("Funding ($M): 2.5 – any")).toBeTruthy()
 })
 
-it("drops a row emptied before Execute once the card is read-only, and offers no investors or set interactions locally", () => {
+it("drops a hard trait removed before Execute once the card is read-only, and offers no investors or set interactions locally", () => {
   const { rerender } = render(<SearchCard search={{ ...SEARCH, local: true }} actions={true} />)
-  fireEvent.change(screen.getByRole("spinbutton", { name: "Years min" }), { target: { value: "" } })
-  // Still there while editing, so it can be refilled.
-  expect(screen.getByRole("spinbutton", { name: "Years min" })).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Remove Over 5 years of experience" }))
   fireEvent.click(screen.getByRole("button", { name: "Edit Filters" }))
   const dialog = screen.getByRole("dialog", { name: "Edit Filters" })
   fireEvent.click(within(dialog).getByRole("button", { name: /^Interactions/ }))
@@ -314,7 +288,7 @@ it("drops a row emptied before Execute once the card is read-only, and offers no
   execute()
   expect(sent().filters).toEqual({ years_experience_min: null })
   rerender(<SearchCard search={{ ...SEARCH, local: true }} actions={false} />)
-  expect(screen.queryByText("Years:")).toBeNull()
+  expect(screen.queryByText("Over 5 years of experience")).toBeNull()
 })
 
 it("sends an empty traits list when every trait is removed", () => {
@@ -349,7 +323,7 @@ it("keeps the role ids it does not show", () => {
   expect(sent().filters).toEqual({ seniority_bands: ["vice-president"] })
 })
 
-it("shows a filter the table doesn't name with its value's own shape and keeps its type", () => {
+it("shows a filter the table doesn't name as a hard trait read from its value", () => {
   const search: PreparedSearch = {
     ...SEARCH,
     filters: [
@@ -360,14 +334,12 @@ it("shows a filter the table doesn't name with its value's own shape and keeps i
     ],
   }
   render(<SearchCard search={search} actions={true} />)
-  const score = screen.getByRole("textbox", { name: "Custom score min" })
-  fireEvent.change(score, { target: { value: "" } })
-  fireEvent.change(score, { target: { value: "4" } })
-  expect(screen.getByRole("checkbox", { name: "Remote ok" })).toBeTruthy()
-  fireEvent.change(screen.getByRole("textbox", { name: "Team note" }), { target: { value: "infra" } })
+  expect(screen.getByText("Custom Score Min: 3")).toBeTruthy()
+  expect(screen.getByText("Remote Ok: yes")).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Remove Team Note: platform" }))
   execute()
-  // The number stays a number; the untouched toggle is not sent.
-  expect(sent().filters).toEqual({ custom_score_min: 4, team_note: "infra" })
+  // Removing one sends only it; the others are untouched.
+  expect(sent().filters).toEqual({ team_note: null })
 })
 
 it("omits technology and customers from the field list, including saved filters", () => {
@@ -377,7 +349,7 @@ it("omits technology and customers from the field list, including saved filters"
   ])
   expect(FIELDS.flatMap(fieldKeys)).not.toContain("technology_types")
   expect(FIELDS.flatMap(fieldKeys)).not.toContain("customer_types")
-  expect(previewFields(values)).toEqual([])
+  expect(filterTraits([], values, values)).toEqual([])
 })
 
 it("omits current-only rows from the field list and hides old payload keys", () => {
@@ -388,14 +360,11 @@ it("omits current-only rows from the field list and hides old payload keys", () 
     { key: "is_current_role", value: true },
     { key: "is_current_company", value: false },
   ]
-  expect(
-    previewFields(
-      new Map([
-        ["is_current_role", true],
-        ["is_current_company", false],
-      ]),
-    ),
-  ).toEqual([])
+  const current = new Map<string, boolean>([
+    ["is_current_role", true],
+    ["is_current_company", false],
+  ])
+  expect(filterTraits([], current, current)).toEqual([])
   render(<SearchCard search={{ ...SEARCH, filters }} actions={true} />)
   expect(screen.queryByText(/Current role only|Current company only/i)).toBeNull()
   expect(screen.queryByText(/Is Current Role|Is Current Company/i)).toBeNull()
@@ -422,26 +391,6 @@ it("hides what the cloud app's preview hides, and keeps sending it", () => {
   expect(screen.queryByText("Graduation Year:")).toBeNull()
   execute()
   expect(store.send).toHaveBeenCalledWith("execute")
-})
-
-it("folds a list past ten names behind + N hidden, as the cloud app does", () => {
-  const cities = Array.from({ length: 13 }, (_, at) => `City ${at + 1}`)
-  render(
-    <SearchCard
-      search={{
-        ...SEARCH,
-        filters: [
-          { key: "cities", value: cities },
-          { key: "company_names", value: cities },
-        ],
-      }}
-      actions={false}
-    />,
-  )
-  fireEvent.click(screen.getByRole("button", { name: "Show filters" }))
-  // Companies fold; locations are their own rows and show every name.
-  fireEvent.click(screen.getByRole("button", { name: "+ 3 hidden" }))
-  expect(screen.getByRole("button", { name: "Hide" })).toBeTruthy()
 })
 
 it("resets every edit to the prepared search", () => {
@@ -558,25 +507,6 @@ it("leaves a changed query to the agent, which prepares it again", async () => {
   vi.unstubAllGlobals()
 })
 
-it("opens the full role query in a multiline editor and keeps edits", () => {
-  render(
-    <SearchCard
-      search={{
-        ...SEARCH,
-        filters: [...SEARCH.filters, { key: "semantic_query", value: "Long role description" }],
-      }}
-      actions={true}
-    />,
-  )
-  fireEvent.click(screen.getByRole("button", { name: "Edit role query" }))
-  const editor = screen.getByRole("textbox", { name: "Role query" })
-  expect(editor.tagName).toBe("TEXTAREA")
-  fireEvent.change(editor, { target: { value: "Updated role description" } })
-  fireEvent.click(screen.getByRole("button", { name: "Done" }))
-  execute()
-  expect(sent().filters.semantic_query).toBe("Updated role description")
-})
-
 it("asks for a role keyword before running a search whose keywords were all removed", () => {
   render(<SearchCard search={DIRECT} actions={true} />)
   fireEvent.click(screen.getByRole("button", { name: "Remove vp finance" }))
@@ -601,7 +531,7 @@ it("asks for a filter before running a search whose filters were all removed", (
     filters: [{ key: "metro_areas", value: ["New York Metropolitan Area"] }],
   }
   render(<SearchCard search={search} actions={true} />)
-  fireEvent.click(screen.getByRole("button", { name: "Remove New York Metropolitan Area" }))
+  fireEvent.click(screen.getByRole("button", { name: "Remove Based in New York Metropolitan Area" }))
   expect(screen.getByRole("alert").textContent).toBe("Add a filter to run this search.")
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Run Search" }).disabled).toBe(true)
 })

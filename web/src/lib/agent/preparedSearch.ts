@@ -22,6 +22,10 @@ export interface SearchTrait {
   value: string
   temporal: string
   meaning?: string
+  /** A filter shown as a trait (a hard trait): written from the filters, never LLM-scored. */
+  hard?: boolean
+  /** A hard trait's filter keys: removing the trait removes them. */
+  keys?: string[]
 }
 
 export interface PreparedSearch {
@@ -67,17 +71,23 @@ function searchFilters(...sources: unknown[]): SearchFilter[] {
   return filters
 }
 
-/** The traits that carry a value and a temporal, with the meaning when the step gave one. */
+/** The traits that carry a value and a temporal, with the meaning when the step gave one, and a
+ *  hard trait's flag and filter keys. */
 function searchTraits(value: unknown): SearchTrait[] {
   const traits: SearchTrait[] = []
   if (!Array.isArray(value)) return traits
   for (const trait of value) {
-    if (isRecord(trait) && typeof trait.value === "string" && typeof trait.temporal === "string")
-      traits.push(
-        typeof trait.meaning === "string"
-          ? { value: trait.value, temporal: trait.temporal, meaning: trait.meaning }
-          : { value: trait.value, temporal: trait.temporal },
-      )
+    if (isRecord(trait) && typeof trait.value === "string" && typeof trait.temporal === "string") {
+      const parsed: SearchTrait = { value: trait.value, temporal: trait.temporal }
+      if (typeof trait.meaning === "string") parsed.meaning = trait.meaning
+      if (trait.hard === true) {
+        parsed.hard = true
+        parsed.keys = Array.isArray(trait.keys)
+          ? trait.keys.filter((key): key is string => typeof key === "string")
+          : []
+      }
+      traits.push(parsed)
+    }
   }
   return traits
 }

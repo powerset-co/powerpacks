@@ -161,6 +161,8 @@ def api_request(env_file: Path | None, payload: dict[str, Any], *, query: str, s
     traits = []
     for item in payload.get("traits") or []:
         trait = {"value": item} if isinstance(item, str) else item
+        if trait.get("hard") is True:  # a filter the search already applies; the ranker never scores it
+            continue
         traits.append({"value": trait["value"], "temporal": trait.get("temporal") or "all",
                        "meaning": trait.get("meaning") or "general"})
     domain = bool(payload.get("has_domain_intent"))
@@ -339,7 +341,9 @@ def export_bad(env_file: Path | None, conversation_id: str, out_dir: Path, state
     write_ranking(ranking, bad)
     with gzip.open(profiles, "wt", encoding="utf-8") as handle:
         handle.writelines(json.dumps(normalize_hydrated_context(row)) + "\n" for row in person_rows(results_path))
+    expand = [step for step in state.get("steps", []) if step.get("id") == "expand_search_request"][-1:]
     rows = results_io.result_rows({"task_id": state.get("task_id"), "query": state.get("query"), "steps": [
+        *expand,  # its hard traits, written on every row
         {"id": "hydrate_people", "output": {"profiles_path": str(profiles)}},
         {"id": "llm_rerank_candidates", "output": {"ranked_candidate_ids": [row["person_id"] for row in bad],
                                                    "artifacts": {"query_results_csv": str(ranking)}}}]})

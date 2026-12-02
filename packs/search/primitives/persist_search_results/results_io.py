@@ -216,7 +216,41 @@ def compact_positions(profile: dict[str, Any]) -> tuple[str, str]:
     return "", ""
 
 
+def hard_traits(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """The search's hard traits: filters every result passed, never scored by an LLM."""
+    traits = step_output(state, "expand_search_request").get("traits") or []
+    return [trait for trait in traits if isinstance(trait, dict) and trait.get("hard") is True and trait.get("value")]
+
+
+def hard_reason(trait: dict[str, Any], profile: dict[str, Any]) -> str:
+    """A met hard trait in the person's own words where the profile has them, else the filter's."""
+    keys = set(trait.get("keys") or [])
+    if trait.get("meaning") == "location" and not any(key.startswith("company_") for key in keys) and profile.get("location"):
+        return f"Lives in {profile['location']}."
+    if keys & {"age_min", "age_max"} and profile.get("inferred_age"):
+        return f"About {profile['inferred_age']} years old."
+    return "Matched by the search's filter."
+
+
+def with_hard_scores(trait_scores: Any, hard: list[dict[str, Any]], profile: dict[str, Any]) -> Any:
+    """The judge's trait scores, then each hard trait as met (score 1), written from a template."""
+    if not hard:
+        return trait_scores
+    scores = trait_scores
+    if isinstance(scores, str):
+        try:
+            scores = json.loads(scores) if scores.strip() else {}
+        except json.JSONDecodeError:
+            scores = {}
+    scores = dict(scores) if isinstance(scores, dict) else {}
+    for trait in hard:
+        scores[trait["value"]] = {"score": 1.0, "confidence": 1.0, "reason": hard_reason(trait, profile),
+                                  "meaning": trait.get("meaning") or "general", "hard": True}
+    return json.dumps(scores)
+
+
 def result_rows(state: dict[str, Any]) -> list[dict[str, Any]]:
+    hard = hard_traits(state)
     profiles = hydrated_profiles(state)
     attribution = step_output(state, "hydrate_people").get("person_attribution") or {}
     rerank_by_id = rerank_rows(state)
@@ -243,7 +277,7 @@ def result_rows(state: dict[str, Any]) -> list[dict[str, Any]]:
             "person_id": person_id,
             "result_index": rerank.get("result_index", ""),
             "final_score": rerank.get("final_score", ""),
-            "trait_scores": rerank.get("trait_scores", ""),
+            "trait_scores": with_hard_scores(rerank.get("trait_scores", ""), hard, profile),
             "overall_reasoning": rerank.get("overall_reasoning", ""),
             "matched_position_indexes": rerank.get("matched_position_indexes", ""),
             "pre_rerank_score": rerank.get("pre_rerank_score", ""),
