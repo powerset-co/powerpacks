@@ -14,6 +14,7 @@ view's order, how many match, the tab totals and relationship counts; `ids=1` an
 GET `/api/people/rows` is every row at once, for the agent acting on a set.
 
 Changelog:
+  2026-12-03: GET /api/people/page reads the logbook catalog only when the Logbook filter is held.
   2026-11-16: the local sets routes are gone (networks upload to the cloud; sets are the Powerset API's).
   2026-11-12: the share upload routes are gone (sharing was dropped).
   2026-11-03: GET /api/people/page: the list as a SELECT over the families table, one slice at a time.
@@ -211,8 +212,12 @@ class ShareRoutes:
         if parsed.path == f"{API_PREFIX}rows":
             self._send_json(handler, people_payload(self.load()))
         elif parsed.path == f"{API_PREFIX}page":
-            logbooks = frozenset(entry.parent_id for entry in self.archive.entries() if entry.parent_id)
-            self._send_json(handler, page_payload(self.people.page(PeopleQuery.parse(query), logbooks)))
+            view = PeopleQuery.parse(query)
+            # The catalog (~55 ms on 6k people) only when the Logbook filter is held: typing in a search
+            # asks for a page on every pause.
+            logbooks = frozenset(entry.parent_id for entry in self.archive.entries() if entry.parent_id) \
+                if any(key == "logbook" for key, _ in view.filters) else frozenset()
+            self._send_json(handler, page_payload(self.people.page(view, logbooks)))
         elif parsed.path == f"{API_PREFIX}logbook":
             self._send_json(handler, self.logbook.status())
         elif parsed.path == f"{API_PREFIX}signals":
