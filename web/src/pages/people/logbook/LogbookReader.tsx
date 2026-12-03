@@ -8,11 +8,11 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { isTyping, useKeys } from "@/hooks/useKeys"
 import { toChannels } from "@/lib/channels"
 import { plural } from "@/lib/copy"
-import { HOME } from "@/lib/nav"
+import type { Page } from "@/lib/nav"
 import { LOGBOOK } from "@/lib/people/copy"
 import {
-  LOGBOOK_PATH,
-  openedFromPeople,
+  LOGBOOK_LIST_PATH,
+  openedFromList,
   readerScope,
   scopedEntries,
   type ReaderState,
@@ -27,18 +27,20 @@ import { entriesQuery, entryQuery } from "./queries"
 // Names the scope under the title; past this many it counts them instead.
 const NAMED_UP_TO = 3
 
-/** What the People page lends the reader: its one Logbook build (PeoplePage). */
+/** What the page the reader covers lends it: its one Logbook build, and the page itself
+ *  (People or Logbook), which Back returns to. */
 export interface ReaderContext {
   building: boolean
   build: (people: readonly string[]) => Promise<void>
+  list: Page
 }
 
 /**
  * /people/logbook?entry=<slug>…: the saved logbooks of those entries (every saved entry when
- * none is named), read from disk. The rail (the People rail's width, under the brand) lists
- * people, groups and their conversations; the pane reads the picked one. Back (the button,
- * Escape or the browser's) returns to People as it was; opened from anywhere else, the button
- * goes to People. A new scope starts fresh.
+ * none is named), read from disk; /logbook/read the same over the Logbook page. The rail (the
+ * People rail's width, under the brand) lists people, groups and their conversations; the pane
+ * reads the picked one. Back (the button, Escape or the browser's) returns to the page it covers
+ * as it was; opened from anywhere else, the button goes to that page. A new scope starts fresh.
  */
 export function LogbookReader() {
   const [params] = useSearchParams()
@@ -50,13 +52,13 @@ function Reader({ scope }: { scope: string[] }) {
   const location = useLocation()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
-  const { building, build } = useOutletContext<ReaderContext>()
-  const fromPeople = openedFromPeople(location.state)
-  const allState: ReaderState = { fromPeople }
+  const { building, build, list } = useOutletContext<ReaderContext>()
+  const fromList = openedFromList(location.state)
+  const allState: ReaderState = { fromList }
   const back = useCallback(() => {
-    if (fromPeople) void navigate(-1)
-    else void navigate(HOME.href)
-  }, [fromPeople, navigate])
+    if (fromList) void navigate(-1)
+    else void navigate(list.href)
+  }, [fromList, list.href, navigate])
 
   const entries = useQuery(entriesQuery)
   const shown = useMemo(() => (entries.data ? scopedEntries(entries.data, scope) : []), [entries.data, scope])
@@ -126,10 +128,11 @@ function Reader({ scope }: { scope: string[] }) {
       <aside className="logbook-rail">
         <div className="logbook-rail-head">
           <Button variant="ghost" size="sm" className="logbook-back" data-back onClick={back}>
-            {LOGBOOK.back}
+            {list.label}
           </Button>
-          {scope.length ? (
-            <Link className="logbook-all" to={LOGBOOK_PATH} replace state={allState}>
+          {/* Over the Logbook page, Back is already the list of every logbook. */}
+          {scope.length && list.href !== LOGBOOK_LIST_PATH ? (
+            <Link className="logbook-all" to={location.pathname} replace state={allState}>
               {LOGBOOK.all}
             </Link>
           ) : null}

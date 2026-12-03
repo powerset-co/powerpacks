@@ -171,7 +171,6 @@ export const LOGBOOK = {
   view: "View logbook",
   explainer: "Raw Gmail, iMessage and WhatsApp messages, including groups, saved on this computer.",
   title: "Logbook",
-  back: "People",
   all: "All logbooks",
   none: "No saved logbooks yet. Build one from People.",
   gone: "These logbooks aren't saved on this computer.",

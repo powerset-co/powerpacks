@@ -3,13 +3,8 @@ import { Outlet, useLocation, useMatch, useNavigate, useSearchParams } from "rea
 
 import { Toast, type ToastMessage } from "@/components/shared"
 import { useInert } from "@/hooks/useInert"
-import {
-  LOGBOOK_PATH,
-  openedFromPeople,
-  readerHref,
-  readerScope,
-  type ReaderState,
-} from "@/lib/people/logbook"
+import { HOME } from "@/lib/nav"
+import { LOGBOOK_PATH, openedFromList, readerHref, readerScope, type ReaderState } from "@/lib/people/logbook"
 
 import { useLogbook } from "./hooks/useLogbook"
 import type { ReaderContext } from "./logbook/LogbookReader"
@@ -49,7 +44,7 @@ export function PeoplePage() {
   const [params] = useSearchParams()
   const openLogbooks = useCallback(
     (slugs: readonly string[]) => {
-      const state: ReaderState = { fromPeople: true }
+      const state: ReaderState = { fromList: true }
       void navigate(readerHref(slugs), { state })
     },
     [navigate],
@@ -62,7 +57,7 @@ export function PeoplePage() {
       }
       const scope = readerScope(params)
       if (!scope.length) return
-      const state: ReaderState = { fromPeople: openedFromPeople(location.state) }
+      const state: ReaderState = { fromList: openedFromList(location.state) }
       void navigate(readerHref([...new Set([...scope, ...slugs])]), { state, replace: true })
     },
     [reading, params, location.state, navigate, openLogbooks],
@@ -70,7 +65,7 @@ export function PeoplePage() {
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const dismiss = useCallback(() => setToast(null), [])
   const logbook = useLogbook(setToast, openBuilt)
-  const context: ReaderContext = { building: logbook.building, build: logbook.build }
+  const context: ReaderContext = { building: logbook.building, build: logbook.build, list: HOME }
 
   return (
     <div className="people-page" data-reading={reading || undefined}>
