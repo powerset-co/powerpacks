@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.70.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.69.2...powerpacks-v3.70.0) (2026-12-03)
+
+
+### Features
+
+* **accounts:** each Gmail mailbox reconnects and removes on Accounts ([#1274](https://github.com/powerset-co/powerpacks/issues/1274)) ([b09f357](https://github.com/powerset-co/powerpacks/commit/b09f357acbabe38d2e7d5c924333c66ba7b49b63))
+* **logbook:** Logbook in the side nav, a list of saved logbooks that opens the reader ([#1275](https://github.com/powerset-co/powerpacks/issues/1275)) ([fe6bf7d](https://github.com/powerset-co/powerpacks/commit/fe6bf7d955628cf8701ec86ab34235061c595cd2))
+
+
+### Bug Fixes
+
+* **install:** setup checks sign-in, keys and a set, not cloud counts ([#1229](https://github.com/powerset-co/powerpacks/issues/1229)) ([f0a531b](https://github.com/powerset-co/powerpacks/commit/f0a531bcaa357afa11184958c4445a52b1a8bae9))
+
 ## [3.69.2](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.69.1...powerpacks-v3.69.2) (2026-11-26)
 
 
