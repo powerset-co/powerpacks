@@ -397,6 +397,128 @@ class SalesNavPipelineTests(unittest.TestCase):
         self.assertEqual((summaries[0]["total_count"], summaries[0]["new_leads"], summaries[0]["lead_summaries"][0]["name"]), (180, 1, "Ada L"))
         self.assertEqual((summaries[1]["filters_description"], summaries[1]["refinement_hint"]), ("company=2135371; seniority=CXO", "try keywords"))
 
+    def test_sales_sweep_pages_until_there_is_no_more(self):
+        calls = []
+        def search(args):
+            calls.append(args)
+            start = int(args.get("start_offset") or 0)
+            return {"leads": [], "max_total_count": 120, "has_more": start + 50 < 120, "next_start_offset": start + 50 if start + 50 < 120 else None}
+        pages = sales.sweep_pages({"company_ids": [1], "any_degree": True}, search)
+        self.assertEqual([c.get("start_offset", 0) for c in calls], [0, 50, 100])
+        self.assertEqual(len(pages), 3)
+
+    def test_sales_sweep_over_the_cap_splits_by_time_in_role(self):
+        calls = []
+        def search(args):
+            calls.append(args)
+            total = 300 if args.get("years_in_position") == "2" else (40 if args.get("years_in_position") else 1800)
+            start = int(args.get("start_offset") or 0)
+            more = start + 50 < total
+            return {"leads": [], "max_total_count": total, "has_more": more, "next_start_offset": start + 50 if more else None}
+        pages = sales.sweep_pages({"company_ids": [1]}, search)
+        self.assertEqual(calls[0].get("years_in_position"), None)
+        self.assertEqual(sorted({c["years_in_position"] for c in calls[1:]}), ["1", "2", "3", "4", "5"])
+        self.assertEqual(len([c for c in calls if c.get("years_in_position") == "2"]), 6)
+        self.assertEqual(len(pages), len(calls) - 1)  # the over-cap probe is not a page
+
+    def test_sales_cloud_search_refuses_an_api_that_ignores_a_new_filter(self):
+        old_api = {"leads": [], "filters_used": {"company_ids": [1]}}
+        new_api = {"leads": [], "filters_used": {"company_ids": [1], "years_in_position": "2", "any_degree": True}}
+        with mock.patch.object(sales, "cloud_call", return_value=old_api):
+            with self.assertRaisesRegex(RuntimeError, "years_in_position, any_degree"):
+                sales.cloud_search({"company_ids": [1], "years_in_position": "2", "any_degree": True})
+            self.assertEqual(sales.cloud_search({"company_ids": [1]}), old_api)
+        with mock.patch.object(sales, "cloud_call", return_value=new_api):
+            self.assertEqual(sales.cloud_search({"company_ids": [1], "years_in_position": "2", "any_degree": True}), new_api)
+
+    def test_sales_run_searches_sweeps_a_marked_query_and_says_when_it_is_capped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lp = root / "pipeline.json"
+            ledger = sales.load(lp)
+            ledger["artifacts"].update({"set_id": "set-1", "conversation_id": "conv-1"})
+            state = root / "state.json"
+            sales.write_json(state, {"counts": {"leads": 0}})
+            plan = root / "plan.json"
+            plan.write_text(json.dumps({"queries": [{"id": "roster", "label": "everyone in the role", "sweep": True,
+                                                     "args": {"company_ids": [1], "any_degree": True, "years_in_position": "2"}}]}))
+            args = SimpleNamespace(search_plan_json=str(plan), search_args_json=None, set_id=None, conversation_id=None, count=25)
+            answers = [{"leads": [{"name": "A B", "member_id": 1}], "max_total_count": 1200, "has_more": True, "next_start_offset": 50},
+                       {"leads": [{"name": "C D", "member_id": 2}], "max_total_count": 1200, "has_more": False, "next_start_offset": None}]
+            with mock.patch.object(sales, "cloud_search", side_effect=answers), \
+                 mock.patch.object(sales, "ingest_page", side_effect=[{"lead_count": 1}, {"lead_count": 2}]):
+                sales.run_searches(args, lp, ledger, state)
+            summary, = sales.search_summaries(sales.read_json(lp))
+            pages = sorted(path.name for path in (root / "pages").iterdir())
+        self.assertEqual(pages, ["sales-nav-search-000-000.response.json", "sales-nav-search-000-001.response.json"])
+        self.assertEqual((summary["sweep"], summary["pages"], summary["new_leads"], summary["capped"]), (True, 2, 2, True))
+        self.assertEqual(summary["filters_description"], "company=1; time_in_role=1-2 years; any degree")
+
+    def test_sales_sweep_without_a_set_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lp = root / "pipeline.json"
+            ledger = sales.load(lp)
+            state = root / "state.json"
+            sales.write_json(state, {"counts": {"leads": 0}})
+            plan = root / "plan.json"
+            plan.write_text(json.dumps({"queries": [{"id": "roster", "sweep": True, "args": {"company_ids": [1]}}]}))
+            args = SimpleNamespace(search_plan_json=str(plan), search_args_json=None, set_id=None, conversation_id=None, count=25)
+            with self.assertRaisesRegex(RuntimeError, "needs a Powerset set"):
+                sales.run_searches(args, lp, ledger, state)
+
+    def test_sales_enrich_over_one_hundred_goes_in_batches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lp = root / "pipeline.json"
+            ledger = sales.load(lp)
+            ledger["artifacts"].update({"set_id": "set-1", "conversation_id": "conv-1"})
+            state = root / "state.json"
+            sales.write_json(state, {})
+            args = SimpleNamespace(skip_enrich=False, enrich_limit=250)
+            with mock.patch.object(sales, "member_ids_for_enrichment", return_value=list(range(1, 251))), \
+                 mock.patch.object(sales, "cloud_call", side_effect=lambda route, body: {"enriched": len(body["member_ids"])}) as cloud:
+                sales.enrich_profiles(args, lp, ledger, state)
+        self.assertEqual([len(call.args[1]["member_ids"]) for call in cloud.call_args_list], [100, 100, 50])
+        self.assertEqual(ledger["steps"]["enrich_profiles"]["summary"]["enriched"], 250)
+
+    def test_sales_infer_ages_asks_once_then_runs_the_index_age_model_on_enriched_leads(self):
+        leads = [
+            {"member_id": "7", "experiences": [{"title": "Controller", "company_name": "Acme", "start_year": 2024, "is_current": True}],
+             "education": [{"degree": "BS", "school": "State", "end_year": 2015}]},
+            {"member_id": "8", "experiences": [], "education": []},                      # not enriched: nothing to infer from
+            {"member_id": "9", "experiences": [{"title": "CFO"}], "inferred_birth_year": 1980},  # already has one
+        ]
+        people = sales.age_inference_people(leads)
+        self.assertEqual([p["id"] for p in people], ["7"])
+        self.assertEqual(people[0]["work_experiences"][0], {"title": "Controller", "company_name": "Acme", "start_date": 2024, "end_date": None, "is_current": True})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lp = root / "pipeline.json"
+            ledger = sales.load(lp)
+            state = root / "state.json"
+            sales.write_json(state, {})
+            args = SimpleNamespace(infer_ages=False, confirm_llm=False, timeout=60)
+            def fake_run(cmd, timeout=300):
+                Path(cmd[cmd.index("--output") + 1]).write_text(json.dumps({"person_id": "7", "birth_year": 1993}) + "\n")
+                return {"returncode": 0, "json": {"status": "completed"}, "stdout": "", "stderr": ""}
+            with mock.patch.object(sales, "load_leads", return_value=leads), mock.patch.object(sales, "emit"), \
+                 mock.patch.object(sales, "run", side_effect=fake_run) as ran, \
+                 mock.patch.object(sales, "require", side_effect=lambda result, step: result["json"]), \
+                 mock.patch.object(sales, "ingest_page") as ingest, mock.patch.object(sales, "export_state") as export:
+                self.assertIsNone(sales.infer_ages_if_requested(args, lp, ledger, state))  # not asked for
+                args.infer_ages = True
+                self.assertEqual(sales.infer_ages_if_requested(args, lp, ledger, state), 20)  # blocked for approval
+                ran.assert_not_called()
+                args.confirm_llm = True
+                self.assertIsNone(sales.infer_ages_if_requested(args, lp, ledger, state))
+            page = sales.read_json(root / "pages" / "infer-ages.response.json")
+        self.assertEqual(page, {"leads": [{"member_id": 7, "inferred_birth_year": 1993}]})
+        self.assertIn("infer_ages.py", ran.call_args.args[0][1])
+        ingest.assert_called_once()
+        export.assert_called_once()
+        self.assertEqual(ledger["steps"]["infer_ages"]["summary"]["inferred"], 1)
+
     def test_sales_local_run_skips_enrich_and_member_urls_with_a_reason(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

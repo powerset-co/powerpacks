@@ -46,11 +46,13 @@ DEFAULT_BASE = Path(".powerpacks/sales-nav/runs")
 PIPELINE_REL = Path("packs/sales-nav/primitives/sales_nav_pipeline/sales_nav_pipeline.py")
 ARTIFACTS_REL = Path("packs/sales-nav/primitives/sales_nav_artifacts/sales_nav_artifacts.py")
 SCORER_REL = Path("packs/sales-nav/primitives/score_sales_nav_leads/score_sales_nav_leads.py")
+AGES_REL = Path("packs/indexing/primitives/infer_ages/infer_ages.py")
 ATTRIBUTION_REL = Path("packs/sales-nav/primitives/enrich_mutual_attribution/enrich_mutual_attribution.py")
 DEFAULT_COUNT = 25
 DEFAULT_ENRICH_LIMIT = int(os.environ.get("POWERPACKS_SALES_NAV_ENRICH_LIMIT", "100"))
 DEFAULT_MUTUAL_URL_LIMIT = int(os.environ.get("POWERPACKS_SALES_NAV_MUTUAL_URL_LIMIT", "100"))
 CLOUD_WORKERS = 4
+ENRICH_BATCH = 100
 SUMMARY_LEADS = 10
 
 # The search arguments the Powerset API's /v2/sales-nav/search takes; the local session
@@ -59,12 +61,17 @@ SEARCH_ARGS = {
     "company_ids", "company_names", "past_company_ids", "past_company_names",
     "seniority_ids", "function_ids", "geography_ids", "geography_names", "headcount_ids",
     "industry_id", "title", "title_ids", "keywords", "count", "start_offset",
+    "years_in_position", "years_at_company", "any_degree",
 }
 PLAN_METADATA_KEYS = {
     "id", "label", "name", "description", "reason", "notes", "args", "search_args", "tool_args",
-    "queries", "searches", "steps", "criteria", "score_criteria",
+    "queries", "searches", "steps", "criteria", "score_criteria", "sweep",
 }
-LOCAL_UNSUPPORTED = ("past_company_ids", "headcount_ids", "industry_id")
+LOCAL_UNSUPPORTED = ("past_company_ids", "headcount_ids", "industry_id", "years_in_position", "years_at_company", "any_degree")
+# Sales Nav tenure buckets, for years_in_position and years_at_company.
+TENURE = {"1": "under 1 year", "2": "1-2 years", "3": "3-5 years", "4": "6-10 years", "5": "over 10 years"}
+# LinkedIn stops answering one query past this many results; a sweep over it splits by time in role.
+SWEEP_CAP = 1000
 
 
 def now() -> str:
@@ -248,9 +255,30 @@ def cloud_call(route: str, body: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError(f"Powerset API {route} answered HTTP {exc.code}: {detail}") from exc
 
 
+def cloud_search(args: dict[str, Any]) -> dict[str, Any]:
+    """One page from the API. An API that predates a filter ignores it silently, so check the echo."""
+    payload = cloud_call("/search", args)
+    echoed = payload.get("filters_used") or {}
+    ignored = [key for key in ("years_in_position", "years_at_company", "any_degree") if args.get(key) and not echoed.get(key)]
+    if ignored and not payload.get("error"):
+        raise RuntimeError(f"The Powerset API ignored {', '.join(ignored)}; it needs the release that adds these filters.")
+    return payload
+
+
 def cloud_searches(plan_args: list[dict[str, Any]]) -> list[dict[str, Any]]:
     with ThreadPoolExecutor(max_workers=CLOUD_WORKERS) as pool:
-        return list(pool.map(lambda args: cloud_call("/search", args), plan_args))
+        return list(pool.map(cloud_search, plan_args))
+
+
+def sweep_pages(args: dict[str, Any], search: Any = None) -> list[dict[str, Any]]:
+    """Every page of one cloud query, in order. Over LinkedIn's cap, one sweep per time-in-role bucket."""
+    search = search or cloud_search
+    pages = [search(args)]
+    if int(pages[0].get("max_total_count") or 0) > SWEEP_CAP and not args.get("years_in_position"):
+        return [page for bucket in TENURE for page in sweep_pages({**args, "years_in_position": bucket}, search)]
+    while pages[-1].get("has_more") and (pages[-1].get("next_start_offset") or SWEEP_CAP) < SWEEP_CAP:
+        pages.append(search({**args, "start_offset": pages[-1]["next_start_offset"]}))
+    return pages
 
 
 # ── Local: the user's own LinkedIn session ──────────────────────────────────────
@@ -426,6 +454,7 @@ def normalize_search_plan(raw: Any, *, set_id: str | None, conversation_id: str 
         plan.append({
             "id": str(item.get("id") or f"search_{index + 1}"),
             "label": str(label),
+            "sweep": bool(item.get("sweep")),
             "args": tool_args,
             "raw_args": raw_args,
         })
@@ -550,6 +579,12 @@ def filters_description(args: dict[str, Any]) -> str:
         parts.append("headcount=" + ",".join(map(str, args["headcount_ids"])))
     if args.get("keywords"):
         parts.append(f"keywords={args['keywords']}")
+    if args.get("years_in_position"):
+        parts.append("time_in_role=" + TENURE.get(str(args["years_in_position"]), str(args["years_in_position"])))
+    if args.get("years_at_company"):
+        parts.append("time_at_company=" + TENURE.get(str(args["years_at_company"]), str(args["years_at_company"])))
+    if args.get("any_degree"):
+        parts.append("any degree")
     if int(args.get("start_offset") or 0):
         parts.append(f"start_offset={args['start_offset']}")
     return "; ".join(parts) if parts else "no specific filters"
@@ -595,8 +630,14 @@ def run_searches(args: argparse.Namespace, ledger_path_: Path, ledger: dict[str,
     if not pending:
         return
     backend = backend_of(ledger)
+    sweeps = [(index, item) for index, item in pending if item.get("sweep")]
+    if sweeps and backend != "cloud":
+        raise RuntimeError("A sweep needs a Powerset set (--set-id); this Mac's LinkedIn session pages one query at a time.")
+    for index, item in sweeps:
+        run_sweep(ledger_path_, ledger, state, pages, index, item)
+    pending = [(index, item) for index, item in pending if not item.get("sweep")]
     plan_args = [dict(item["args"]) for _, item in pending]
-    payloads = cloud_searches(plan_args) if backend == "cloud" else local_searches(plan_args)
+    payloads = (cloud_searches(plan_args) if backend == "cloud" else local_searches(plan_args)) if pending else []
     for (index, item), payload in zip(pending, payloads):
         response_path = pages / f"sales-nav-search-{index:03d}.response.json"
         write_json(response_path, payload)
@@ -605,6 +646,28 @@ def run_searches(args: argparse.Namespace, ledger_path_: Path, ledger: dict[str,
         ingested = ingest_page(state, response_path)
         mark(ledger_path_, ledger, f"search_{index:03d}", "completed",
              summary=search_summary(item, payload, ingested), response=str(response_path), backend=backend)
+
+
+def run_sweep(ledger_path_: Path, ledger: dict[str, Any], state: Path, pages: Path, index: int, item: dict[str, Any]) -> None:
+    """One query, every page: each page is saved and ingested, the summary covers the whole sweep."""
+    answers = sweep_pages(dict(item["args"]))
+    before = (read_json(state, {}) or {}).get("counts", {}).get("leads", 0)
+    ingested: dict[str, Any] = {}
+    for number, payload in enumerate(answers):
+        response_path = pages / f"sales-nav-search-{index:03d}-{number:03d}.response.json"
+        write_json(response_path, payload)
+        if payload.get("error") and not payload.get("leads"):
+            raise RuntimeError(f"search {item['label']!r} page {number + 1}: {payload['error']}")
+        ingested = ingest_page(state, response_path)
+    summary = search_summary(item, answers[-1], ingested)
+    summary.update({
+        "sweep": True,
+        "pages": len(answers),
+        "new_leads": int(ingested.get("lead_count") or 0) - int(before or 0),
+        # A bucket still over the cap means people were left behind; say so instead of looking complete.
+        "capped": any(int(payload.get("max_total_count") or 0) > SWEEP_CAP for payload in answers),
+    })
+    mark(ledger_path_, ledger, f"search_{index:03d}", "completed", summary=summary, backend="cloud")
 
 
 def search_summaries(ledger: dict[str, Any]) -> list[dict[str, Any]]:
@@ -625,12 +688,19 @@ def enrich_profiles(args: argparse.Namespace, ledger_path_: Path, ledger: dict[s
         mark(ledger_path_, ledger, "enrich_profiles", "completed", summary={"reason": "no_unenriched_member_ids"})
         return
     artifacts = ledger.get("artifacts") or {}
-    payload = cloud_call("/enrich", {"conversation_id": artifacts["conversation_id"], "member_ids": member_ids, "set_id": artifacts["set_id"]})
-    response_path = state.parent / "pages" / "enrich-profiles.response.json"
-    write_json(response_path, payload)
-    ingested = ingest_page(state, response_path) if payload.get("leads") else {}
-    summary = {key: payload.get(key) for key in ("enriched", "failed", "unresolvable", "total_requested", "updated_leads", "error") if key in payload}
-    summary["leads_ingested"] = ingested.get("leads_ingested")
+    # The API enriches at most 100 people a call; a raised --enrich-limit goes in batches.
+    summary: dict[str, Any] = {}
+    for start in range(0, len(member_ids), ENRICH_BATCH):
+        payload = cloud_call("/enrich", {"conversation_id": artifacts["conversation_id"], "member_ids": member_ids[start:start + ENRICH_BATCH], "set_id": artifacts["set_id"]})
+        response_path = state.parent / "pages" / ("enrich-profiles.response.json" if not start else f"enrich-profiles-{start // ENRICH_BATCH:03d}.response.json")
+        write_json(response_path, payload)
+        ingested = ingest_page(state, response_path) if payload.get("leads") else {}
+        for key in ("enriched", "failed", "unresolvable", "total_requested", "updated_leads"):
+            if key in payload:
+                summary[key] = int(summary.get(key) or 0) + int(payload.get(key) or 0)
+        if payload.get("error"):
+            summary["error"] = payload["error"]
+        summary["leads_ingested"] = int(summary.get("leads_ingested") or 0) + int(ingested.get("leads_ingested") or 0)
     mark(ledger_path_, ledger, "enrich_profiles", "completed", summary=summary, response=str(response_path))
 
 
@@ -698,6 +768,59 @@ def export_state(args: argparse.Namespace, ledger_path_: Path, ledger: dict[str,
     mark(ledger_path_, ledger, "export", "completed", summary=payload, command=" ".join(map(shlex.quote, cmd)))
 
 
+def age_inference_people(leads: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Enriched leads without a birth year yet, in the shape the index's age inference reads."""
+    return [
+        {
+            "id": str(lead["member_id"]),
+            "education": [
+                {"degree": e.get("degree"), "field_of_study": e.get("field_of_study"), "school": e.get("school"), "end_year": e.get("end_year")}
+                for e in lead.get("education") or []
+            ],
+            "work_experiences": [
+                {"title": e.get("title"), "company_name": e.get("company_name"), "start_date": e.get("start_year"),
+                 "end_date": e.get("end_year"), "is_current": bool(e.get("is_current"))}
+                for e in lead.get("experiences") or []
+            ],
+        }
+        for lead in leads
+        if lead.get("member_id") and not lead.get("inferred_birth_year") and (lead.get("education") or lead.get("experiences"))
+    ]
+
+
+def infer_ages_if_requested(args: argparse.Namespace, ledger_path_: Path, ledger: dict[str, Any], state: Path) -> int | None:
+    """Birth years for enriched leads, by the same model inference the local index uses. Asks first."""
+    if not (args.infer_ages or (ledger.get("artifacts") or {}).get("infer_ages")):
+        return None
+    ledger.setdefault("artifacts", {})["infer_ages"] = True
+    people = age_inference_people(load_leads(state))
+    if not people:
+        return None
+    payload = {"infer_ages": True, "state": str(state)}
+    aid = approval_id("llm", payload)
+    if not approved(ledger, aid) and not args.confirm_llm:
+        next_cmd = (
+            f"{sys.executable} {PIPELINE_REL} approve llm --ledger {shlex.quote(str(ledger_path_))} "
+            f"--approval-id {aid} --confirm && "
+            f"{sys.executable} {PIPELINE_REL} continue --ledger {shlex.quote(str(ledger_path_))} --infer-ages"
+        )
+        return block_approval(ledger_path_, ledger, "llm", payload, f"Infer ages for {len(people)} Sales Nav leads with LLM?", next_cmd)
+    ages_dir = state.parent / "ages"
+    ages_dir.mkdir(parents=True, exist_ok=True)
+    people_path, output_path = ages_dir / "people.jsonl", ages_dir / "inferred_ages.jsonl"
+    people_path.write_text("".join(json.dumps(person) + "\n" for person in people), encoding="utf-8")
+    cmd = [sys.executable, str(ROOT / AGES_REL), "--flattened", str(people_path), "--output", str(output_path)]
+    result = require(run(cmd, timeout=args.timeout), "infer_ages")
+    born = [{"member_id": int(row["person_id"]), "inferred_birth_year": row["birth_year"]} for row in read_jsonl(output_path) if row.get("birth_year")]
+    response_path = state.parent / "pages" / "infer-ages.response.json"
+    write_json(response_path, {"leads": born})
+    if born:
+        ingest_page(state, response_path)
+        export_state(args, ledger_path_, ledger, state)
+    mark(ledger_path_, ledger, "infer_ages", "completed", summary={"requested": len(people), "inferred": len(born), "infer_stats": result.get("infer_stats")})
+    return None
+
+
 def score_if_requested(args: argparse.Namespace, ledger_path_: Path, ledger: dict[str, Any], state: Path) -> int | None:
     criteria = args.criteria or (ledger.get("artifacts") or {}).get("score_criteria")
     if not criteria:
@@ -740,6 +863,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         resolve_mutual_urls(args, ledger_path_, ledger, state)
         enrich_mutual_attribution_step(args, ledger_path_, ledger, state)
         export_state(args, ledger_path_, ledger, state)
+        blocked = infer_ages_if_requested(args, ledger_path_, ledger, state)
+        if blocked is not None:
+            return blocked
         blocked = score_if_requested(args, ledger_path_, ledger, state)
         if blocked is not None:
             return blocked
@@ -839,6 +965,7 @@ def add_common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--count", type=int, default=DEFAULT_COUNT)
     parser.add_argument("--criteria")
     parser.add_argument("--threshold", type=float, default=0.7)
+    parser.add_argument("--infer-ages", action="store_true", help="Infer a birth year per enriched lead with the index's age model (asks for approval)")
     parser.add_argument("--confirm-llm", action="store_true")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--timeout", type=int, default=3600)
