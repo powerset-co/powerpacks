@@ -8,9 +8,14 @@ explicit DuckDB path through `configure_local_backend` (from its `--local-db` / 
 from __future__ import annotations
 
 import functools
+import sys
 import threading
 from pathlib import Path
 from typing import Any
+
+ROOT = Path(__file__).resolve().parents[4]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))  # for packs.search.core
 
 
 _EXPLICIT_LOCAL_SEARCH_DB: str | None = None
@@ -201,7 +206,54 @@ async def _hybrid_role_rows_single(
         query_embedding = await embedding(semantic_query)
     if query_embedding is not None:
         local_payload["query_embedding"] = query_embedding
-    return await local_store().hybrid_role_rows(local_payload, filters, top_k, include_attributes)
+    store = local_store()
+    rows = await store.hybrid_role_rows(local_payload, filters, top_k, include_attributes)
+    if store._uses_regex_patterns(payload) and payload.get("role_core_patterns"):
+        rows = rows + await _title_match_rows(rows, filters, payload["role_core_patterns"], include_attributes)
+    return rows
+
+
+class DuckDBBackend:
+    """`packs.search.core` backend over the local DuckDB index (see packs/search/core/backend.py)."""
+
+    async def filter_rows(self, namespace: str, filters: Any, include_attributes: list[str]) -> list[dict[str, Any]]:
+        import asyncio
+
+        return await asyncio.to_thread(local_store().filter_only_rows_for_namespace, namespace, filters, include_attributes)
+
+
+async def _title_match_rows(
+    rows: list[dict[str, Any]],
+    filters: tuple | None,
+    core_patterns: list[dict[str, Any]],
+    include_attributes: list[str],
+) -> list[dict[str, Any]]:
+    """Core-title matches the ranked channels cut off at top_k, as hail_mary rows (same as cloud)."""
+    from search_result_merge import base_person_id
+
+    from packs.search.core.title_filter import fetch_title_matches
+
+    matches = await fetch_title_matches(DuckDBBackend(), "people", filters, core_patterns, include_attributes)
+    if not matches:
+        return []
+    seen = {row.get("position_id") or row.get("id") for row in rows}
+    floor = min((float(row.get("score") or 0.0) for row in rows), default=0.0)
+    extra = []
+    for position_id, match in matches.items():
+        if position_id in seen:
+            continue
+        extra.append({
+            **match,
+            "id": position_id,
+            "score": floor,
+            "person_id": match.get("person_id") or match.get("base_id") or base_person_id(position_id),
+            "position_id": match.get("position_id") or position_id,
+            "retrieval_mode": "title_filter",
+            "has_core_regex": True,
+            "has_adjacent_regex": False,
+            "bucket": "hail_mary",
+        })
+    return extra
 
 
 async def _batched_base_id_rows(
