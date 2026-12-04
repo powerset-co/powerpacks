@@ -7,7 +7,7 @@ import type { CodexAccountState } from "@/lib/agent/useCodexAccount"
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="rise-in mx-auto my-16 flex w-full max-w-[440px] flex-col items-center gap-4 rounded-[var(--radius-l)] border border-line bg-card px-6 py-8 text-center shadow-[var(--shadow-1)]">
-      <PowersetMark className="size-10 rounded-[10px] shadow-[var(--shadow-1)]" />
+      <PowersetMark className="size-10" />
       <h1 className="m-0 text-lg font-semibold">{title}</h1>
       {children}
     </section>

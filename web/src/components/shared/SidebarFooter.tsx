@@ -424,8 +424,7 @@ function Profile({ rail }: { rail: boolean }) {
         src={picture}
         className={cn(
           "size-8",
-          signedIn &&
-            "border-0 bg-gradient-to-br from-[#f2502a] to-[#f87171] text-[12px] font-semibold text-white",
+          signedIn && "border-0 bg-foreground text-[12px] font-semibold text-background",
         )}
       />
       {features.team ? <RelayDot tip={rail ? "right" : "above"} /> : null}

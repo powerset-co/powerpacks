@@ -127,11 +127,11 @@
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 0;
 }
 .install-page .install-buttons button[type="submit"] {
   background: var(--primary);
-  color: white;
+  color: var(--primary-foreground);
   border-color: var(--primary);
 }
 .install-page .install-action > button:disabled {
@@ -149,7 +149,7 @@
   height: 224px;
   padding: 12px;
   background: white;
-  border-radius: 10px;
+  border-radius: 0;
   margin: 0 auto;
 }
 @media (prefers-reduced-motion: reduce) {

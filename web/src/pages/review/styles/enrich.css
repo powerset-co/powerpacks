@@ -161,7 +161,7 @@
   height: 8px;
   margin-top: 28px;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--secondary);
 }
 .review-page .enrich-progress-fill {

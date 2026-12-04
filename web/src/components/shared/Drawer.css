@@ -79,7 +79,7 @@
   height: 30px;
   padding: 1px 6px;
   border: 1px solid var(--line);
-  border-radius: 50%;
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font-size: 15px;

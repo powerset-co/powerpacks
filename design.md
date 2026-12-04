@@ -1,8 +1,9 @@
 # Powerpacks design
 
 A quiet, precise workspace for reviewing people and searches. Dense tables,
-readable evidence, restrained motion. Keep the existing warm charcoal and
-orange identity consistent across every local page.
+readable evidence, restrained motion. The identity follows the Powerset site
+(preview.powerset.dev): black canvas, off-white ink, grey lines, square corners,
+HAL Matex for text and Azeret Mono for short uppercase labels.
 
 ## Shared implementation
 
@@ -18,8 +19,10 @@ Extend these before adding another table implementation or page-specific theme.
 
 ## Typography
 
-Use the native system sans stack: `-apple-system, BlinkMacSystemFont, "Segoe UI",
-system-ui, sans-serif`. Use monospace only for identifiers and versions.
+Text uses `--font-sans`: HAL Matex (one regular weight, bundled from
+`web/src/assets/fonts/`), falling back to the system sans. Short uppercase labels
+(table headers, section keys, the POWERSET wordmark) use `--font-mono`, Azeret
+Mono (OFL). Matex has no bold, so hierarchy comes from size and color first.
 Use tabular numerals for counts, scores, dates and cost.
 
 Five sizes, nothing in between (no 10.5, 11.5, 12.5 or 14): a size that is not
@@ -47,19 +50,19 @@ does the sentence-case version. Raw enums, ids and internal statuses
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--background` | `#1a1614` | Page canvas |
-| `--card` | `#242120` | Main surfaces |
-| `--surface-2` | `#2c2826` | Raised or selected surfaces |
-| `--foreground` | `#f0eae2` | Primary text |
-| `--muted` | `#9c8e84` | Supporting text |
-| `--border` | `#3a3432` | Subtle component boundaries |
-| `--primary` | `#dd3d17` | Brand mark, active filters, focus |
+| `--background` | `#000000` | Page canvas |
+| `--card` | `#0b0b0b` | Main surfaces |
+| `--surface-2` | `#141414` | Raised or selected surfaces |
+| `--foreground` | `#e9e9e5` | Primary text |
+| `--muted` | `#878787` | Supporting text |
+| `--border` | `#2e2e2e` | Subtle component boundaries |
+| `--primary` | `#e9e9e5` | Active filters, focus, primary buttons (black text on it) |
 | `--ok` | `#4ade80` | Completed / positive state |
 | `--warn` | `#fbbf24` | Attention needed |
 | `--bad` | `#f87171` | Error or negative state |
 
-Use the small orange mark and POWERPACKS wordmark in the top bar. Orange is an
-accent, not a large background. Pair status colors with text. Neutral evidence
+Use the PS mark and the mono POWERSET wordmark in the top bar. The brand is
+monochrome: no orange, no accent hue beyond the status colors. Pair status colors with text. Neutral evidence
 text stays neutral. Reserve shadows for overlays; regular rows use thin dividers.
 No decorative gradients, neon glows, emoji icons or stacked card borders.
 
@@ -70,8 +73,8 @@ for icon alignment. Use 8–12px between controls, 12–16px inside compact surf
 and 24px between sections. Page gutters are 20–24px on desktop and 12–16px on
 small screens. Search content caps at 1240px; People uses the available width.
 
-Keep radii at 6px for controls, 10px for panels, 14px for dialogs. Pills mean
-filters or labels. The top bar is 52px tall. People rows are 36px; Search rows
+Corners are square everywhere (`--radius-*` are 0, `rounded-full` included);
+only spinners and status dots stay round. The top bar is 52px tall. People rows are 36px; Search rows
 size to readable reasoning. Touch controls grow to at least 44px.
 
 ## One home per action
