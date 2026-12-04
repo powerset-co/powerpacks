@@ -55,6 +55,7 @@ Paths below are relative to `~/.powerpacks/app`.
 | People in the user's network by company, role, place or job description ("who do I know at Stripe", "who can introduce me to people at Stripe", "fintech CTOs I know", a pasted JD), shortlist, shared-network search | `packs/search/skills/search/SKILL.md` |
 | Company search | `packs/search/skills/search-company/SKILL.md` |
 | Local relational or aggregate search | `packs/search/skills/search-sql/SKILL.md` |
+| Recent graduates or seniors of a school's class years, ranked for a hiring brief, N a day ("Stanford 2024-2026 grads for infra", "MIT class of 2027") | `packs/search/skills/class-search/SKILL.md` |
 | Import Gmail contacts | `packs/ingestion/skills/import-gmail/SKILL.md` |
 | Gmail archive/OAuth setup | `packs/ingestion/skills/msgvault/SKILL.md` |
 | Import iMessage or WhatsApp contacts | `packs/ingestion/skills/import-messages/SKILL.md` |
