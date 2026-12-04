@@ -135,6 +135,82 @@ class LocalSearchImprovementsTests(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["person_id"], "zzz")
 
+    def test_legacy_single_word_title_auto_stems(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_path = self._make_db(Path(td))
+            conn = duckdb.connect(str(db_path))
+            conn.execute("""
+                INSERT INTO local_people_positions VALUES
+                ('single-0', 'single', 'single', 'single-0', 'Engineer', 'San Francisco', 'CA', 'US', 'mid', true, 5.0, 'c1', 1000000.0, 20, 'seed', 'stripe.com',
+                 ['engineer', 'stripe'], ['engineer'], [0.0, 0.0, 1.0])
+            """)
+            conn.execute("""
+                INSERT INTO local_person_profiles VALUES
+                ('single', 'single', 'single', 'Single Word', 'San Francisco', 'CA', 'US', 'https://linkedin.com/in/single', 'https://linkedin.com/in/single', 'Engineer at Stripe', 2, '2026-11-01T00:00:00Z', ['linkedin'], 200, 150, 0)
+            """)
+            conn.close()
+            store = LocalDuckDBSearchStore(str(db_path))
+            rows = asyncio.run(store.hybrid_role_rows(
+                {"bm25_queries": ["engineers"]},
+                ("country", "Eq", "US"),
+                top_k=5,
+                include_attributes=["base_id", "position_title"],
+            ))
+            self.assertTrue(any(r["person_id"] == "single" for r in rows))
+
+    def test_local_shortcut_not_taken_when_extra_filters_exist(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_path = self._make_db(Path(td))
+            prev = local_search_backend.explicit_local_backend_path()
+            local_search_backend.configure_local_backend(db_path)
+            try:
+                # student-0pos has no row in local_people_positions; adding a country filter
+                # on top of base_candidate_ids must evaluate the country filter rather than
+                # blindly returning all base_candidate_ids.
+                rows = asyncio.run(local_search_backend.hybrid_role_rows(
+                    {"base_candidate_ids": ["student-0pos", "aaa", "zzz"]},
+                    ("And", [("base_id", "In", ["student-0pos", "aaa", "zzz"]), ("country", "Eq", "UK")]),
+                    top_k=10,
+                    include_attributes=["base_id"],
+                ))
+            finally:
+                local_search_backend.configure_local_backend(prev)
+            self.assertEqual(rows, [])
+
+    def test_execute_role_search_filter_only_keeps_prior_order_with_raw_query(self):
+        from types import SimpleNamespace
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "execute_role_search_under_test",
+            ROOT / "packs/search/primitives/execute_role_search/execute_role_search.py",
+        )
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as td:
+            db_path = self._make_db(Path(td))
+            prev = mod.local_search_backend.explicit_local_backend_path()
+            mod.local_search_backend.configure_local_backend(db_path)
+            try:
+                out = asyncio.run(mod.run(SimpleNamespace(
+                    state=None,
+                    payload_json='{"query": "Builds games", "countries": ["US"]}',
+                    env_file=None,
+                    top_k=10,
+                    limit=10,
+                    write_state=False,
+                    write_artifact=False,
+                    extra_candidates_json=None,
+                )))
+            finally:
+                mod.local_search_backend.configure_local_backend(prev)
+            # Even though 'aaa' matches "Builds games" in summaries, filter-only must NOT run
+            # summary search or RRF and must keep high-prior 'zzz' ranked #1.
+            self.assertEqual(out["verticals"]["summary"]["row_count"], 0)
+            self.assertEqual(out["candidate_ids"], ["zzz", "aaa"])
+
     def test_indexing_emits_stemmed_phrase_tokens(self):
         person = {
             "id": "p-1",

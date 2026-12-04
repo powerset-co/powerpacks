@@ -169,37 +169,21 @@ async def bm25_adjacency_rows(
 
 
 def _prior_mode_for_payload(payload: dict[str, Any] | None) -> str:
+    from packs.search.core.retriever import resolve_prior_mode
+
     if not payload:
         return "balanced"
-    role_function = str(payload.get("role_function") or "").strip().lower()
-    role_ids = {str(v).strip().lower() for v in payload.get("role_ids") or [] if v}
-    if role_function == "founder" or "founder" in role_ids:
-        return "founder"
-    return "balanced"
-
-
-def _has_position_level_filters(payload: dict[str, Any] | None) -> bool:
-    if not payload:
-        return True
-    return bool(
-        payload.get("company_ids")
-        or payload.get("cities")
-        or payload.get("states")
-        or payload.get("countries")
-        or payload.get("metro_areas")
-        or payload.get("macro_regions")
-        or payload.get("seniority_bands")
-        or payload.get("role_tracks")
-        or payload.get("role_ids")
-        or payload.get("is_current_role") is not None
-        or payload.get("is_current_company") is not None
-        or payload.get("years_experience_min") is not None
-        or payload.get("years_experience_max") is not None
-        or payload.get("age_min") is not None
-        or payload.get("age_max") is not None
-        or payload.get("position_after_date")
-        or payload.get("position_before_date")
+    return resolve_prior_mode(
+        role_function=str(payload.get("role_function") or ""),
+        role_ids=payload.get("role_ids") or (),
     )
+
+
+def _has_extra_filters(filters: tuple | None) -> bool:
+    """True when ``filters`` contains any constraint beyond ``base_id In [...]``."""
+    from search_common import strip_base_candidate_filter
+
+    return strip_base_candidate_filter(filters) is not None
 
 
 async def _filter_only_role_rows(
@@ -208,6 +192,8 @@ async def _filter_only_role_rows(
     top_k: int,
     include_attributes: list[str],
     payload: dict[str, Any] | None = None,
+    prior_mode: str | None = None,
+    allow_shortcut: bool = True,
 ) -> list[dict[str, Any]]:
     import asyncio
 
@@ -218,14 +204,15 @@ async def _filter_only_role_rows(
         return []
 
     base_ids = [str(v) for v in (payload or {}).get("base_candidate_ids") or [] if v]
-    prior_mode = _prior_mode_for_payload(payload)
-    if can_shortcut_base_ids(
+    effective_prior_mode = prior_mode or _prior_mode_for_payload(payload)
+    if allow_shortcut and can_shortcut_base_ids(
         has_base_ids=bool(base_ids),
-        has_position_level_filters=_has_position_level_filters(payload),
+        has_position_level_filters=_has_extra_filters(filters),
     ):
-        # Pure person-level pre-filter (e.g. school-only): return base_ids directly
-        # ordered by internal prior_score so 0-position people (students) aren't dropped.
-        priors = await asyncio.to_thread(local_store().person_priors, base_ids, prior_mode)
+        # Pure base_candidate_ids pre-filter (no other filter clauses): return
+        # base_ids directly ordered by internal prior_score so 0-position people
+        # (e.g. students) aren't dropped by the position-level table.
+        priors = await asyncio.to_thread(local_store().person_priors, base_ids, effective_prior_mode)
         ordered = sorted(dict.fromkeys(base_ids), key=lambda pid: (-priors.get(pid, 0.25), pid))
         if top_k and top_k > 0:
             ordered = ordered[:top_k]
@@ -249,7 +236,7 @@ async def _filter_only_role_rows(
         filters,
         include_attributes,
         max_results,
-        prior_mode,
+        effective_prior_mode,
     )
     out: list[dict[str, Any]] = []
     for index, row in enumerate(rows, start=1):
@@ -357,6 +344,7 @@ async def _batched_base_id_rows(
     batch_values = chunks(base_ids, BASE_ID_BATCH_SIZE)
     base_filter = strip_base_candidate_filter(filters)
     filter_only = is_filter_only_payload(payload)
+    prior_mode = _prior_mode_for_payload(payload)
     semantic_query = str(payload.get("semantic_query") or "").strip()
     query_embedding = None if filter_only or not semantic_query else await embedding(semantic_query)
     semaphore = asyncio.Semaphore(max(1, BASE_ID_BATCH_CONCURRENCY))
@@ -365,7 +353,13 @@ async def _batched_base_id_rows(
         async with semaphore:
             batch_filters = and_filters(base_filter, comparison("base_id", "In", batch))
             if filter_only:
-                rows = await _filter_only_role_rows(batch_filters, top_k=top_k, include_attributes=include_attributes)
+                rows = await _filter_only_role_rows(
+                    batch_filters,
+                    top_k=top_k,
+                    include_attributes=include_attributes,
+                    prior_mode=prior_mode,
+                    allow_shortcut=False,
+                )
             else:
                 rows = await _hybrid_role_rows_single(
                     payload,
@@ -397,9 +391,125 @@ async def hybrid_role_rows(
     from search_common import is_filter_only_payload, should_batch_base_ids
 
     if should_batch_base_ids(payload):
-        if is_filter_only_payload(payload) and not _has_position_level_filters(payload):
+        if is_filter_only_payload(payload) and not _has_extra_filters(filters):
             return await _filter_only_role_rows(filters, top_k=top_k, include_attributes=include_attributes, payload=payload)
         return await _batched_base_id_rows(payload, filters, top_k=top_k, include_attributes=include_attributes)
     if is_filter_only_payload(payload):
         return await _filter_only_role_rows(filters, top_k=top_k, include_attributes=include_attributes, payload=payload)
     return await _hybrid_role_rows_single(payload, filters, top_k=top_k, include_attributes=include_attributes)
+
+
+class DuckDBRetrievalDriver:
+    """``packs.search.core.backend.RetrievalDriver`` backed by local DuckDB."""
+
+    def __init__(
+        self,
+        payload: dict[str, Any],
+        filters: tuple | None,
+        *,
+        top_k: int,
+        include_attributes: list[str],
+        role_fn: Any = None,
+        summary_fn: Any = None,
+        company_signal_fn: Any = None,
+    ) -> None:
+        self.payload = dict(payload)
+        self.filters = filters
+        self.top_k = top_k
+        self.include_attributes = list(include_attributes)
+        self._role_fn = role_fn
+        self._summary_fn = summary_fn
+        self._company_signal_fn = company_signal_fn
+
+    async def search_vertical(self, vertical: str, plan: Any) -> Any:
+        from local_search_verticals import company_signal_rows, summary_search_rows
+        from packs.search.core.retriever import VerticalOutput
+        from search_common import strip_is_current_filter
+
+        role_fn = self._role_fn or hybrid_role_rows
+        summary_fn = self._summary_fn or summary_search_rows
+        signal_fn = self._company_signal_fn or company_signal_rows
+
+        if vertical == "role":
+            rows = await role_fn(
+                self.payload,
+                self.filters,
+                top_k=self.top_k,
+                include_attributes=self.include_attributes,
+            )
+        elif vertical == "summary":
+            rows = await summary_fn(
+                self.payload,
+                strip_is_current_filter(self.filters),
+                top_k=self.top_k,
+                include_attributes=self.include_attributes,
+            )
+        elif vertical == "company_signal":
+            rows = await signal_fn(
+                self.payload,
+                self.filters,
+                top_k=self.top_k,
+                include_attributes=self.include_attributes,
+            )
+        else:
+            rows = []
+
+        scores: dict[str, float] = {}
+        for row in rows:
+            pid = str(row.get("person_id") or row.get("base_id") or row.get("id") or "").strip()
+            if pid:
+                scores[pid] = max(scores.get(pid, 0.0), float(row.get("score") or 0.0))
+        return VerticalOutput(vertical=vertical, scores=scores, rows=rows)
+
+    async def filter_only_people(self, plan: Any) -> Any:
+        from packs.search.core.retriever import FilterOnlyOutput
+        from search_common import should_batch_base_ids
+
+        if self.filters is None:
+            return FilterOnlyOutput()
+
+        if self._role_fn is not None and self._role_fn is not hybrid_role_rows:
+            rows = await self._role_fn(
+                self.payload,
+                self.filters,
+                top_k=self.top_k,
+                include_attributes=self.include_attributes,
+            )
+        elif should_batch_base_ids(self.payload):
+            rows = await _batched_base_id_rows(
+                self.payload,
+                self.filters,
+                top_k=self.top_k,
+                include_attributes=self.include_attributes,
+            )
+        else:
+            rows = await _filter_only_role_rows(
+                self.filters,
+                top_k=self.top_k,
+                include_attributes=self.include_attributes,
+                payload=self.payload,
+                prior_mode=plan.prior_mode,
+                allow_shortcut=False,
+            )
+        person_ids = list(dict.fromkeys(
+            str(r.get("person_id") or r.get("base_id") or r.get("id") or "").strip()
+            for r in rows
+            if (r.get("person_id") or r.get("base_id") or r.get("id"))
+        ))
+        return FilterOnlyOutput(person_ids=person_ids, rows=rows)
+
+    async def scope_person_ids(self, person_ids: list[str], plan: Any) -> list[str]:
+        # Local DuckDB is single-tenant — no cross-operator filtering needed.
+        return list(person_ids)
+
+    async def fetch_priors(self, person_ids: list[str], prior_mode: str) -> dict[str, float]:
+        import asyncio
+
+        if not person_ids or not is_local_backend():
+            return {}
+        if self._role_fn is not None and self._role_fn is not hybrid_role_rows:
+            return {}
+        try:
+            return await asyncio.to_thread(local_store().person_priors, person_ids, prior_mode)
+        except Exception:
+            return {}

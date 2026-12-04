@@ -1068,10 +1068,10 @@ class LocalDuckDBSearchStore:
             return []
         out = list(raw_tokens)
         # Legacy local DuckDB builds stored raw title/company strings like
-        # ['director of engineering, games platform', 'netflix'] (<= 3 items).
-        # Derive stemmed 1..4-grams on the fly so existing local indexes get
-        # phrase_tokens recall immediately without requiring a full rebuild.
-        if len(raw_tokens) <= 4 and any(any(ch in tok for ch in ",/@-|()") or len(tok.split()) >= 2 for tok in raw_tokens):
+        # ['director of engineering, games platform', 'netflix'] or ['engineer', 'stripe']
+        # (<= 4 items). Derive stemmed 1..4-grams on the fly so existing local indexes
+        # get phrase_tokens recall immediately without requiring a full rebuild.
+        if len(raw_tokens) <= 4:
             extra: list[str] = []
             for tok in raw_tokens:
                 words = TOKEN_RE.findall(tok.lower())
@@ -1491,8 +1491,14 @@ class LocalDuckDBSearchStore:
 
         bm25_field = self._best_text_field(table, ["summary_tokens", "word_tokens", "doc2query", "summary"])
         bm25_queries = [str(query) for query in payload.get("bm25_queries") or [] if str(query).strip()]
-        # Support non-role bio/experience queries (e.g. "speaks Mandarin", "NeurIPS")
-        if not bm25_queries and not payload.get("semantic_query") and str(payload.get("query") or "").strip():
+        # Bare raw-query fallback ONLY when explicitly enabled AND no hard filters are active
+        if (
+            not bm25_queries
+            and not payload.get("semantic_query")
+            and payload.get("allow_bare_query_summary")
+            and people_filters is None
+            and str(payload.get("query") or "").strip()
+        ):
             bm25_queries = [str(payload["query"]).strip()]
 
         summary_attrs = list(dict.fromkeys([
