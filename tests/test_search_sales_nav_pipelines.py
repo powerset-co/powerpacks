@@ -482,6 +482,43 @@ class SalesNavPipelineTests(unittest.TestCase):
         self.assertEqual([len(call.args[1]["member_ids"]) for call in cloud.call_args_list], [100, 100, 50])
         self.assertEqual(ledger["steps"]["enrich_profiles"]["summary"]["enriched"], 250)
 
+    def test_sales_infer_ages_asks_once_then_runs_the_index_age_model_on_enriched_leads(self):
+        leads = [
+            {"member_id": "7", "experiences": [{"title": "Controller", "company_name": "Acme", "start_year": 2024, "is_current": True}],
+             "education": [{"degree": "BS", "school": "State", "end_year": 2015}]},
+            {"member_id": "8", "experiences": [], "education": []},                      # not enriched: nothing to infer from
+            {"member_id": "9", "experiences": [{"title": "CFO"}], "inferred_birth_year": 1980},  # already has one
+        ]
+        people = sales.age_inference_people(leads)
+        self.assertEqual([p["id"] for p in people], ["7"])
+        self.assertEqual(people[0]["work_experiences"][0], {"title": "Controller", "company_name": "Acme", "start_date": 2024, "end_date": None, "is_current": True})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lp = root / "pipeline.json"
+            ledger = sales.load(lp)
+            state = root / "state.json"
+            sales.write_json(state, {})
+            args = SimpleNamespace(infer_ages=False, confirm_llm=False, timeout=60)
+            def fake_run(cmd, timeout=300):
+                Path(cmd[cmd.index("--output") + 1]).write_text(json.dumps({"person_id": "7", "birth_year": 1993}) + "\n")
+                return {"returncode": 0, "json": {"status": "completed"}, "stdout": "", "stderr": ""}
+            with mock.patch.object(sales, "load_leads", return_value=leads), mock.patch.object(sales, "emit"), \
+                 mock.patch.object(sales, "run", side_effect=fake_run) as ran, \
+                 mock.patch.object(sales, "require", side_effect=lambda result, step: result["json"]), \
+                 mock.patch.object(sales, "ingest_page") as ingest, mock.patch.object(sales, "export_state") as export:
+                self.assertIsNone(sales.infer_ages_if_requested(args, lp, ledger, state))  # not asked for
+                args.infer_ages = True
+                self.assertEqual(sales.infer_ages_if_requested(args, lp, ledger, state), 20)  # blocked for approval
+                ran.assert_not_called()
+                args.confirm_llm = True
+                self.assertIsNone(sales.infer_ages_if_requested(args, lp, ledger, state))
+            page = sales.read_json(root / "pages" / "infer-ages.response.json")
+        self.assertEqual(page, {"leads": [{"member_id": 7, "inferred_birth_year": 1993}]})
+        self.assertIn("infer_ages.py", ran.call_args.args[0][1])
+        ingest.assert_called_once()
+        export.assert_called_once()
+        self.assertEqual(ledger["steps"]["infer_ages"]["summary"]["inferred"], 1)
+
     def test_sales_local_run_skips_enrich_and_member_urls_with_a_reason(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

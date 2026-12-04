@@ -67,7 +67,7 @@ RESULT_FIELDS = [
     "matched_traits_json",
     "role_start_year",
     "work_years",
-    "age_estimate",
+    "age",
     "mutual_count",
     "top_mutuals_json",
 ]
@@ -383,7 +383,7 @@ def result_row(rank: int, result: ScoreResult) -> dict[str, Any]:
         "matched_traits_json": json.dumps(result.matched_traits, sort_keys=True),
         "role_start_year": lead.get("role_start_year"),
         "work_years": lead.get("work_years"),
-        "age_estimate": lead.get("age_estimate"),
+        "age": lead.get("age"),
         "mutual_count": lead.get("mutual_count") or len(result.mutuals),
         "top_mutuals_json": json.dumps(top_mutuals, sort_keys=True),
     }

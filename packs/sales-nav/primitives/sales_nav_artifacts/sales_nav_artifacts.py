@@ -46,7 +46,8 @@ LEAD_FIELDS = [
     "education",
     "role_start_year",
     "work_years",
-    "age_estimate",
+    "inferred_birth_year",
+    "age",
     "result_index",
     "page_offset",
     "first_seen_at",
@@ -298,12 +299,14 @@ def normalize_lead(
             lead.get("experiences") or row.get("experiences") or [],
             lead.get("education") or row.get("education") or [],
         ),
+        "inferred_birth_year": lead.get("inferred_birth_year") or row.get("inferred_birth_year"),
         "result_index": row.get("result_index", page_meta.get("offset", 0) + index),
         "page_offset": page_meta.get("offset", 0),
         "first_seen_at": row.get("first_seen_at") or now,
         "last_seen_at": now,
         "times_seen": int(row.get("times_seen") or 0) + 1,
     })
+    row["age"] = datetime.now(timezone.utc).year - int(row["inferred_birth_year"]) if row.get("inferred_birth_year") else None
     return row
 
 
@@ -517,10 +520,10 @@ PRE_COLLEGE = re.compile(r"\b(high school|secondary|diploma|ged)\b", re.I)
 
 
 def career_facts(title: Any, experiences: list[dict[str, Any]], education: list[dict[str, Any]], this_year: int | None = None) -> dict[str, Any]:
-    """Year the current role began, years worked since college (internships out), and a rough age.
+    """Year the current role began and years worked since college (internships out).
 
-    All three come from profile years alone and are blank when the profile lacks them. Age assumes
-    a bachelor's at 22, so someone who got the degree late reads younger than they are.
+    Both come from profile years alone and are blank when the profile lacks them. Age is not
+    worked out here: it comes from the birth-year inference the pipeline runs on request.
     """
     this_year = this_year or datetime.now(timezone.utc).year
     def year(value: Any) -> int | None:
@@ -537,12 +540,7 @@ def career_facts(title: Any, experiences: list[dict[str, Any]], education: list[
     starts = [year(e.get("start_year")) for e in experiences if not INTERNSHIP.search(str(e.get("title") or ""))]
     starts = [y for y in starts if y and (graduated is None or y >= graduated)]
     first_job = min(starts, default=None)
-    born = (graduated or first_job) and (graduated or first_job) - 22
-    return {
-        "role_start_year": role_start,
-        "work_years": this_year - first_job if first_job else None,
-        "age_estimate": this_year - born if born else None,
-    }
+    return {"role_start_year": role_start, "work_years": this_year - first_job if first_job else None}
 
 
 def csv_value(value: Any) -> Any:

@@ -46,6 +46,7 @@ DEFAULT_BASE = Path(".powerpacks/sales-nav/runs")
 PIPELINE_REL = Path("packs/sales-nav/primitives/sales_nav_pipeline/sales_nav_pipeline.py")
 ARTIFACTS_REL = Path("packs/sales-nav/primitives/sales_nav_artifacts/sales_nav_artifacts.py")
 SCORER_REL = Path("packs/sales-nav/primitives/score_sales_nav_leads/score_sales_nav_leads.py")
+AGES_REL = Path("packs/indexing/primitives/infer_ages/infer_ages.py")
 ATTRIBUTION_REL = Path("packs/sales-nav/primitives/enrich_mutual_attribution/enrich_mutual_attribution.py")
 DEFAULT_COUNT = 25
 DEFAULT_ENRICH_LIMIT = int(os.environ.get("POWERPACKS_SALES_NAV_ENRICH_LIMIT", "100"))
@@ -767,6 +768,59 @@ def export_state(args: argparse.Namespace, ledger_path_: Path, ledger: dict[str,
     mark(ledger_path_, ledger, "export", "completed", summary=payload, command=" ".join(map(shlex.quote, cmd)))
 
 
+def age_inference_people(leads: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Enriched leads without a birth year yet, in the shape the index's age inference reads."""
+    return [
+        {
+            "id": str(lead["member_id"]),
+            "education": [
+                {"degree": e.get("degree"), "field_of_study": e.get("field_of_study"), "school": e.get("school"), "end_year": e.get("end_year")}
+                for e in lead.get("education") or []
+            ],
+            "work_experiences": [
+                {"title": e.get("title"), "company_name": e.get("company_name"), "start_date": e.get("start_year"),
+                 "end_date": e.get("end_year"), "is_current": bool(e.get("is_current"))}
+                for e in lead.get("experiences") or []
+            ],
+        }
+        for lead in leads
+        if lead.get("member_id") and not lead.get("inferred_birth_year") and (lead.get("education") or lead.get("experiences"))
+    ]
+
+
+def infer_ages_if_requested(args: argparse.Namespace, ledger_path_: Path, ledger: dict[str, Any], state: Path) -> int | None:
+    """Birth years for enriched leads, by the same model inference the local index uses. Asks first."""
+    if not (args.infer_ages or (ledger.get("artifacts") or {}).get("infer_ages")):
+        return None
+    ledger.setdefault("artifacts", {})["infer_ages"] = True
+    people = age_inference_people(load_leads(state))
+    if not people:
+        return None
+    payload = {"infer_ages": True, "state": str(state)}
+    aid = approval_id("llm", payload)
+    if not approved(ledger, aid) and not args.confirm_llm:
+        next_cmd = (
+            f"{sys.executable} {PIPELINE_REL} approve llm --ledger {shlex.quote(str(ledger_path_))} "
+            f"--approval-id {aid} --confirm && "
+            f"{sys.executable} {PIPELINE_REL} continue --ledger {shlex.quote(str(ledger_path_))} --infer-ages"
+        )
+        return block_approval(ledger_path_, ledger, "llm", payload, f"Infer ages for {len(people)} Sales Nav leads with LLM?", next_cmd)
+    ages_dir = state.parent / "ages"
+    ages_dir.mkdir(parents=True, exist_ok=True)
+    people_path, output_path = ages_dir / "people.jsonl", ages_dir / "inferred_ages.jsonl"
+    people_path.write_text("".join(json.dumps(person) + "\n" for person in people), encoding="utf-8")
+    cmd = [sys.executable, str(ROOT / AGES_REL), "--flattened", str(people_path), "--output", str(output_path)]
+    result = require(run(cmd, timeout=args.timeout), "infer_ages")
+    born = [{"member_id": int(row["person_id"]), "inferred_birth_year": row["birth_year"]} for row in read_jsonl(output_path) if row.get("birth_year")]
+    response_path = state.parent / "pages" / "infer-ages.response.json"
+    write_json(response_path, {"leads": born})
+    if born:
+        ingest_page(state, response_path)
+        export_state(args, ledger_path_, ledger, state)
+    mark(ledger_path_, ledger, "infer_ages", "completed", summary={"requested": len(people), "inferred": len(born), "infer_stats": result.get("infer_stats")})
+    return None
+
+
 def score_if_requested(args: argparse.Namespace, ledger_path_: Path, ledger: dict[str, Any], state: Path) -> int | None:
     criteria = args.criteria or (ledger.get("artifacts") or {}).get("score_criteria")
     if not criteria:
@@ -809,6 +863,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         resolve_mutual_urls(args, ledger_path_, ledger, state)
         enrich_mutual_attribution_step(args, ledger_path_, ledger, state)
         export_state(args, ledger_path_, ledger, state)
+        blocked = infer_ages_if_requested(args, ledger_path_, ledger, state)
+        if blocked is not None:
+            return blocked
         blocked = score_if_requested(args, ledger_path_, ledger, state)
         if blocked is not None:
             return blocked
@@ -908,6 +965,7 @@ def add_common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--count", type=int, default=DEFAULT_COUNT)
     parser.add_argument("--criteria")
     parser.add_argument("--threshold", type=float, default=0.7)
+    parser.add_argument("--infer-ages", action="store_true", help="Infer a birth year per enriched lead with the index's age model (asks for approval)")
     parser.add_argument("--confirm-llm", action="store_true")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--timeout", type=int, default=3600)

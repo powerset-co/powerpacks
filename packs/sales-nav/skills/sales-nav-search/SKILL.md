@@ -183,9 +183,12 @@ the pool comes from structure and the precision from scoring.
   profiles. Run a first page without `sweep` to read `max_total_count`, tell the user how many
   people and pages the sweep is, and sweep on their yes. Then score against the brief (how long in
   the role, how many years before it) rather than filtering further; people with no mutuals stay
-  in the list with an empty path. Enriched leads carry `role_start_year`, `work_years` (since
-  college, internships out) and `age_estimate` (assumes a bachelor's at 22, so a late degree reads
-  young; call it an estimate) in `exports/leads.csv` and in the scorer's ranked `matches.csv`.
+  in the list with an empty path. Enriched leads carry `role_start_year` and `work_years` (since
+  college, internships out) in `exports/leads.csv` and in the scorer's ranked `matches.csv`. For
+  ages, `$PIPE continue --ledger <ledger> --infer-ages` runs the same birth-year inference the
+  local index uses on the enriched leads; it is a model call, answers `blocked_approval` once like
+  scoring, and fills `inferred_birth_year` and `age`. Run it before scoring so the ranked table
+  has the age; it is an inference, and reads young for people who got a degree late.
   Only enriched leads have them, and enrichment stops at `--enrich-limit` (100): for a bigger
   roster, say how many profiles it would fetch and raise the limit on the user's yes.
 - **A specific person by name**: `keywords` = the name (the one everyday use of keywords), company
