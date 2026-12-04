@@ -169,6 +169,26 @@ class GroupCollectionTests(unittest.TestCase):
         self.assertEqual(payload['groups'], ['Study small@g.us'])
         self.assertEqual(payload['messages'][0]['sender'], 'Alex Owner')
 
+    def test_unreadable_chat_db_keeps_imessage_people_and_collects_the_rest(self):
+        """Full Disk Access off: chat.db can't be opened. The run goes on for everyone else, and a
+        person with iMessage history keeps the bundle they had (it once failed the whole refresh)."""
+        con = open_store(store_path(self.root))
+        self.addCleanup(con.close)
+        queries.upsert_owner(con, json.dumps({'name': 'Alex Owner'}), 'owner', '2026-10-01')
+        texter = Person('candidate:phone:+15550101', 'Casey Delta', (), ('+15550101',), ('imessage',))
+        for person, channel in ((self.person, 'whatsapp'), (texter, 'imessage')):
+            queries.upsert_candidates(con, [(person.person_id, person.full_name, 0, '{}', '2026-10-01')])
+            queries.insert_candidate_identifiers(con, [(person.person_id, 'phone', person.phones[0], person.phones[0])])
+            queries.insert_candidate_sources(con, [(person.person_id, channel)])
+        queries.upsert_bundle(con, texter.person_id, '{"kept": true}', 'old', '2026-10-01')
+        con.commit()
+        self.group('small@g.us', 3)
+        self.message('small@g.us', 'hello', '15550999@s.whatsapp.net', from_me=True)
+        result = Collect(con, self.root, 100, self.root / 'no-access/chat.db').run()
+        self.assertEqual((result.counts['bundles'], result.counts['skipped_imessage_unreadable']), (1, 1))
+        kept = con.execute('SELECT payload_json FROM bundles WHERE candidate_id = ?', (texter.person_id,)).fetchone()[0]
+        self.assertEqual(kept, '{"kept": true}')
+
     def test_imessage_twenty_five_cap_and_named_other(self):
         clock = patch('packs.ingestion.primitives.deep_context_v2.collect.readers.datetime').start()
         self.addCleanup(patch.stopall)

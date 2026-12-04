@@ -96,6 +96,11 @@ function serve(answer: (url: string, options?: RequestInit) => RefreshState) {
   return fetch
 }
 
+/** Whether the page asked for this URL. */
+function fetchCalled(url: string): boolean {
+  return vi.mocked(globalThis.fetch).mock.calls.some(([called]) => called === url)
+}
+
 /** Whether the page posted exactly this settings form. */
 function sent(fetch: { mock: { calls: [string, RequestInit?][] } }, form: string): boolean {
   return fetch.mock.calls.some(
@@ -235,6 +240,38 @@ it("shows Gmail's sign-in block only while a mailbox is expired, from the live a
   expect(await screen.findByText("Gmail sign-in expired for casey@example.com")).toBeTruthy()
   expect(screen.queryByRole("region", { name: "Gmail sign-in" })).toBeNull()
   expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull()
+  accounts = saved
+})
+
+it("hides Gmail's sign-in block once every mailbox is signed in, even after an earlier job", async () => {
+  const saved = accounts
+  // A sync or reconnect from earlier stays in the server's jobs until it restarts.
+  accounts = {
+    ...accounts,
+    accounts: accounts.accounts.map((account) => ({ ...account, health: "ok" })),
+    jobs: { "casey@example.com": { state: "done", step: "Synced." } },
+  }
+  serve(() => state)
+  mount(<RefreshPage />)
+  await screen.findByRole("heading", { name: "Scheduled tasks" })
+  await waitFor(() => expect(fetchCalled("/accounts/api/accounts")).toBe(true))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(screen.queryByRole("region", { name: "Gmail sign-in" })).toBeNull()
+  expect(screen.queryByText("Signed in")).toBeNull()
+  accounts = saved
+})
+
+it("closes Gmail's sign-in block with × once the reconnected mailbox is signed in", async () => {
+  const saved = accounts
+  serve(() => state)
+  mount(<RefreshPage />)
+  // Nothing signed in yet: no ×, the expired mailbox can't be hidden.
+  fireEvent.click(await screen.findByRole("button", { name: "Reconnect" }))
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+  accounts = { ...accounts, accounts: accounts.accounts.map((account) => ({ ...account, health: "ok" })) }
+  expect(await screen.findByText("Signed in")).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+  expect(screen.queryByRole("region", { name: "Gmail sign-in" })).toBeNull()
   accounts = saved
 })
 
