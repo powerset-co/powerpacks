@@ -24,4 +24,7 @@ A new file here must also be listed in `packages/search-core/pyproject.toml`.
 
 | Module | Used by cloud | Used by local |
 | --- | --- | --- |
-| `title_filter.py` | role vertical, every core-regex title match | `local_search_backend.hybrid_role_rows` |
+| `title_filter.py` | role vertical, every core-regex title match (incl. grouped patterns & founders) | `local_search_backend.hybrid_role_rows` |
+| `prefilter.py` | pre-filter intersection (`base_candidate_ids`) & 0-position shortcut | `apply_prefilters` & `local_search_backend` |
+| `fusion.py` | cross-vertical RRF score normalization & prior blending | `execute_role_search` cross-vertical merge & prior blending |
+| `prior.py` | static `prior_score` (pedigree + Taste + warmth + noise gating) | `local_person_priors` & filter-only ordering |

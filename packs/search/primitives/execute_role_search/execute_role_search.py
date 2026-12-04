@@ -133,13 +133,27 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         verticals["summary"].update(status="skipped_empty_prefilter")
         verticals["company_signal"].update(status="skipped_empty_prefilter")
     else:
-        role_rows = await local_search_backend.hybrid_role_rows(payload, filters, top_k=args.top_k, include_attributes=INCLUDE_ATTRIBUTES)
+        # Run verticals in parallel; search_embeddings deduplicates & caches
+        # concurrent embedding requests for the same query text.
+        from packs.search.core.fusion import fuse_vertical_scores
+
+        shared_payload = dict(payload)
+        if state.get("query") and not shared_payload.get("query"):
+            shared_payload["query"] = state.get("query")
+
+        role_rows, summary_rows, signal_rows = await asyncio.gather(
+            local_search_backend.hybrid_role_rows(
+                shared_payload, filters, top_k=args.top_k, include_attributes=INCLUDE_ATTRIBUTES
+            ),
+            summary_search_rows(
+                shared_payload, strip_is_current_filter(filters), top_k=args.top_k, include_attributes=INCLUDE_ATTRIBUTES
+            ),
+            company_signal_rows(
+                shared_payload, filters, top_k=args.top_k, include_attributes=INCLUDE_ATTRIBUTES
+            ),
+        )
         verticals["role"].update(status="completed", row_count=len(role_rows))
-        # Prod's summary vertical is person-level: its eligibility prefilter is
-        # built with is_current=None so past positions can qualify a person.
-        summary_rows = await summary_search_rows(payload, strip_is_current_filter(filters), top_k=args.top_k, include_attributes=INCLUDE_ATTRIBUTES)
         verticals["summary"].update(status="completed" if summary_rows or local_namespace_exists("summaries") else "skipped_missing_namespace", row_count=len(summary_rows))
-        signal_rows = await company_signal_rows(payload, filters, top_k=args.top_k, include_attributes=INCLUDE_ATTRIBUTES)
         signal_row_count = local_namespace_row_count("company_signals")
         if signal_rows:
             signal_status = "completed"
@@ -150,7 +164,30 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         else:
             signal_status = "completed"
         verticals["company_signal"].update(status=signal_status, row_count=len(signal_rows), namespace_row_count=signal_row_count)
-        rows = [*role_rows, *summary_rows, *signal_rows]
+
+        # Normalize cross-vertical scores via shared RRF when multiple verticals
+        # contribute so incompatible raw score scales cannot scramble ranking.
+        active_verticals = [name for name, rlist in [("role", role_rows), ("summary", summary_rows), ("company_signal", signal_rows)] if rlist]
+        if len(active_verticals) > 1:
+            per_vertical: dict[str, dict[str, float]] = {}
+            for vname, rlist in [("role", role_rows), ("summary", summary_rows), ("company_signal", signal_rows)]:
+                if not rlist:
+                    continue
+                vmap: dict[str, float] = {}
+                for row in rlist:
+                    pid = str(row.get("person_id") or row.get("base_id") or row.get("id") or "")
+                    if pid:
+                        vmap[pid] = max(vmap.get(pid, 0.0), float(row.get("score") or 0.0))
+                per_vertical[vname] = vmap
+            fused_scores = fuse_vertical_scores(per_vertical)
+            rows = [*role_rows, *summary_rows, *signal_rows]
+            for row in rows:
+                pid = str(row.get("person_id") or row.get("base_id") or row.get("id") or "")
+                if pid in fused_scores:
+                    row["score"] = fused_scores[pid]
+            rows.sort(key=lambda r: (-float(r.get("score") or 0.0), str(r.get("id") or "")))
+        else:
+            rows = [*role_rows, *summary_rows, *signal_rows]
     candidates = dedupe_people(rows, limit=args.limit)
     company_union_candidates = prefilters.get("company_union_candidates") or prefilters.get("company_union_candidate_ids") or []
     candidates = merge_company_union_candidates(candidates, company_union_candidates, limit=args.limit)

@@ -1,4 +1,4 @@
-"""packs.search.core.title_filter: the cloud's title filter, shared with local search."""
+"""packs.search.core: shared search core unit and package-boundary tests."""
 import asyncio
 import sys
 import unittest
@@ -7,7 +7,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from packs.search.core import title_filter  # noqa: E402
+from packs.search.core import (  # noqa: E402
+    blend_prior_scores,
+    can_shortcut_base_ids,
+    compute_person_prior,
+    fuse_vertical_scores,
+    intersect_candidate_ids,
+    title_filter,
+)
 
 
 class FakeBackend:
@@ -28,7 +35,10 @@ class GlobTermsTests(unittest.TestCase):
             (r"\bfintech|\bpayments?|\bbanking", ["banking", "fintech", "payment"]),
             (r"\bchip.design|\bVLSI", ["design", "vlsi"]),
             (r"\bA\.?I\.?\b|\bmachine.learning", None),
-            (r"\b(ceo|chief executive)\b", None),
+            (r"\b(ceo|chief executive)\b", ["ceo", "chief executive"]),
+            (r"\b(data\ scientist|ml\ engineer)\b", ["data scientist", "ml engineer"]),
+            (r"customer.{0,10}(support|service)", ["customer"]),
+            (r"(?:senior\s+)?(backend\s+engineer|systems\s+engineer)", ["engineer"]),
             (r"\bML\b", None),
             (r"\bManaging\ Director\ \(Asia\ Pacific\)", ["managing director"]),
         ]
@@ -75,6 +85,57 @@ class FetchTitleMatchesTests(unittest.TestCase):
             self.assertIsNone(run([{"regex": r"\bCEO\b"}]))
         finally:
             title_filter.MAX_MATCHES = old
+
+
+class SharedPrefilterFusionPriorTests(unittest.TestCase):
+    def test_intersect_candidate_ids_preserves_order_and_never_overwrites(self):
+        self.assertEqual(intersect_candidate_ids(None, ["a", "b", "a", "c"]), ["a", "b", "c"])
+        self.assertEqual(intersect_candidate_ids(["c", "a", "b"], ["b", "c", "d"]), ["c", "b"])
+        self.assertEqual(intersect_candidate_ids([], ["a", "b"]), [])
+
+    def test_can_shortcut_base_ids(self):
+        self.assertTrue(can_shortcut_base_ids(has_base_ids=True, has_position_level_filters=False))
+        self.assertFalse(can_shortcut_base_ids(has_base_ids=True, has_position_level_filters=True))
+        self.assertFalse(can_shortcut_base_ids(has_base_ids=False, has_position_level_filters=False))
+
+    def test_fuse_vertical_scores_normalizes_incompatible_scales(self):
+        # Raw cosine (0.85) must not beat top-ranked role RRF (0.03)
+        fused = fuse_vertical_scores({
+            "role": {"p_role": 0.035, "p_both": 0.030},
+            "company_signal": {"p_sig": 0.90, "p_both": 0.80},
+        })
+        self.assertGreater(fused["p_both"], fused["p_role"])
+        self.assertGreater(fused["p_role"], fused["p_sig"])
+
+    def test_blend_prior_scores_breaks_filter_only_ties(self):
+        tied = {"p1": 1.0, "p2": 1.0, "p3": 1.0}
+        blended = blend_prior_scores(tied, {"p1": 0.2, "p2": 0.9, "p3": 0.5})
+        ordered = sorted(blended, key=lambda pid: blended[pid], reverse=True)
+        self.assertEqual(ordered, ["p2", "p3", "p1"])
+
+    def test_compute_person_prior_orders_quality_and_demotes_noise(self):
+        high = compute_person_prior(
+            employee_taste=8.5,
+            warmth=3.5,
+            total_interactions=80,
+            days_since_last_interaction=10,
+            worth="yes",
+        )
+        mid = compute_person_prior(
+            seniority_band="senior",
+            company_funding_total=100_000_000,
+            years_of_experience=8,
+            has_positions=True,
+            has_summary=True,
+            total_interactions=5,
+        )
+        noise = compute_person_prior(
+            employee_taste=9.0,
+            is_automated_sender=0.95,
+        )
+        self.assertGreater(high["prior_score"], mid["prior_score"])
+        self.assertTrue(noise["is_noise"])
+        self.assertLess(noise["prior_score"], 0.06)
 
 
 class PackageBoundaryTests(unittest.TestCase):

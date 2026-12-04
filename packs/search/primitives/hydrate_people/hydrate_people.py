@@ -681,15 +681,25 @@ def stored_profile(row: dict[str, Any]) -> dict[str, Any]:
     return context
 
 
-def fetch_local_person_batch(db_path: str, person_ids: list[str]) -> list[dict[str, Any]]:
+def fetch_local_person_batch(db_path: str, person_ids: list[str], *, conn: Any = None) -> list[dict[str, Any]]:
     """Each person's stored profile, one row read per person."""
     import duckdb  # type: ignore
 
-    with duckdb.connect(str(db_path), read_only=True) as conn:
-        prepare_requested_ids(conn, person_ids)
-        profile_table = _profile_table(conn)
-        profiles = local_rows(conn, profile_table, select_columns=LOCAL_PROFILE_HYDRATE_COLUMNS) if profile_table else []
-        interaction_counts = local_interaction_counts(conn, person_ids)
+    if conn is not None:
+        cursor = conn.cursor()
+        try:
+            prepare_requested_ids(cursor, person_ids)
+            profile_table = _profile_table(cursor)
+            profiles = local_rows(cursor, profile_table, select_columns=LOCAL_PROFILE_HYDRATE_COLUMNS) if profile_table else []
+            interaction_counts = local_interaction_counts(cursor, person_ids)
+        finally:
+            cursor.close()
+    else:
+        with duckdb.connect(str(db_path), read_only=True) as local_conn:
+            prepare_requested_ids(local_conn, person_ids)
+            profile_table = _profile_table(local_conn)
+            profiles = local_rows(local_conn, profile_table, select_columns=LOCAL_PROFILE_HYDRATE_COLUMNS) if profile_table else []
+            interaction_counts = local_interaction_counts(local_conn, person_ids)
     by_person = {str(profile.get("person_id") or profile.get("base_id") or profile.get("id")): profile for profile in profiles}
     rows = []
     for pid in person_ids:
@@ -757,17 +767,18 @@ def fetch_local_person_rows(
     requested_workers = workers or positive_int(os.getenv("POWERPACKS_LOCAL_HYDRATE_WORKERS"), DEFAULT_LOCAL_WORKERS)
     batches = chunked(person_ids, effective_batch_size)
     effective_workers = min(max(1, requested_workers), len(batches))
-    if effective_workers <= 1:
-        rows: list[dict[str, Any]] = []
-        for batch in batches:
-            rows.extend(fetch_local_person_batch(db_path, batch))
-        return rows
+    with duckdb.connect(str(db_path), read_only=True) as shared_conn:
+        if effective_workers <= 1:
+            rows: list[dict[str, Any]] = []
+            for batch in batches:
+                rows.extend(fetch_local_person_batch(db_path, batch, conn=shared_conn))
+            return rows
 
-    rows = []
-    with ThreadPoolExecutor(max_workers=effective_workers) as pool:
-        for batch_rows in pool.map(lambda batch: fetch_local_person_batch(db_path, batch), batches):
-            rows.extend(batch_rows)
-    return rows
+        rows = []
+        with ThreadPoolExecutor(max_workers=effective_workers) as pool:
+            for batch_rows in pool.map(lambda batch: fetch_local_person_batch(db_path, batch, conn=shared_conn), batches):
+                rows.extend(batch_rows)
+        return rows
 
 
 def artifact_dir(state_path: Path, state: dict[str, Any]) -> Path:
