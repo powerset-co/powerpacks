@@ -14,7 +14,7 @@ interface SourcePillsProps extends Omit<HTMLAttributes<HTMLSpanElement>, "childr
 
 export function SourcePills({ channels, size, counts, className, ...rest }: SourcePillsProps) {
   return (
-    <span className={cn("inline-flex flex-nowrap gap-1 overflow-hidden", className)} {...rest}>
+    <span className={cn("inline-flex flex-nowrap gap-2 overflow-hidden", className)} {...rest}>
       {channels.map((channel) => (
         <SourcePill key={channel} channel={channel} size={size} count={counts?.[channel]} />
       ))}
