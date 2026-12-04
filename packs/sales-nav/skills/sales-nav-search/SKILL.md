@@ -123,8 +123,18 @@ compact summaries in chat, and never paste lead payloads into commands.
 `args`: `company_ids` + `company_names` (always pass the names), `past_company_ids` +
 `past_company_names`, `seniority_ids`, `function_ids`, `geography_ids` + `geography_names`,
 `headcount_ids`, `industry_id`, `title_ids` (from resolve; `title` text also works and is resolved
-for you), `keywords`, `count` (25 max), `start_offset`. The local session cannot do
-`past_company_ids`, `headcount_ids` or `industry_id` and reports them in `unsupported_filters`.
+for you), `keywords`, `count` (25 max), `start_offset`, `years_in_position` and
+`years_at_company` (one tenure bucket each), `any_degree` (true drops the 2nd-degree filter:
+everyone matching, with or without a path in). The local session cannot do `past_company_ids`,
+`headcount_ids`, `industry_id`, the tenure buckets or `any_degree`, and reports them in
+`unsupported_filters`.
+
+A query with `"sweep": true` beside its `args` loads every page instead of the first (cloud
+only). Over LinkedIn's 1,000-result limit it runs once per time-in-role bucket. Its summary adds
+`pages` and `capped`; `capped: true` means one bucket alone was over the limit and people were
+left out, so narrow it (one firm per query, a title) and say so.
+
+Tenure: 1 under 1 year, 2 1-2 years, 3 3-5 years, 4 6-10 years, 5 over 10 years.
 
 Seniority: 100 In Training, 110 Entry, 120 Senior, 130 Strategic, 200 Manager, 210 Senior Manager,
 220 Director, 300 VP, 310 CXO, 320 Owner/Partner. Leaders = 220,300,310,320; executives = 310,320.
@@ -166,6 +176,14 @@ the pool comes from structure and the precision from scoring.
   company + the keyword only as a last resort (it finds alumni). Then score with criteria that give
   0 to trustees, board-only, grants, accounting, faculty, real estate operations and generic
   advisors.
+- **Everyone in a role at named firms, or recently promoted into it** ("controllers at these six
+  fund administrators who got the title in the last two years"): one query per firm, company +
+  `title_ids`, `any_degree: true`, `"sweep": true`. "Recently" is `years_in_position` `"1"` and
+  `"2"` as two queries per firm; leave it off to load the whole roster and judge recency from the
+  profiles. Run a first page without `sweep` to read `max_total_count`, tell the user how many
+  people and pages the sweep is, and sweep on their yes. Then score against the brief (how long in
+  the role, how many years before it) rather than filtering further; people with no mutuals stay
+  in the list with an empty path.
 - **A specific person by name**: `keywords` = the name (the one everyday use of keywords), company
   if known.
 
@@ -193,4 +211,4 @@ name and URL. Counts against the same 100 a day.
 
 - It does not write leads into contacts. Lead to contact promotion is a separate, future skill.
 - It does not promote leads into a Powerset set; that is the web app's job.
-- It does not page on its own. More pages are the user's call, one query id each.
+- It does not page on its own unless a query is marked `sweep`, and a sweep is the user's call.

@@ -59,12 +59,17 @@ SEARCH_ARGS = {
     "company_ids", "company_names", "past_company_ids", "past_company_names",
     "seniority_ids", "function_ids", "geography_ids", "geography_names", "headcount_ids",
     "industry_id", "title", "title_ids", "keywords", "count", "start_offset",
+    "years_in_position", "years_at_company", "any_degree",
 }
 PLAN_METADATA_KEYS = {
     "id", "label", "name", "description", "reason", "notes", "args", "search_args", "tool_args",
-    "queries", "searches", "steps", "criteria", "score_criteria",
+    "queries", "searches", "steps", "criteria", "score_criteria", "sweep",
 }
-LOCAL_UNSUPPORTED = ("past_company_ids", "headcount_ids", "industry_id")
+LOCAL_UNSUPPORTED = ("past_company_ids", "headcount_ids", "industry_id", "years_in_position", "years_at_company", "any_degree")
+# Sales Nav tenure buckets, for years_in_position and years_at_company.
+TENURE = {"1": "under 1 year", "2": "1-2 years", "3": "3-5 years", "4": "6-10 years", "5": "over 10 years"}
+# LinkedIn stops answering one query past this many results; a sweep over it splits by time in role.
+SWEEP_CAP = 1000
 
 
 def now() -> str:
@@ -248,9 +253,30 @@ def cloud_call(route: str, body: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError(f"Powerset API {route} answered HTTP {exc.code}: {detail}") from exc
 
 
+def cloud_search(args: dict[str, Any]) -> dict[str, Any]:
+    """One page from the API. An API that predates a filter ignores it silently, so check the echo."""
+    payload = cloud_call("/search", args)
+    echoed = payload.get("filters_used") or {}
+    ignored = [key for key in ("years_in_position", "years_at_company", "any_degree") if args.get(key) and not echoed.get(key)]
+    if ignored and not payload.get("error"):
+        raise RuntimeError(f"The Powerset API ignored {', '.join(ignored)}; it needs the release that adds these filters.")
+    return payload
+
+
 def cloud_searches(plan_args: list[dict[str, Any]]) -> list[dict[str, Any]]:
     with ThreadPoolExecutor(max_workers=CLOUD_WORKERS) as pool:
-        return list(pool.map(lambda args: cloud_call("/search", args), plan_args))
+        return list(pool.map(cloud_search, plan_args))
+
+
+def sweep_pages(args: dict[str, Any], search: Any = None) -> list[dict[str, Any]]:
+    """Every page of one cloud query, in order. Over LinkedIn's cap, one sweep per time-in-role bucket."""
+    search = search or cloud_search
+    pages = [search(args)]
+    if int(pages[0].get("max_total_count") or 0) > SWEEP_CAP and not args.get("years_in_position"):
+        return [page for bucket in TENURE for page in sweep_pages({**args, "years_in_position": bucket}, search)]
+    while pages[-1].get("has_more") and (pages[-1].get("next_start_offset") or SWEEP_CAP) < SWEEP_CAP:
+        pages.append(search({**args, "start_offset": pages[-1]["next_start_offset"]}))
+    return pages
 
 
 # ── Local: the user's own LinkedIn session ──────────────────────────────────────
@@ -426,6 +452,7 @@ def normalize_search_plan(raw: Any, *, set_id: str | None, conversation_id: str 
         plan.append({
             "id": str(item.get("id") or f"search_{index + 1}"),
             "label": str(label),
+            "sweep": bool(item.get("sweep")),
             "args": tool_args,
             "raw_args": raw_args,
         })
@@ -550,6 +577,12 @@ def filters_description(args: dict[str, Any]) -> str:
         parts.append("headcount=" + ",".join(map(str, args["headcount_ids"])))
     if args.get("keywords"):
         parts.append(f"keywords={args['keywords']}")
+    if args.get("years_in_position"):
+        parts.append("time_in_role=" + TENURE.get(str(args["years_in_position"]), str(args["years_in_position"])))
+    if args.get("years_at_company"):
+        parts.append("time_at_company=" + TENURE.get(str(args["years_at_company"]), str(args["years_at_company"])))
+    if args.get("any_degree"):
+        parts.append("any degree")
     if int(args.get("start_offset") or 0):
         parts.append(f"start_offset={args['start_offset']}")
     return "; ".join(parts) if parts else "no specific filters"
@@ -595,8 +628,14 @@ def run_searches(args: argparse.Namespace, ledger_path_: Path, ledger: dict[str,
     if not pending:
         return
     backend = backend_of(ledger)
+    sweeps = [(index, item) for index, item in pending if item.get("sweep")]
+    if sweeps and backend != "cloud":
+        raise RuntimeError("A sweep needs a Powerset set (--set-id); this Mac's LinkedIn session pages one query at a time.")
+    for index, item in sweeps:
+        run_sweep(ledger_path_, ledger, state, pages, index, item)
+    pending = [(index, item) for index, item in pending if not item.get("sweep")]
     plan_args = [dict(item["args"]) for _, item in pending]
-    payloads = cloud_searches(plan_args) if backend == "cloud" else local_searches(plan_args)
+    payloads = (cloud_searches(plan_args) if backend == "cloud" else local_searches(plan_args)) if pending else []
     for (index, item), payload in zip(pending, payloads):
         response_path = pages / f"sales-nav-search-{index:03d}.response.json"
         write_json(response_path, payload)
@@ -605,6 +644,28 @@ def run_searches(args: argparse.Namespace, ledger_path_: Path, ledger: dict[str,
         ingested = ingest_page(state, response_path)
         mark(ledger_path_, ledger, f"search_{index:03d}", "completed",
              summary=search_summary(item, payload, ingested), response=str(response_path), backend=backend)
+
+
+def run_sweep(ledger_path_: Path, ledger: dict[str, Any], state: Path, pages: Path, index: int, item: dict[str, Any]) -> None:
+    """One query, every page: each page is saved and ingested, the summary covers the whole sweep."""
+    answers = sweep_pages(dict(item["args"]))
+    before = (read_json(state, {}) or {}).get("counts", {}).get("leads", 0)
+    ingested: dict[str, Any] = {}
+    for number, payload in enumerate(answers):
+        response_path = pages / f"sales-nav-search-{index:03d}-{number:03d}.response.json"
+        write_json(response_path, payload)
+        if payload.get("error") and not payload.get("leads"):
+            raise RuntimeError(f"search {item['label']!r} page {number + 1}: {payload['error']}")
+        ingested = ingest_page(state, response_path)
+    summary = search_summary(item, answers[-1], ingested)
+    summary.update({
+        "sweep": True,
+        "pages": len(answers),
+        "new_leads": int(ingested.get("lead_count") or 0) - int(before or 0),
+        # A bucket still over the cap means people were left behind; say so instead of looking complete.
+        "capped": any(int(payload.get("max_total_count") or 0) > SWEEP_CAP for payload in answers),
+    })
+    mark(ledger_path_, ledger, f"search_{index:03d}", "completed", summary=summary, backend="cloud")
 
 
 def search_summaries(ledger: dict[str, Any]) -> list[dict[str, Any]]:
