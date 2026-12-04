@@ -73,8 +73,7 @@ from packs.ingestion.primitives.discover.messages.wacli.runtime import Primitive
 from packs.ingestion.primitives.imports import common as import_common
 from packs.ingestion.primitives.imports.gmail.importer import GmailImport
 from packs.ingestion.primitives.imports.messages.importer import MessagesImport
-from packs.ingestion.primitives.setup.automations import accounts, msgvault_home, oauth_browser
-from packs.ingestion.primitives.setup.automations.gmail_token import count_messages
+from packs.ingestion.primitives.setup.automations import accounts, gmail_token, msgvault_home, oauth_browser
 from packs.ingestion.primitives.setup.automations.browser_flows import BrowserSetup, TestUsers
 from packs.ingestion.primitives.setup.automations.oauth_browser import chromium_installed
 from packs.ingestion.primitives.setup.msgvault_setup import build_parser as msgvault_parser
@@ -124,7 +123,14 @@ class GmailCount:
         self.mailboxes[email] = (read, total)
         return {"read": sum(read for read, _ in self.mailboxes.values()),
                 "total": sum(total for _, total in self.mailboxes.values())}
+
+    def left(self) -> int:
+        """Messages the sync still has to read in the mailboxes it has started."""
+        return sum(total - read for read, total in list(self.mailboxes.values()))
+
 _PERMISSION_POLL_SECONDS = 2
+# How often the extra-project setup looks at how much mail the sync has left.
+_QUOTA_CHECK_SECONDS = 15
 # How long the Connect screen's WhatsApp link holds setup's lock waiting on a scan or a phone number.
 CONNECT_LINK_SECONDS = int(os.environ.get("POWERPACKS_WHATSAPP_CONNECT_SECONDS", "600"))
 DESKTOP = os.environ.get("POWERPACKS_DESKTOP") == "1"
@@ -292,14 +298,25 @@ class SourceOnboarding:
                             action={"command": "; ".join(item["authorize_command"] for item in health.get("accounts", [])
                                                          if "authorize_command" in item)})
 
-    def _gmail_quota_apps(self, home: Path, synced: threading.Event, apps: list[str]) -> None:
-        """Set up extra Google projects while the first sync runs; each joins the sync once ready.
+    def _gmail_quota_apps(self, home: Path, synced: threading.Event, count: GmailCount) -> None:
+        """Add extra Google projects to the running sync while the mail it has left needs them.
 
-        Each one is a project, an OAuth client and a sign-in per mailbox. The sync never waits on
-        these: it started on the main project. Setup ends when the sync does, when Google says the
-        account may own no more projects, or at a step that does not finish."""
+        Every Gmail sync, the first or a later one, starts on the main project, and extra projects
+        whose sign-in still works join it at once. Another one is set up (project, OAuth client,
+        the mailboxes as test users, a sign-in per mailbox) whenever the mail left would take
+        GMAIL_QUOTA_WORTH_MINUTES or more at the current pace; it joins within 30 seconds. So a
+        daily sync of a few hundred messages sets nothing up, and a large first sync or a long
+        backlog grows to as many projects as it needs. Setup ends when the sync does, when Google
+        says the account may own no more projects, or at a step that does not finish."""
         login = self.gmail_emails[0]
-        for app in apps:
+        working = [app for app in msgvault_home.GMAIL_QUOTA_APPS if all(
+            (check := gmail_token.check_token(home, email, quota_app=app)) and check.status == "healthy"
+            for email in self.gmail_emails)]
+        projects = 1 + len(working)
+        for app in [app for app in msgvault_home.GMAIL_QUOTA_APPS if app not in working]:
+            while count.left() < projects * msgvault_home.GMAIL_PROJECT_MESSAGES_A_MINUTE * msgvault_home.GMAIL_QUOTA_WORTH_MINUTES:
+                if synced.wait(_QUOTA_CHECK_SECONDS):
+                    return
             if synced.is_set():
                 return
             base = ["--home", str(home), "--oauth-app", app,
@@ -319,19 +336,15 @@ class SourceOnboarding:
             if any(oauth_browser.authorize_account(home, email, app, force=False, quota=True)["status"] != "ok"
                    for email in self.gmail_emails):
                 return
+            projects += 1
 
-    def _gmail_quota_setup(self, home: Path, synced: threading.Event) -> threading.Thread | None:
-        """Start the extra projects' setup for a first sync that is worth it; None when it is not."""
-        window = f"after:{self.sync_after}" if self.sync_after else ""
-        # A refresh reads through the main project only.
-        apps = list(msgvault_home.GMAIL_QUOTA_APPS) if (
-            not self.refresh and msgvault_home.msgvault_has_quota_apps()
-            and sum(count_messages(home, email, window) or 0 for email in self.gmail_emails)
-            >= msgvault_home.GMAIL_QUOTA_MIN_MESSAGES) else []
+    def _gmail_quota_setup(self, home: Path, synced: threading.Event, count: GmailCount) -> threading.Thread | None:
+        """Start adding extra projects beside the sync; None when this msgvault can't read through them."""
+        apps = list(msgvault_home.GMAIL_QUOTA_APPS) if msgvault_home.msgvault_has_quota_apps() else []
         msgvault_home.name_gmail_quota_apps(home, apps)
         if not apps:
             return None
-        setup = threading.Thread(target=self._gmail_quota_apps, args=(home, synced, apps), daemon=True)
+        setup = threading.Thread(target=self._gmail_quota_apps, args=(home, synced, count), daemon=True)
         setup.start()
         return setup
 
@@ -350,10 +363,10 @@ class SourceOnboarding:
         self._write("gmail.syncing")
         count = GmailCount()
         # A refresh syncs each mailbox from its own last sync; the window is the first import's.
-        # The sync starts on the main Google project at once; extra ones join as their setup finishes.
+        # The sync starts on the main Google project at once; extra ones join while it has much left.
         home = Path(os.environ.get("MSGVAULT_HOME", "~/.msgvault")).expanduser()
         synced = threading.Event()
-        quota_setup = self._gmail_quota_setup(home, synced)
+        quota_setup = self._gmail_quota_setup(home, synced, count)
         try:
             result = GmailDiscovery(
                 account_emails=list(emails), unsynced_emails=self.gmail_unsynced,

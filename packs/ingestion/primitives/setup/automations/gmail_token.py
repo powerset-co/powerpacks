@@ -20,6 +20,7 @@ command), and the caller asks msgvault instead.
 total a sync counts toward, which msgvault never reports (its own estimate is unreliable).
 
 Changelog:
+  2026-12-03: `check_token(quota_app=...)`, so a sync knows which extra projects can read already.
   2026-11-16: `count_messages`, the total for the sync count on the page.
   2026-11-04: created, so the Accounts and Connect sign-in check never opens the archive.
 """
@@ -54,9 +55,12 @@ class TokenCheck:
     network_called: bool = False
 
 
-def check_token(home: Path, email: str, *, now: datetime | None = None) -> TokenCheck | None:
-    """This mailbox's grant, from its token file and Google; None when msgvault has to answer."""
-    token = _read_json(tokens_dir(home) / f"{_safe_email(email)}.json")
+def check_token(home: Path, email: str, *, quota_app: str = "", now: datetime | None = None) -> TokenCheck | None:
+    """This mailbox's grant, from its token file and Google; None when msgvault has to answer.
+
+    `quota_app`: the mailbox's sign-in on that extra Gmail project (`tokens/quota/<app>/`)."""
+    folder = tokens_dir(home) / "quota" / quota_app if quota_app else tokens_dir(home)
+    token = _read_json(folder / f"{_safe_email(email)}.json")
     if not token or not (token.get("refresh_token") or token.get("access_token")):
         return None
     if token.get("access_token") and _unexpired(token.get("expiry"), now or datetime.now(timezone.utc)):
