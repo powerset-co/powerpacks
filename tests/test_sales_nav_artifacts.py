@@ -13,6 +13,41 @@ ROOT = Path(__file__).resolve().parents[1]
 PRIMITIVE = ROOT / "packs/sales-nav/primitives/sales_nav_artifacts/sales_nav_artifacts.py"
 
 
+def load_primitive():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sales_nav_artifacts", PRIMITIVE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
+
+
+class CareerFactsTests(unittest.TestCase):
+    facts = staticmethod(load_primitive().career_facts)
+
+    def test_work_years_start_after_college_and_skip_internships(self) -> None:
+        experiences = [
+            {"title": "Fund Controller", "start_year": 2025, "is_current": True},
+            {"title": "Senior Fund Accountant", "start_year": 2021, "end_year": 2025},
+            {"title": "Summer Analyst", "start_year": 2020, "end_year": 2020},
+            {"title": "Cashier", "start_year": 2016, "end_year": 2018},
+        ]
+        education = [{"degree": "High School Diploma", "end_year": 2016}, {"degree": "Bachelor of Science", "end_year": 2020},
+                     {"degree": "MBA", "end_year": 2024}]
+        self.assertEqual(self.facts("Fund Controller", experiences, education, this_year=2026),
+                         {"role_start_year": 2025, "work_years": 5, "age_estimate": 28})
+
+    def test_current_role_is_the_one_matching_the_title(self) -> None:
+        experiences = [{"title": "Board Member", "start_year": 2026, "is_current": True},
+                       {"title": "Controller", "start_year": 2023, "is_current": True}]
+        self.assertEqual(self.facts("controller", experiences, [], this_year=2026)["role_start_year"], 2023)
+
+    def test_no_degree_falls_back_to_the_first_job_and_empty_profiles_stay_blank(self) -> None:
+        self.assertEqual(self.facts("Controller", [{"title": "Accountant", "start_year": 2010}], [], this_year=2026),
+                         {"role_start_year": None, "work_years": 16, "age_estimate": 38})
+        self.assertEqual(self.facts("Controller", [], [], this_year=2026),
+                         {"role_start_year": None, "work_years": None, "age_estimate": None})
+
+
 class SalesNavArtifactsTests(unittest.TestCase):
     def run_json(self, args: list[str], *, cwd: Optional[Path] = None) -> dict:
         proc = subprocess.run(

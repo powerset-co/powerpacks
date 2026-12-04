@@ -51,6 +51,7 @@ DEFAULT_COUNT = 25
 DEFAULT_ENRICH_LIMIT = int(os.environ.get("POWERPACKS_SALES_NAV_ENRICH_LIMIT", "100"))
 DEFAULT_MUTUAL_URL_LIMIT = int(os.environ.get("POWERPACKS_SALES_NAV_MUTUAL_URL_LIMIT", "100"))
 CLOUD_WORKERS = 4
+ENRICH_BATCH = 100
 SUMMARY_LEADS = 10
 
 # The search arguments the Powerset API's /v2/sales-nav/search takes; the local session
@@ -686,12 +687,19 @@ def enrich_profiles(args: argparse.Namespace, ledger_path_: Path, ledger: dict[s
         mark(ledger_path_, ledger, "enrich_profiles", "completed", summary={"reason": "no_unenriched_member_ids"})
         return
     artifacts = ledger.get("artifacts") or {}
-    payload = cloud_call("/enrich", {"conversation_id": artifacts["conversation_id"], "member_ids": member_ids, "set_id": artifacts["set_id"]})
-    response_path = state.parent / "pages" / "enrich-profiles.response.json"
-    write_json(response_path, payload)
-    ingested = ingest_page(state, response_path) if payload.get("leads") else {}
-    summary = {key: payload.get(key) for key in ("enriched", "failed", "unresolvable", "total_requested", "updated_leads", "error") if key in payload}
-    summary["leads_ingested"] = ingested.get("leads_ingested")
+    # The API enriches at most 100 people a call; a raised --enrich-limit goes in batches.
+    summary: dict[str, Any] = {}
+    for start in range(0, len(member_ids), ENRICH_BATCH):
+        payload = cloud_call("/enrich", {"conversation_id": artifacts["conversation_id"], "member_ids": member_ids[start:start + ENRICH_BATCH], "set_id": artifacts["set_id"]})
+        response_path = state.parent / "pages" / ("enrich-profiles.response.json" if not start else f"enrich-profiles-{start // ENRICH_BATCH:03d}.response.json")
+        write_json(response_path, payload)
+        ingested = ingest_page(state, response_path) if payload.get("leads") else {}
+        for key in ("enriched", "failed", "unresolvable", "total_requested", "updated_leads"):
+            if key in payload:
+                summary[key] = int(summary.get(key) or 0) + int(payload.get(key) or 0)
+        if payload.get("error"):
+            summary["error"] = payload["error"]
+        summary["leads_ingested"] = int(summary.get("leads_ingested") or 0) + int(ingested.get("leads_ingested") or 0)
     mark(ledger_path_, ledger, "enrich_profiles", "completed", summary=summary, response=str(response_path))
 
 

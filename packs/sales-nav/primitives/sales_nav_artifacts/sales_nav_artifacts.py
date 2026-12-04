@@ -44,6 +44,9 @@ LEAD_FIELDS = [
     "enriched",
     "experiences",
     "education",
+    "role_start_year",
+    "work_years",
+    "age_estimate",
     "result_index",
     "page_offset",
     "first_seen_at",
@@ -290,6 +293,11 @@ def normalize_lead(
         "enriched": bool(lead.get("enriched") or row.get("enriched") or lead.get("experiences") or lead.get("education")),
         "experiences": lead.get("experiences") or row.get("experiences") or [],
         "education": lead.get("education") or row.get("education") or [],
+        **career_facts(
+            lead.get("title") or row.get("title"),
+            lead.get("experiences") or row.get("experiences") or [],
+            lead.get("education") or row.get("education") or [],
+        ),
         "result_index": row.get("result_index", page_meta.get("offset", 0) + index),
         "page_offset": page_meta.get("offset", 0),
         "first_seen_at": row.get("first_seen_at") or now,
@@ -501,6 +509,40 @@ def cmd_ingest_member_urls(args: argparse.Namespace) -> None:
         "unresolved_count": len(unresolved),
         "member_urls_json": str(member_urls_path),
     }, indent=2, sort_keys=True))
+
+
+INTERNSHIP = re.compile(r"\b(intern|internship|co-?op|summer (analyst|associate)|trainee|student|teaching assistant)\b", re.I)
+BACHELORS = re.compile(r"\b(bachelor|b\.?\s?[as]\.?c?|bba|b\.?com|bsba|undergraduate)\b", re.I)
+PRE_COLLEGE = re.compile(r"\b(high school|secondary|diploma|ged)\b", re.I)
+
+
+def career_facts(title: Any, experiences: list[dict[str, Any]], education: list[dict[str, Any]], this_year: int | None = None) -> dict[str, Any]:
+    """Year the current role began, years worked since college (internships out), and a rough age.
+
+    All three come from profile years alone and are blank when the profile lacks them. Age assumes
+    a bachelor's at 22, so someone who got the degree late reads younger than they are.
+    """
+    this_year = this_year or datetime.now(timezone.utc).year
+    def year(value: Any) -> int | None:
+        return int(value) if str(value or "").strip().isdigit() and 1940 < int(value) <= this_year else None
+
+    current = [e for e in experiences if e.get("is_current") and year(e.get("start_year"))]
+    same_title = [e for e in current if str(e.get("title") or "").strip().lower() == str(title or "").strip().lower()]
+    role_start = max((year(e["start_year"]) for e in same_title or current), default=None)
+
+    college = [e for e in education if year(e.get("end_year")) and not PRE_COLLEGE.search(str(e.get("degree") or ""))]
+    bachelors = [e for e in college if BACHELORS.search(str(e.get("degree") or ""))]
+    graduated = min((year(e["end_year"]) for e in bachelors or college), default=None)
+
+    starts = [year(e.get("start_year")) for e in experiences if not INTERNSHIP.search(str(e.get("title") or ""))]
+    starts = [y for y in starts if y and (graduated is None or y >= graduated)]
+    first_job = min(starts, default=None)
+    born = (graduated or first_job) and (graduated or first_job) - 22
+    return {
+        "role_start_year": role_start,
+        "work_years": this_year - first_job if first_job else None,
+        "age_estimate": this_year - born if born else None,
+    }
 
 
 def csv_value(value: Any) -> Any:

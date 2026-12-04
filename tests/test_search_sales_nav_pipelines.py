@@ -467,6 +467,21 @@ class SalesNavPipelineTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "needs a Powerset set"):
                 sales.run_searches(args, lp, ledger, state)
 
+    def test_sales_enrich_over_one_hundred_goes_in_batches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lp = root / "pipeline.json"
+            ledger = sales.load(lp)
+            ledger["artifacts"].update({"set_id": "set-1", "conversation_id": "conv-1"})
+            state = root / "state.json"
+            sales.write_json(state, {})
+            args = SimpleNamespace(skip_enrich=False, enrich_limit=250)
+            with mock.patch.object(sales, "member_ids_for_enrichment", return_value=list(range(1, 251))), \
+                 mock.patch.object(sales, "cloud_call", side_effect=lambda route, body: {"enriched": len(body["member_ids"])}) as cloud:
+                sales.enrich_profiles(args, lp, ledger, state)
+        self.assertEqual([len(call.args[1]["member_ids"]) for call in cloud.call_args_list], [100, 100, 50])
+        self.assertEqual(ledger["steps"]["enrich_profiles"]["summary"]["enriched"], 250)
+
     def test_sales_local_run_skips_enrich_and_member_urls_with_a_reason(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

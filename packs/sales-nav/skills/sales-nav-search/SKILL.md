@@ -183,7 +183,11 @@ the pool comes from structure and the precision from scoring.
   profiles. Run a first page without `sweep` to read `max_total_count`, tell the user how many
   people and pages the sweep is, and sweep on their yes. Then score against the brief (how long in
   the role, how many years before it) rather than filtering further; people with no mutuals stay
-  in the list with an empty path.
+  in the list with an empty path. Enriched leads carry `role_start_year`, `work_years` (since
+  college, internships out) and `age_estimate` (assumes a bachelor's at 22, so a late degree reads
+  young; call it an estimate) in `exports/leads.csv` and in the scorer's ranked `matches.csv`.
+  Only enriched leads have them, and enrichment stops at `--enrich-limit` (100): for a bigger
+  roster, say how many profiles it would fetch and raise the limit on the user's yes.
 - **A specific person by name**: `keywords` = the name (the one everyday use of keywords), company
   if known.
 

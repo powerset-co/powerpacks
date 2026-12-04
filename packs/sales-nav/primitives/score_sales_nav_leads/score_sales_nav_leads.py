@@ -65,6 +65,9 @@ RESULT_FIELDS = [
     "verdict",
     "reason",
     "matched_traits_json",
+    "role_start_year",
+    "work_years",
+    "age_estimate",
     "mutual_count",
     "top_mutuals_json",
 ]
@@ -137,6 +140,8 @@ def lead_context(lead: dict[str, Any], mutuals: list[dict[str, Any]]) -> dict[st
         "enriched": lead.get("enriched"),
         "experiences": lead.get("experiences") or [],
         "education": lead.get("education") or [],
+        "role_start_year": lead.get("role_start_year"),
+        "work_years": lead.get("work_years"),
         "mutual_count": lead.get("mutual_count"),
         "source_account_ids": lead.get("source_account_ids") or [],
         "mutuals": [
@@ -376,6 +381,9 @@ def result_row(rank: int, result: ScoreResult) -> dict[str, Any]:
         "verdict": result.verdict,
         "reason": result.reason,
         "matched_traits_json": json.dumps(result.matched_traits, sort_keys=True),
+        "role_start_year": lead.get("role_start_year"),
+        "work_years": lead.get("work_years"),
+        "age_estimate": lead.get("age_estimate"),
         "mutual_count": lead.get("mutual_count") or len(result.mutuals),
         "top_mutuals_json": json.dumps(top_mutuals, sort_keys=True),
     }
