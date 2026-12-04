@@ -32,6 +32,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from packs.indexing.lib.artifacts import _phrase_tokens as _stemmed_phrase_tokens
 from packs.indexing.lib.contracts import contract_attribute_names, load_search_contract
 from packs.indexing.lib.io import write_csv as _write_csv, write_jsonl as _write_jsonl
 from packs.ingestion.schemas.company_identity import extract_company_public_identifier
@@ -580,7 +581,10 @@ def build_roles(people: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
                 "word_tokens": word_tokens,
                 "char_tokens": _ngrams(title, 3),
                 "d2q_tokens": word_tokens,
-                "phrase_tokens": [phrase for phrase in [title.lower().strip(), company_name.lower().strip()] if phrase],
+                "phrase_tokens": list(dict.fromkeys([
+                    *_stemmed_phrase_tokens(title),
+                    *_stemmed_phrase_tokens(company_name),
+                ])),
                 "city": person.get("city", ""),
                 "state": person.get("state", ""),
                 "country": person.get("country", ""),

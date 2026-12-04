@@ -1296,7 +1296,7 @@ class LocalDuckDBBackendTests(LocalDuckDBFixtureMixin, unittest.TestCase):
             top_k=1,
             include_attributes=["base_id", "position_title"],
         ))
-        self.assertNotIn("title_filter", {row["retrieval_mode"] for row in founder})
+        self.assertIn("title_filter", {row["retrieval_mode"] for row in founder})
 
     def test_bm25_adjacency_path(self) -> None:
         rows = asyncio.run(local_backend.bm25_adjacency_rows(

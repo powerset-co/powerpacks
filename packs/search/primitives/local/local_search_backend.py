@@ -168,20 +168,96 @@ async def bm25_adjacency_rows(
     )
 
 
-async def _filter_only_role_rows(filters: tuple | None, *, top_k: int, include_attributes: list[str]) -> list[dict[str, Any]]:
-    if filters is None:
-        raise ValueError("filter-only search requires at least one local DuckDB filter")
+def _prior_mode_for_payload(payload: dict[str, Any] | None) -> str:
+    if not payload:
+        return "balanced"
+    role_function = str(payload.get("role_function") or "").strip().lower()
+    role_ids = {str(v).strip().lower() for v in payload.get("role_ids") or [] if v}
+    if role_function == "founder" or "founder" in role_ids:
+        return "founder"
+    return "balanced"
+
+
+def _has_position_level_filters(payload: dict[str, Any] | None) -> bool:
+    if not payload:
+        return True
+    return bool(
+        payload.get("company_ids")
+        or payload.get("cities")
+        or payload.get("states")
+        or payload.get("countries")
+        or payload.get("metro_areas")
+        or payload.get("macro_regions")
+        or payload.get("seniority_bands")
+        or payload.get("role_tracks")
+        or payload.get("role_ids")
+        or payload.get("is_current_role") is not None
+        or payload.get("is_current_company") is not None
+        or payload.get("years_experience_min") is not None
+        or payload.get("years_experience_max") is not None
+        or payload.get("age_min") is not None
+        or payload.get("age_max") is not None
+        or payload.get("position_after_date")
+        or payload.get("position_before_date")
+    )
+
+
+async def _filter_only_role_rows(
+    filters: tuple | None,
+    *,
+    top_k: int,
+    include_attributes: list[str],
+    payload: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    import asyncio
+
+    from packs.search.core.prefilter import can_shortcut_base_ids
     from search_result_merge import base_person_id
 
+    if filters is None:
+        return []
+
+    base_ids = [str(v) for v in (payload or {}).get("base_candidate_ids") or [] if v]
+    prior_mode = _prior_mode_for_payload(payload)
+    if can_shortcut_base_ids(
+        has_base_ids=bool(base_ids),
+        has_position_level_filters=_has_position_level_filters(payload),
+    ):
+        # Pure person-level pre-filter (e.g. school-only): return base_ids directly
+        # ordered by internal prior_score so 0-position people (students) aren't dropped.
+        priors = await asyncio.to_thread(local_store().person_priors, base_ids, prior_mode)
+        ordered = sorted(dict.fromkeys(base_ids), key=lambda pid: (-priors.get(pid, 0.25), pid))
+        if top_k and top_k > 0:
+            ordered = ordered[:top_k]
+        return [
+            {
+                "id": pid,
+                "person_id": pid,
+                "base_id": pid,
+                "position_id": None,
+                "score": float(priors.get(pid, 0.25)),
+                "prior_score": float(priors.get(pid, 0.25)),
+                "retrieval_mode": "filter_only",
+                "filter_rank": idx,
+            }
+            for idx, pid in enumerate(ordered, start=1)
+        ]
+
     max_results = top_k if top_k and top_k > 0 else 0
-    rows = await filter_only_rows(filters, include_attributes, max_results=max_results)
+    rows = await asyncio.to_thread(
+        local_store().filter_only_people_rows,
+        filters,
+        include_attributes,
+        max_results,
+        prior_mode,
+    )
     out: list[dict[str, Any]] = []
     for index, row in enumerate(rows, start=1):
         doc_id = str(row.get("id") or "")
         if not doc_id:
             continue
         item = dict(row)
-        item["score"] = 1.0
+        item["score"] = float(item.get("score") if item.get("score") is not None else 1.0)
         item["person_id"] = item.get("base_id") or base_person_id(doc_id)
         item["position_id"] = item.get("position_id") or doc_id
         item["retrieval_mode"] = "filter_only"
@@ -203,12 +279,12 @@ async def _hybrid_role_rows_single(
     local_payload = dict(payload)
     semantic_query = str(payload.get("semantic_query") or "").strip()
     if query_embedding is None and semantic_query:
-        query_embedding = await embedding(semantic_query)
+        query_embedding = local_payload.get("query_embedding") or await embedding(semantic_query)
     if query_embedding is not None:
         local_payload["query_embedding"] = query_embedding
     store = local_store()
     rows = await store.hybrid_role_rows(local_payload, filters, top_k, include_attributes)
-    if store._uses_regex_patterns(payload) and payload.get("role_core_patterns"):
+    if payload.get("role_core_patterns"):
         rows = rows + await _title_match_rows(rows, filters, payload["role_core_patterns"], include_attributes)
     return rows
 
@@ -321,7 +397,9 @@ async def hybrid_role_rows(
     from search_common import is_filter_only_payload, should_batch_base_ids
 
     if should_batch_base_ids(payload):
+        if is_filter_only_payload(payload) and not _has_position_level_filters(payload):
+            return await _filter_only_role_rows(filters, top_k=top_k, include_attributes=include_attributes, payload=payload)
         return await _batched_base_id_rows(payload, filters, top_k=top_k, include_attributes=include_attributes)
     if is_filter_only_payload(payload):
-        return await _filter_only_role_rows(filters, top_k=top_k, include_attributes=include_attributes)
+        return await _filter_only_role_rows(filters, top_k=top_k, include_attributes=include_attributes, payload=payload)
     return await _hybrid_role_rows_single(payload, filters, top_k=top_k, include_attributes=include_attributes)
