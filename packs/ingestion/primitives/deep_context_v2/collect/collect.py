@@ -5,7 +5,13 @@ For every non-owner candidate, read its messages from the Gmail archive (msgvaul
 `bundles` row holding the bundle as JSON plus a fingerprint of those bytes. A candidate with no
 messages gets no row. A rerun recollects every candidate; the store is the record.
 
+When chat.db can't be opened (Full Disk Access off), candidates with iMessage history are left as
+they are, their last bundle kept, and everyone else is collected: the refresh reports Messages as
+needing the person instead of stopping, and no bundle is rewritten without its iMessage evidence.
+
 Created: 2026-10-06
+Changelog:
+  2026-12-04: an unreadable chat.db skips iMessage candidates instead of failing the run.
 """
 from __future__ import annotations
 
@@ -14,6 +20,7 @@ import hashlib
 import json
 import atexit
 import sqlite3
+import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from collections.abc import Iterator
@@ -25,6 +32,7 @@ from packs.ingestion.primitives.deep_context_v2.db import queries
 from packs.ingestion.primitives.deep_context_v2.db.owner import read_owner
 from packs.ingestion.primitives.deep_context_v2.db.store import now_iso, open_store, store_path
 from packs.ingestion.primitives.deep_context_v2.node import Node
+from packs.ingestion.primitives.discover.messages import chatdb
 from packs.ingestion.primitives.discover.messages.extract_imessage import DEFAULT_CHAT_DB
 
 MAX_GROUP_SIZE = 25      # iMessage groups larger than this are not the candidate's context
@@ -56,6 +64,14 @@ class Collect(Node):
         people: list[Person] = queries.candidates_to_collect(self.conn, self.limit)
         # The store says which channels were linked; only those stores are opened.
         channels: set[str] = queries.channels_present(self.conn)
+        skipped = 0
+        if "imessage" in channels and not chat_db_readable(self.chat_db):
+            print(f"[collect] Messages can't be read ({self.chat_db}); people with iMessage history keep their "
+                  "last bundle until Full Disk Access is on.", file=sys.stderr, flush=True)
+            kept = [person for person in people if "imessage" not in person.source_channels]
+            skipped = len(people) - len(kept)
+            people = kept
+            channels.discard("imessage")
         owner_name: str = read_owner(self.conn).name
         contact_names: dict[str, str] = {row["normalized_value"]: row["display_name"] for row in self.conn.execute(
             "SELECT i.normalized_value, c.display_name FROM candidate_identifiers i "
@@ -74,6 +90,7 @@ class Collect(Node):
             "messages_imessage_group": 0,
             "messages_whatsapp": 0,
             "messages_whatsapp_group": 0,
+            "skipped_imessage_unreadable": skipped,
         }
         self.progress("people", 0, len(people))
         # Workers only read the message stores; this thread alone writes bundles, in candidate order,
@@ -92,6 +109,19 @@ class Collect(Node):
             for message in bundle.messages:
                 counts["messages_" + message.channel] += 1
         return counts
+
+
+def chat_db_readable(chat_db: Path) -> bool:
+    """Whether chat.db opens and answers one query (it doesn't with Full Disk Access off)."""
+    try:
+        connection = chatdb.open_sqlite_readonly(chat_db, immutable=True)
+        try:
+            connection.execute("SELECT 1 FROM message LIMIT 1").fetchall()
+        finally:
+            connection.close()
+    except (sqlite3.Error, OSError):
+        return False
+    return True
 
 
 def collect_one(sources: ContextSources, person: Person) -> tuple[CollectionBundle, str] | None:

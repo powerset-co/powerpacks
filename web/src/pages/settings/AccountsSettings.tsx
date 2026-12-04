@@ -213,7 +213,7 @@ function MailboxActions({ email, expired }: { email: string; expired: boolean })
   return (
     <>
       {expired && (
-        <Button size="sm" variant="bad" onClick={() => act(reconnectGmail)}>
+        <Button size="sm" variant="ok" onClick={() => act(reconnectGmail)}>
           Reconnect
         </Button>
       )}
