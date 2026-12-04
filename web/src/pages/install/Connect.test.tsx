@@ -328,9 +328,13 @@ it("opens WhatsApp's code card from the click, and the code fills it", async () 
   const whatsapp = row("WhatsApp")
   fireEvent.click(await within(whatsapp).findByRole("button", { name: "WhatsApp: Connect" }))
   expect(
-    within(whatsapp).getByText("In WhatsApp on your phone, go to Linked devices and scan the code."),
+    within(whatsapp).getByText(
+      "In WhatsApp on your phone, go to Linked devices and link with your phone number.",
+    ),
   ).toBeTruthy()
-  expect(await screen.findByRole("dialog", { name: "Scan with WhatsApp" })).toBeTruthy()
+  expect(await screen.findByRole("dialog", { name: "Link with your phone number" })).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Scan a QR code instead" }))
+  expect(screen.getByRole("dialog", { name: "Scan with WhatsApp" })).toBeTruthy()
   expect(screen.queryByAltText("WhatsApp code to scan")).toBeNull()
   await waitFor(() =>
     expect(state.posts).toContainEqual({ url: "/api/install/connect", body: { source: "whatsapp" } }),
@@ -349,7 +353,7 @@ it("opens WhatsApp's code card from the click, and the code fills it", async () 
   expect(within(whatsapp).queryByText("Preparing")).toBeNull()
 })
 
-it("links WhatsApp by phone number when the QR won't scan, and shows the code WhatsApp sends", async () => {
+it("links WhatsApp by phone number first, and shows the code WhatsApp sends", async () => {
   const waiting = {
     ...NOTHING,
     step: "whatsapp_login",
@@ -360,6 +364,8 @@ it("links WhatsApp by phone number when the QR won't scan, and shows the code Wh
   }
   state.connect = waiting
   mount()
+  await screen.findByRole("dialog", { name: "Link with your phone number" })
+  fireEvent.click(screen.getByRole("button", { name: "Scan a QR code instead" }))
   await screen.findByAltText("WhatsApp code to scan")
   fireEvent.click(screen.getByRole("button", { name: "Use your phone number instead" }))
   expect(screen.getByRole("dialog", { name: "Link with your phone number" })).toBeTruthy()
@@ -396,6 +402,7 @@ it("asks for the phone number by itself once WhatsApp refused the scan, saying w
   const dialog = await screen.findByRole("dialog", { name: "Link with your phone number" })
   expect(within(dialog).getByText(/WhatsApp didn't accept the QR scan/)).toBeTruthy()
   expect(within(dialog).getByLabelText("WhatsApp phone number")).toBeTruthy()
+  expect(within(dialog).queryByRole("button", { name: "Scan a QR code instead" })).toBeNull()
 })
 
 it("holds every other Connect while WhatsApp waits, and frees them once the code expires", async () => {
@@ -408,7 +415,7 @@ it("holds every other Connect while WhatsApp waits, and frees them once the code
     action: { kind: "qr", qr_url: "/api/install/qr?connect=1&t=1" },
   }
   mount()
-  await screen.findByAltText("WhatsApp code to scan")
+  await screen.findByLabelText("WhatsApp phone number")
   for (const name of ["Messages", "LinkedIn", "Gmail"])
     expect(
       within(row(name))
@@ -469,7 +476,7 @@ it("shows a stopped wait's line and command with Try again", async () => {
   expect(within(gmail).getByRole("button", { name: "Gmail: Try again" })).toBeTruthy()
 })
 
-it("shows WhatsApp's code while it waits on a scan", async () => {
+it("shows WhatsApp's QR once asked for it", async () => {
   state.connect = {
     ...NOTHING,
     step: "whatsapp_login",
@@ -479,6 +486,7 @@ it("shows WhatsApp's code while it waits on a scan", async () => {
     action: { kind: "qr", qr_url: "/api/install/qr?connect=1&t=1" },
   }
   mount()
+  fireEvent.click(await screen.findByRole("button", { name: "Scan a QR code instead" }))
   const code = await screen.findByRole("img", { name: "WhatsApp code to scan" })
   expect(code.getAttribute("src")).toBe("/api/install/qr?connect=1&t=1")
 })

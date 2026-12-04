@@ -56,7 +56,7 @@ function Line({ children, bad = false }: { children: ReactNode; bad?: boolean })
 // none: its guide and the sign-in's own line already say it.
 const TODO: Partial<Record<ConnectSource, string>> = {
   linkedin: "Sign in to LinkedIn in the window that opens.",
-  whatsapp: "In WhatsApp on your phone, go to Linked devices and scan the code.",
+  whatsapp: "In WhatsApp on your phone, go to Linked devices and link with your phone number.",
 }
 
 // After this long on the QR without a link, the box says why a scan may not take and points to the
@@ -64,14 +64,14 @@ const TODO: Partial<Record<ConnectSource, string>> = {
 const SLOW_SCAN_MS = 60_000
 
 /** The WhatsApp code, in one place: a large card that opens by itself as soon as WhatsApp waits on a
- *  scan, so a phone reads it before it changes (every 20 seconds). Closed, "Show code" reopens it.
- *  When the scan won't work, the person links by phone number instead (US unless it starts with +):
- *  WhatsApp sends a code to type on the phone, shown here the way the phone asks for it. Once
- *  WhatsApp refused a scan (`failed`, why) the box asks for the number by itself. */
+ *  link. It asks for the phone number first (US unless it starts with +): WhatsApp sends a code to
+ *  type on the phone, shown here the way the phone asks for it. "Scan a QR code instead" shows the
+ *  QR, which changes every 20 seconds. Closed, "Show code" reopens it. Once WhatsApp refused a scan
+ *  (`failed`, why) the box asks for the number again. */
 function CodeBox({ url, pairCode, failed }: { url?: string; pairCode?: string; failed?: string }) {
   const [open, setOpen] = useState(true)
-  const [chosePhone, setByPhone] = useState(false)
-  const byPhone = chosePhone || failed !== undefined
+  const [choseQr, setByQr] = useState(false)
+  const byPhone = !choseQr || failed !== undefined
   const [slow, setSlow] = useState(false)
   const [phone, setPhone] = useState<string | undefined>()
   const [asked, setAsked] = useState(false)
@@ -139,7 +139,7 @@ function CodeBox({ url, pairCode, failed }: { url?: string; pairCode?: string; f
                 Not linking? Scan from Linked devices, or use your phone number instead.
               </span>
             ) : null}
-            <Button onClick={() => setByPhone(true)}>Use your phone number instead</Button>
+            <Button onClick={() => setByQr(false)}>Use your phone number instead</Button>
           </>
         ) : pairCode ? (
           <PairCode code={pairCode} />
@@ -163,6 +163,11 @@ function CodeBox({ url, pairCode, failed }: { url?: string; pairCode?: string; f
             <Button type="submit" disabled={!phone || !isPossiblePhoneNumber(phone)}>
               Get code
             </Button>
+            {failed === undefined ? (
+              <Button type="button" onClick={() => setByQr(true)}>
+                Scan a QR code instead
+              </Button>
+            ) : null}
           </form>
         )}
       </DialogContent>
@@ -648,7 +653,7 @@ export function Connect({
       "whatsapp",
       "WhatsApp",
       <WhatsAppIcon className="size-[18px]" />,
-      "Your WhatsApp chats, by scanning a code.",
+      "Your WhatsApp chats, by linking your phone number.",
     ),
   }
 
