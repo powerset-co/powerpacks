@@ -8,7 +8,7 @@ export const buttonVariants = cva(
       variant: {
         default: "border-border bg-surface-2 text-foreground hover:bg-line-strong",
         primary:
-          "border-primary-action bg-primary-action text-white hover:border-primary-hover hover:bg-primary-hover",
+          "border-primary-action bg-primary-action text-primary-foreground hover:border-primary-hover hover:bg-primary-hover",
         ghost:
           "border-transparent bg-transparent text-muted-foreground hover:bg-secondary hover:text-foreground",
         ok: "border-[color-mix(in_srgb,var(--ok)_40%,transparent)] bg-ok-soft text-ok hover:bg-[color-mix(in_srgb,var(--ok)_26%,transparent)]",

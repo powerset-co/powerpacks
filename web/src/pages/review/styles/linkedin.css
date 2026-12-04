@@ -42,7 +42,7 @@
   display: inline;
   padding: 2px 4px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -90,7 +90,7 @@
   display: inline-block;
   margin: 2px 0 4px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--secondary);
   color: var(--muted);
   font-size: 11px;
@@ -102,7 +102,7 @@
 }
 .review-page .linkedin-option {
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 0;
   padding: 14px;
   background: var(--background);
 }
@@ -147,7 +147,7 @@
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border-radius: 12px;
+  border-radius: 0;
   background: var(--card);
   border: 1px solid var(--border);
   box-shadow: 0 4px 24px -4px rgba(0, 0, 0, 0.12);
@@ -212,7 +212,7 @@
   align-self: stretch;
   padding: 7px 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 0;
   background: var(--secondary);
   color: var(--foreground);
   font: inherit;
@@ -251,7 +251,7 @@
   min-width: 30px;
   padding: 0 7px;
   font-size: 14px;
-  border-radius: 7px;
+  border-radius: 0;
 }
 
 .review-page .person-menu-toggle {
@@ -269,7 +269,7 @@
   min-width: 160px;
   padding: 4px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 0;
   background: var(--card);
   box-shadow: 0 4px 24px -4px rgba(0, 0, 0, 0.12);
 }
@@ -279,7 +279,7 @@
   width: 100%;
   padding: 7px 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 0;
   background: transparent;
   color: var(--foreground);
   font: inherit;
@@ -301,7 +301,7 @@
 .review-page .feedback-skip {
   padding: 6px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -328,7 +328,7 @@
   justify-content: center;
   padding: 6px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 0;
   background: var(--secondary);
   color: var(--muted);
   cursor: pointer;
@@ -366,7 +366,7 @@
   justify-content: center;
   width: 28px;
   height: 28px;
-  border-radius: 999px;
+  border-radius: 0;
   background: #dcfce7;
   color: #15803d;
   flex-shrink: 0;
@@ -376,7 +376,7 @@
 .review-page .retarget-guidance {
   margin: 12px 0 4px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 0;
   padding: 10px 14px;
   background: var(--secondary);
 }
@@ -396,7 +396,7 @@
   width: 100%;
   resize: vertical;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 0;
   background: var(--card);
   color: var(--foreground);
   padding: 8px 10px;

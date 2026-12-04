@@ -35,7 +35,7 @@ export const NotesField = forwardRef<HTMLTextAreaElement, NotesFieldProps>(
           event.preventDefault()
           onSave()
         }}
-        className="mt-2 block min-h-[100px] w-full resize-y rounded-[6px] border border-border bg-background px-3 py-2.5 text-sm leading-normal text-foreground transition-[border-color] duration-fast ease-out placeholder:text-muted-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-muted-foreground"
+        className="mt-2 block min-h-[100px] w-full resize-y rounded-none border border-border bg-background px-3 py-2.5 text-sm leading-normal text-foreground transition-[border-color] duration-fast ease-out placeholder:text-muted-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-muted-foreground"
       />
     </label>
   ),

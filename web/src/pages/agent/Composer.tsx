@@ -74,7 +74,7 @@ export function Composer({
         void submit()
       }}
     >
-      <div className="flex flex-col rounded-[20px] border border-line-strong bg-card shadow-[var(--shadow-2)] transition-colors duration-fast ease-out focus-within:border-[color-mix(in_srgb,var(--primary)_45%,var(--line-strong))]">
+      <div className="flex flex-col rounded-none border border-line-strong bg-card shadow-[var(--shadow-2)] transition-colors duration-fast ease-out focus-within:border-[color-mix(in_srgb,var(--primary)_45%,var(--line-strong))]">
         <label htmlFor="agent-message" className="sr-only">
           Message
         </label>
