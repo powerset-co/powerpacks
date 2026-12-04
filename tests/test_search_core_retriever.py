@@ -162,6 +162,21 @@ class SharedRetrieverTests(unittest.TestCase):
         self.assertEqual(kept_buckets["good"], ["a"])
         self.assertEqual(kept_buckets["maybe"], ["b"])
 
+    def test_precomputed_embedding_only_activates_verticals(self) -> None:
+        plan = RetrievalPlan(has_query_embedding=True, enable_role=True, enable_summary=True)
+        self.assertEqual(active_verticals_for_plan(plan), ["role", "summary"])
+
+    def test_fail_open_priors_preserves_order_and_unit_score(self) -> None:
+        driver = FakeDriver(
+            filter_only=FilterOnlyOutput(person_ids=["z", "a"]),
+            priors={},
+        )
+        plan = RetrievalPlan(has_any_filter=True, has_extra_filters=True)
+        res = asyncio.run(run_filter_only_fallback(plan, driver))
+        self.assertFalse(res.prior_applied)
+        self.assertEqual(res.person_ids, ["z", "a"])
+        self.assertEqual(res.person_scores, {"z": 1.0, "a": 1.0})
+
     def test_run_verticals_fuses_scores_across_multiple_verticals(self) -> None:
         driver = FakeDriver(
             verticals={

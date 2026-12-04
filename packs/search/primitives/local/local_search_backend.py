@@ -325,6 +325,7 @@ async def _batched_base_id_rows(
     *,
     top_k: int,
     include_attributes: list[str],
+    force_filter_only: bool = False,
 ) -> list[dict[str, Any]]:
     import asyncio
 
@@ -343,7 +344,7 @@ async def _batched_base_id_rows(
     base_ids = [str(value) for value in payload.get("base_candidate_ids") or [] if value]
     batch_values = chunks(base_ids, BASE_ID_BATCH_SIZE)
     base_filter = strip_base_candidate_filter(filters)
-    filter_only = is_filter_only_payload(payload)
+    filter_only = force_filter_only or is_filter_only_payload(payload)
     prior_mode = _prior_mode_for_payload(payload)
     semantic_query = str(payload.get("semantic_query") or "").strip()
     query_embedding = None if filter_only or not semantic_query else await embedding(semantic_query)
@@ -481,6 +482,7 @@ class DuckDBRetrievalDriver:
                 self.filters,
                 top_k=self.top_k,
                 include_attributes=self.include_attributes,
+                force_filter_only=True,
             )
         else:
             rows = await _filter_only_role_rows(

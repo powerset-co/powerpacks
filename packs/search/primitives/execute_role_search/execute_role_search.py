@@ -146,6 +146,8 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             role_semantic_query=str(shared_payload.get("semantic_query") or ""),
             role_bm25_queries=[str(q) for q in shared_payload.get("bm25_queries") or [] if str(q).strip()],
             role_core_patterns=list(shared_payload.get("role_core_patterns") or []),
+            role_adjacent_patterns=list(shared_payload.get("role_adjacent_patterns") or []),
+            has_query_embedding=shared_payload.get("query_embedding") is not None,
             company_semantic_queries=[
                 str(q) for q in shared_payload.get("company_semantic_queries") or [] if str(q).strip()
             ],

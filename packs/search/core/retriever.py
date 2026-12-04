@@ -53,6 +53,8 @@ class RetrievalPlan:
     role_semantic_query: str = ""
     role_bm25_queries: List[str] = field(default_factory=list)
     role_core_patterns: List[Any] = field(default_factory=list)
+    role_adjacent_patterns: List[Any] = field(default_factory=list)
+    has_query_embedding: bool = False
     company_semantic_queries: List[str] = field(default_factory=list)
     base_candidate_ids: Optional[List[str]] = None
     has_any_filter: bool = False
@@ -146,12 +148,16 @@ def active_verticals_for_plan(plan: RetrievalPlan) -> List[str]:
         str(plan.role_semantic_query or "").strip()
         or any(str(q or "").strip() for q in plan.role_bm25_queries)
         or plan.role_core_patterns
+        or plan.role_adjacent_patterns
+        or plan.has_query_embedding
     )
     summary_q = effective_summary_query(plan)
     has_summary_signal = bool(
         summary_q
         or any(str(q or "").strip() for q in plan.role_bm25_queries)
         or plan.role_core_patterns
+        or plan.role_adjacent_patterns
+        or plan.has_query_embedding
     )
     has_company_signal = bool(
         any(str(q or "").strip() for q in plan.company_semantic_queries)
@@ -364,15 +370,18 @@ async def run_filter_only_fallback(
 
     priors = await driver.fetch_priors(candidate_ids, plan.prior_mode)
     default_prior = float(plan.default_prior)
-    ordered_ids = sorted(
-        candidate_ids,
-        key=lambda pid: (-float(priors.get(pid, default_prior)), pid),
-    )
+    if priors:
+        ordered_ids = sorted(
+            candidate_ids,
+            key=lambda pid: (-float(priors.get(pid, default_prior)), pid),
+        )
+    else:
+        ordered_ids = list(candidate_ids)
     if plan.limit and plan.limit > 0:
         ordered_ids = ordered_ids[: plan.limit]
 
     person_scores = {
-        pid: float(priors.get(pid, default_prior))
+        pid: float(priors.get(pid, default_prior)) if priors else 1.0
         for pid in ordered_ids
     }
 
