@@ -261,6 +261,20 @@ it("hides Gmail's sign-in block once every mailbox is signed in, even after an e
   accounts = saved
 })
 
+it("closes Gmail's sign-in block with × once the reconnected mailbox is signed in", async () => {
+  const saved = accounts
+  serve(() => state)
+  mount(<RefreshPage />)
+  // Nothing signed in yet: no ×, the expired mailbox can't be hidden.
+  fireEvent.click(await screen.findByRole("button", { name: "Reconnect" }))
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull()
+  accounts = { ...accounts, accounts: accounts.accounts.map((account) => ({ ...account, health: "ok" })) }
+  expect(await screen.findByText("Signed in")).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+  expect(screen.queryByRole("region", { name: "Gmail sign-in" })).toBeNull()
+  accounts = saved
+})
+
 it("is named Scheduled tasks", async () => {
   serve(() => state)
   mount(<RefreshPage />)

@@ -379,6 +379,12 @@ function GmailReconnect() {
       account.source === "gmail" && (account.health === "error" || reconnected.includes(account.name)),
   )
   if (!expired.length) return null
+  const signedIn = (name: string) =>
+    accounts.data.accounts.some(
+      (account) => account.name === name && account.health !== "error" && jobs[name]?.state !== "running",
+    )
+  // × takes away the mailboxes already signed in again; one still expired stays.
+  const dismiss = () => setReconnected((names) => names.filter((name) => !signedIn(name)))
   const reconnect = (email: string) => {
     setError(null)
     setReconnected((names) => [...names, email])
@@ -391,10 +397,17 @@ function GmailReconnect() {
       aria-label="Gmail sign-in"
       className="flex flex-col gap-2 rounded-[var(--radius-m)] border border-line bg-card p-4 text-xs"
     >
-      <h2 className="m-0 flex items-center gap-2 text-sm font-semibold">
-        <NoticeIcon />
-        Gmail sign-in expired
-      </h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="m-0 flex items-center gap-2 text-sm font-semibold">
+          <NoticeIcon />
+          Gmail sign-in expired
+        </h2>
+        {expired.some((account) => signedIn(account.name)) && (
+          <Button size="icon" variant="ghost" aria-label="Dismiss" className="-my-2 -mr-2" onClick={dismiss}>
+            <X aria-hidden />
+          </Button>
+        )}
+      </div>
       {expired.map((account) => {
         const job = jobs[account.name]
         const signingIn = job?.state === "running"

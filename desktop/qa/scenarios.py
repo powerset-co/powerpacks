@@ -570,8 +570,8 @@ def accounts_gmail_remove(app: App) -> None:
 
 
 # Answers Accounts as if Gmail held one signed-in mailbox with a finished job from earlier (the server
-# keeps every job until it restarts) and, once `window.__qaExpired` is set, one expired mailbox too.
-# A page reload drops it.
+# keeps every job until it restarts) and, once `window.__qaExpired` is set, one expired mailbox too;
+# Reconnect signs it straight back in. A page reload drops it.
 FAKE_STALE_JOB = """(() => {
   if (!window.__qaFetch) window.__qaFetch = window.fetch;
   const json = (body) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
@@ -579,11 +579,13 @@ FAKE_STALE_JOB = """(() => {
     latest_message_at: new Date().toISOString(), last_sync_at: new Date().toISOString() });
   window.fetch = async (input, init) => {
     const url = String(input);
+    if (url.startsWith('/accounts/api/reconnect')) return (window.__qaFixed = true, json({ status: 'started' }));
     if (!url.startsWith('/accounts/api/accounts')) return window.__qaFetch(input, init);
     const body = await window.__qaFetch(input, init).then((r) => r.json())
       .catch(() => ({ accounts: [], jobs: {}, scheduled: null }));
     const gmail = [mailbox('casey@example.com', 'ok', 'Up to date')];
-    if (window.__qaExpired) gmail.push(mailbox('casey@oldjob.example.com', 'error', 'Sign-in expired'));
+    if (window.__qaExpired) gmail.push(window.__qaFixed ? mailbox('casey@oldjob.example.com', 'ok', 'Up to date')
+                                                        : mailbox('casey@oldjob.example.com', 'error', 'Sign-in expired'));
     window.__qaAccountsRead = true;
     return json({ ...body, jobs: { 'casey@example.com': { state: 'done', step: 'Synced.' } },
       accounts: [...gmail, ...body.accounts.filter((a) => a.source !== 'gmail')] });
@@ -596,8 +598,9 @@ GMAIL_BLOCK = {"css": "section[aria-label='Gmail sign-in']"}
 def tasks_gmail_stale(app: App) -> None:
     """Scheduled tasks' Gmail sign-in block shows only while a mailbox is expired: a signed-in mailbox
     with a finished sync from earlier kept it up, "expired" over "Signed in", with no way to close
-    it. Its marker is a warning icon (not a colored left edge) and Reconnect is green. Simulated
-    through Accounts' own read, so nothing reaches Google."""
+    it. Its marker is a warning icon (not a colored left edge) and Reconnect is green. Once the
+    reconnected mailbox reads Signed in, × closes the block without a reload. Simulated through
+    Accounts' own routes, so nothing reaches Google."""
     try:
         app.go("/people", {"css": "main"}, PAGE)
         app.js(FAKE_STALE_JOB)
@@ -618,6 +621,13 @@ def tasks_gmail_stale(app: App) -> None:
         if app.js(f"getComputedStyle(document.querySelector({block})).borderLeftWidth") != "1px":
             raise Failed("the block still has a thick colored left edge")
         app.picture("tasks-gmail-expired")
+        if app.shows({"css": "button[aria-label='Dismiss']"}):
+            raise Failed("an expired mailbox can be dismissed before it is signed in")
+        app.click({"css": f"{GMAIL_BLOCK['css']} button", "text": "Reconnect"})
+        app.wait_for({"css": "button[aria-label='Dismiss']"}, PAGE, "× shows once the mailbox reads Signed in")
+        app.picture("tasks-gmail-signed-in-dismiss")
+        app.click({"css": "button[aria-label='Dismiss']"})
+        app.wait_for(f"!document.querySelector({block})", CLICK, "× closes the block")
     finally:
         app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
 
