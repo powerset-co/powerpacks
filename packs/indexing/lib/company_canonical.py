@@ -73,12 +73,18 @@ def _clean(value: Any) -> str:
 
 
 def normalize_company_name(name: Any) -> str:
-    """Fold case, diacritics, and punctuation for exact alias matching."""
+    """Fold case, diacritics, and punctuation while preserving non-Latin scripts (CJK/Cyrillic/etc.)."""
     text = _clean(name)
     if not text:
         return ""
-    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
-    return _NON_ALNUM.sub(" ", text.lower()).strip()
+    # Strip combining diacritics for Latin text (e.g. "Café" -> "cafe") while keeping non-Latin letters intact.
+    decomposed = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    folded = _NON_ALNUM.sub(" ", decomposed.lower()).strip()
+    if folded:
+        return folded
+    # Non-Latin scripts (e.g. Chinese/Japanese/Korean/Arabic): keep Unicode word characters.
+    unicode_folded = re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKC", text).lower()).replace("_", " ")
+    return " ".join(unicode_folded.split())
 
 
 def normalize_company_slug(slug: Any) -> str:
@@ -110,6 +116,12 @@ def _extract_raw_signals(exp_or_company: dict[str, Any]) -> dict[str, str]:
     identity = resolve_company_identity(exp_or_company)
 
     rapidapi_id = _clean(identity.get("rapidapi_company_id"))
+    if not rapidapi_id:
+        for field in ("rapidapi_company_id", "li_company_id", "company_id", "companyId"):
+            val = _clean(exp_or_company.get(field))
+            if val and not val.lower().startswith("urn:harmonic:"):
+                rapidapi_id = val
+                break
     if not rapidapi_id:
         rapidapi_id = extract_rapidapi_company_id(exp_or_company)
     if rapidapi_id in {"0", "None", "null"}:

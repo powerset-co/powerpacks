@@ -129,6 +129,24 @@ class CompanyCanonicalUnificationTests(unittest.TestCase):
         self.assertEqual(_norm_key("Zürich"), _norm_key("Zurich"))
         self.assertEqual(_norm_key("Montréal"), _norm_key("Montreal"))
 
+    def test_top_level_rapidapi_company_id_and_non_latin_names(self) -> None:
+        # Identical top-level rapidapi_company_id with different display names unify
+        people = [
+            _person("p1", "a", [{"title": "SWE", "rapidapi_company_id": "555123", "company_name": "Foo Labs"}]),
+            _person("p2", "b", [{"title": "PM", "rapidapi_company_id": "555123", "company_name": "Foo Laboratories Inc"}]),
+            # Distinct non-Latin company names must NOT collapse to empty string
+            _person("p3", "c", [{"title": "SWE", "company_name": "百度"}]),
+            _person("p4", "d", [{"title": "SWE", "company_name": "腾讯"}]),
+        ]
+        roles = build_roles(people)
+        companies = build_company_corpus(people)
+
+        self.assertEqual(roles[0]["company_id"], roles[1]["company_id"])
+        self.assertTrue(roles[2]["company_id"])
+        self.assertTrue(roles[3]["company_id"])
+        self.assertNotEqual(roles[2]["company_id"], roles[3]["company_id"])
+        self.assertEqual(len(companies), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
