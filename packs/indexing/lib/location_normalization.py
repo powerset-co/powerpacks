@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -155,7 +156,11 @@ def _clean(value: Any) -> str:
 
 
 def _norm_key(value: Any) -> str:
-    return re.sub(r"\s+", " ", _clean(value).lower()).strip()
+    text = _clean(value)
+    if not text:
+        return ""
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return re.sub(r"\s+", " ", text.lower()).strip()
 
 
 def _load_mapping() -> dict[str, Any]:
