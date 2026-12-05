@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from packs.indexing.lib.artifacts import _phrase_tokens as _stemmed_phrase_tokens
+from packs.indexing.lib.company_canonical import build_local_company_map, canonical_company_key
 from packs.indexing.lib.contracts import contract_attribute_names, load_search_contract
 from packs.indexing.lib.io import write_csv as _write_csv, write_jsonl as _write_jsonl
 from packs.ingestion.schemas.company_identity import extract_company_public_identifier
@@ -271,26 +272,8 @@ def _company_name(exp: dict[str, Any]) -> str:
     return ""
 
 
-def _company_key(exp: dict[str, Any]) -> str:
-    public_identifier = _string(exp.get("company_public_identifier"))
-    if public_identifier:
-        return f"linkedin_company:{public_identifier.lower()}"
-    linkedin_url = _string(exp.get("company_linkedin_url") or exp.get("linkedin_url") or exp.get("company_url"))
-    if linkedin_url:
-        slug = extract_company_public_identifier(linkedin_url)
-        if slug:
-            return f"linkedin_company:{slug}"
-    company_key = _string(exp.get("company_key"))
-    if company_key.startswith("linkedin_company:"):
-        return company_key
-    for field in ("rapidapi_company_id", "company_id", "company_urn", "company_key"):
-        value = _string(exp.get(field))
-        if value:
-            if field == "rapidapi_company_id":
-                return f"rapidapi:{value}"
-            return value
-    name = _company_name(exp)
-    return f"name:{name.lower()}" if name else ""
+def _company_key(exp: dict[str, Any], local_map: dict[str, str] | None = None) -> str:
+    return canonical_company_key(exp, local_map=local_map)
 
 
 def _role_track(title: str) -> str:
@@ -374,12 +357,28 @@ def _ngrams(text: str, size: int = 3) -> list[str]:
     return list(dict.fromkeys(result))
 
 
-def _position_to_profile(exp: dict[str, Any], index: int) -> dict[str, Any]:
+def _canonical_company_url(exp: dict[str, Any], company_key: str) -> str:
+    url = _first(exp, ("company_linkedin_url", "linkedin_url", "company_url"))
+    if url:
+        return url
+    if company_key.startswith("linkedin_company:"):
+        slug = company_key.split(":", 1)[1].strip()
+        if slug:
+            return f"https://www.linkedin.com/company/{slug}"
+    elif company_key.startswith("rapidapi:"):
+        li_id = company_key.split(":", 1)[1].strip()
+        if li_id.isdigit():
+            return f"https://www.linkedin.com/company/{li_id}"
+    return ""
+
+
+def _position_to_profile(exp: dict[str, Any], index: int, local_map: dict[str, str] | None = None) -> dict[str, Any]:
     title = _title(exp)
     start = _exp_start(exp)
     end = _exp_end(exp)
     company_name = _company_name(exp)
-    company_id = stable_company_id(_company_key(exp)) if _company_key(exp) else ""
+    company_key = _company_key(exp, local_map=local_map)
+    company_id = stable_company_id(company_key) if company_key else ""
     profile = {
         "id": _string(exp.get("id") or exp.get("position_id") or exp.get("urn")) or f"position-{index}",
         "position_title": title or None,
@@ -391,7 +390,7 @@ def _position_to_profile(exp: dict[str, Any], index: int) -> dict[str, Any]:
         "company_name": company_name or None,
         "company_id": company_id or None,
         "company_domain": _first(exp, ("company_domain", "domain", "website_domain")) or None,
-        "company_linkedin_url": _first(exp, ("company_linkedin_url", "linkedin_url", "company_url")) or None,
+        "company_linkedin_url": _canonical_company_url(exp, company_key) or None,
         "company_logo_url": _first(exp, ("company_logo_url", "companyLogo")) or None,
         "company_description": _first(exp, ("company_description",)) or None,
         "company_sector_types": exp.get("company_sector_types") or [],
@@ -553,14 +552,16 @@ def _years_of_experience(experiences: list[dict[str, Any]]) -> float:
 def build_roles(people: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """Build position-level records for the TurboPuffer people namespace."""
 
+    people_list = list(people)
+    local_map = build_local_company_map(people_list)
     records: list[dict[str, Any]] = []
-    for person in people:
+    for person in people_list:
         experiences = person.get("work_experiences") or []
         total_years = _years_of_experience([exp for exp in experiences if isinstance(exp, dict)])
         social = _social_counts(person)
         for idx, exp in enumerate(exp for exp in experiences if isinstance(exp, dict)):
             title = _title(exp)
-            company_key = _company_key(exp)
+            company_key = _company_key(exp, local_map=local_map)
             company_id = stable_company_id(company_key) if company_key else ""
             company_name = _company_name(exp)
             description = _first(exp, ("description", "summary"))
@@ -602,7 +603,7 @@ def build_roles(people: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
                 "role_ids": _role_ids(title),
                 "inferred_birth_year": _int_or_zero(person.get("inferred_birth_year")),
                 "company_domain": _first(exp, ("company_domain", "domain", "website_domain")),
-                "company_linkedin_url": _first(exp, ("company_linkedin_url", "linkedin_url", "company_url")),
+                "company_linkedin_url": _canonical_company_url(exp, company_key),
                 "company_description": _first(exp, ("company_description",)),
                 "company_sector_types": exp.get("company_sector_types") or [],
                 "company_entity_types": exp.get("company_entity_types") or [],
@@ -619,8 +620,8 @@ def build_roles(people: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return records
 
 
-def _hydrated_context(person: dict[str, Any]) -> dict[str, Any]:
-    positions = [_position_to_profile(exp, idx) for idx, exp in enumerate(person.get("work_experiences") or []) if isinstance(exp, dict)]
+def _hydrated_context(person: dict[str, Any], local_map: dict[str, str] | None = None) -> dict[str, Any]:
+    positions = [_position_to_profile(exp, idx, local_map=local_map) for idx, exp in enumerate(person.get("work_experiences") or []) if isinstance(exp, dict)]
     education = [edu for edu in (_education_to_profile(item) for item in person.get("education") or []) if edu]
     location = person.get("location_raw") or ", ".join(part for part in [person.get("city"), person.get("state"), person.get("country")] if part) or None
     rapid = person.get("rapidapi_response") or {}
@@ -669,9 +670,11 @@ def build_people_records(people: Iterable[dict[str, Any]], roles: Iterable[dict[
 def build_profile_contract_records(people: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """Build legacy hydrated person contract records for compatibility."""
 
+    people_list = list(people)
+    local_map = build_local_company_map(people_list)
     records: list[dict[str, Any]] = []
-    for person in people:
-        context = _hydrated_context(person)
+    for person in people_list:
+        context = _hydrated_context(person, local_map=local_map)
         record = {
             "id": person.get("id", ""),
             "public_identifier": person.get("public_identifier", ""),
@@ -710,9 +713,11 @@ def build_unified_profiles(people: Iterable[dict[str, Any]], roles: Iterable[dic
     an enforced age filter is indistinguishable from an unsupported one.
     """
 
+    people_list = list(people)
+    local_map = build_local_company_map(people_list)
     profiles: list[dict[str, Any]] = []
-    for person in people:
-        context = _hydrated_context(person)
+    for person in people_list:
+        context = _hydrated_context(person, local_map=local_map)
         birth_year = _int_or_zero(person.get("inferred_birth_year")) or int((age_lookup or {}).get(str(person.get("id") or ""), 0))
         profiles.append({
             "id": context["person_id"],
