@@ -357,6 +357,21 @@ def _ngrams(text: str, size: int = 3) -> list[str]:
     return list(dict.fromkeys(result))
 
 
+def _canonical_company_url(exp: dict[str, Any], company_key: str) -> str:
+    url = _first(exp, ("company_linkedin_url", "linkedin_url", "company_url"))
+    if url:
+        return url
+    if company_key.startswith("linkedin_company:"):
+        slug = company_key.split(":", 1)[1].strip()
+        if slug:
+            return f"https://www.linkedin.com/company/{slug}"
+    elif company_key.startswith("rapidapi:"):
+        li_id = company_key.split(":", 1)[1].strip()
+        if li_id.isdigit():
+            return f"https://www.linkedin.com/company/{li_id}"
+    return ""
+
+
 def _position_to_profile(exp: dict[str, Any], index: int, local_map: dict[str, str] | None = None) -> dict[str, Any]:
     title = _title(exp)
     start = _exp_start(exp)
@@ -375,7 +390,7 @@ def _position_to_profile(exp: dict[str, Any], index: int, local_map: dict[str, s
         "company_name": company_name or None,
         "company_id": company_id or None,
         "company_domain": _first(exp, ("company_domain", "domain", "website_domain")) or None,
-        "company_linkedin_url": _first(exp, ("company_linkedin_url", "linkedin_url", "company_url")) or None,
+        "company_linkedin_url": _canonical_company_url(exp, company_key) or None,
         "company_logo_url": _first(exp, ("company_logo_url", "companyLogo")) or None,
         "company_description": _first(exp, ("company_description",)) or None,
         "company_sector_types": exp.get("company_sector_types") or [],
@@ -588,7 +603,7 @@ def build_roles(people: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
                 "role_ids": _role_ids(title),
                 "inferred_birth_year": _int_or_zero(person.get("inferred_birth_year")),
                 "company_domain": _first(exp, ("company_domain", "domain", "website_domain")),
-                "company_linkedin_url": _first(exp, ("company_linkedin_url", "linkedin_url", "company_url")),
+                "company_linkedin_url": _canonical_company_url(exp, company_key),
                 "company_description": _first(exp, ("company_description",)),
                 "company_sector_types": exp.get("company_sector_types") or [],
                 "company_entity_types": exp.get("company_entity_types") or [],

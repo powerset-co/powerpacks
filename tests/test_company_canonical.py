@@ -134,18 +134,32 @@ class CompanyCanonicalUnificationTests(unittest.TestCase):
         people = [
             _person("p1", "a", [{"title": "SWE", "rapidapi_company_id": "555123", "company_name": "Foo Labs"}]),
             _person("p2", "b", [{"title": "PM", "rapidapi_company_id": "555123", "company_name": "Foo Laboratories Inc"}]),
-            # Distinct non-Latin company names must NOT collapse to empty string
-            _person("p3", "c", [{"title": "SWE", "company_name": "百度"}]),
-            _person("p4", "d", [{"title": "SWE", "company_name": "腾讯"}]),
+            # Distinct non-Latin and mixed-script company names must NOT collapse
+            _person("p3", "c", [{"title": "SWE", "company_name": "百度 AI"}]),
+            _person("p4", "d", [{"title": "SWE", "company_name": "腾讯 AI"}]),
+            # Ambiguous single-word English names must NOT auto-merge into curated tech giants without URL/ID
+            _person("p5", "e", [{"title": "Owner", "company_name": "Square"}]),
+            _person("p6", "f", [{"title": "Owner", "company_name": "Scale"}]),
         ]
         roles = build_roles(people)
         companies = build_company_corpus(people)
 
         self.assertEqual(roles[0]["company_id"], roles[1]["company_id"])
+        self.assertEqual(roles[0]["company_linkedin_url"], "https://www.linkedin.com/company/555123")
         self.assertTrue(roles[2]["company_id"])
         self.assertTrue(roles[3]["company_id"])
         self.assertNotEqual(roles[2]["company_id"], roles[3]["company_id"])
-        self.assertEqual(len(companies), 3)
+        self.assertNotEqual(roles[4]["company_id"], company_uuid("linkedin_company:joinblock"))
+        self.assertNotEqual(roles[5]["company_id"], company_uuid("linkedin_company:scaleai"))
+        self.assertEqual(len(companies), 5)
+
+    def test_accented_location_mapping_keys_match_ascii_and_accented(self) -> None:
+        from packs.indexing.lib.location_normalization import normalize_location_fields
+
+        zurich_ascii = normalize_location_fields(city="Zurich", state="Zurich", country="Switzerland")
+        zurich_acc = normalize_location_fields(city="Zürich", state="Zürich", country="Switzerland")
+        self.assertEqual(zurich_ascii["metro_areas"], zurich_acc["metro_areas"])
+        self.assertTrue(zurich_ascii["metro_areas"])
 
 
 if __name__ == "__main__":

@@ -68,23 +68,44 @@ _GENERIC_COMPANY_NAMES = frozenset({
 })
 
 
+# Common single-word English nouns/names that must NEVER trigger name-only canonical
+# unification (they only match when a LinkedIn ID, slug, or domain is present).
+_AMBIGUOUS_NAME_ONLY_ALIASES = frozenset({
+    "x",
+    "block",
+    "square",
+    "scale",
+    "ramp",
+    "harvey",
+    "cursor",
+    "linear",
+    "benchmark",
+    "barclays",
+    "alphabet",
+    "meta",
+    "snap",
+    "apple",
+    "oracle",
+    "notion",
+    "figma",
+    "stripe",
+    "plaid",
+})
+
+
 def _clean(value: Any) -> str:
     return "" if value is None else str(value).strip()
 
 
 def normalize_company_name(name: Any) -> str:
-    """Fold case, diacritics, and punctuation while preserving non-Latin scripts (CJK/Cyrillic/etc.)."""
+    """Fold case, diacritics, and punctuation while preserving all Unicode letters (Latin + CJK/Cyrillic/etc.)."""
     text = _clean(name)
     if not text:
         return ""
-    # Strip combining diacritics for Latin text (e.g. "Café" -> "cafe") while keeping non-Latin letters intact.
+    # Strip combining diacritics (e.g. "Café" -> "cafe") without stripping non-Latin letters (e.g. "百度 AI" -> "百度 ai").
     decomposed = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
-    folded = _NON_ALNUM.sub(" ", decomposed.lower()).strip()
-    if folded:
-        return folded
-    # Non-Latin scripts (e.g. Chinese/Japanese/Korean/Arabic): keep Unicode word characters.
-    unicode_folded = re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKC", text).lower()).replace("_", " ")
-    return " ".join(unicode_folded.split())
+    folded = re.sub(r"[^\w]+", " ", decomposed.lower()).replace("_", " ")
+    return " ".join(folded.split())
 
 
 def normalize_company_slug(slug: Any) -> str:
@@ -228,7 +249,7 @@ def _indexes() -> dict[str, Any]:
                 by_domain[clean_dom] = row
         for alias in [row.get("canonical_name"), *(row.get("aliases") or [])]:
             norm = normalize_company_name(alias)
-            if norm and norm not in _GENERIC_COMPANY_NAMES:
+            if norm and norm not in _GENERIC_COMPANY_NAMES and norm not in _AMBIGUOUS_NAME_ONLY_ALIASES:
                 by_name_candidates.setdefault(norm, []).append(row)
 
     # Only index exact normalized names that unambiguously map to a single canonical company.

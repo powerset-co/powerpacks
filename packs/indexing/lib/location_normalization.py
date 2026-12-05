@@ -168,7 +168,23 @@ def _load_mapping() -> dict[str, Any]:
     if _mapping_cache is not None:
         return _mapping_cache
     try:
-        _mapping_cache = json.loads(LOCATION_MAPPING_FILE.read_text(encoding="utf-8"))
+        raw = json.loads(LOCATION_MAPPING_FILE.read_text(encoding="utf-8"))
+        # Index mapping dict keys under accent-folded _norm_key as well as original keys
+        # so both accented ("Zürich", "São Paulo") and ASCII ("Zurich", "Sao Paulo") inputs match.
+        normalized: dict[str, Any] = {}
+        for section, value in raw.items():
+            if isinstance(value, dict) and section != "state_expansions":
+                merged = dict(value)
+                for k, v in value.items():
+                    if "|" in k:
+                        nk = "|".join(_norm_key(part) for part in k.split("|"))
+                    else:
+                        nk = _norm_key(k)
+                    merged.setdefault(nk, v)
+                normalized[section] = merged
+            else:
+                normalized[section] = value
+        _mapping_cache = normalized
     except FileNotFoundError:
         _mapping_cache = {
             "city_overrides": {},
