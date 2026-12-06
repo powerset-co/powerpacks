@@ -178,7 +178,7 @@ function PairCode({ code }: { code: string }) {
       {letters.map((letter, index) => (
         <Fragment key={index}>
           {index === 4 ? <span className="px-0.5 text-[20px] text-[#555]">–</span> : null}
-          <span className="grid h-11 w-9 place-items-center rounded-[6px] border border-[#ccc] bg-white font-mono text-[20px] font-semibold">
+          <span className="grid h-11 w-9 place-items-center rounded-none border border-[#ccc] bg-white font-mono text-[20px] font-semibold">
             {letter}
           </span>
         </Fragment>

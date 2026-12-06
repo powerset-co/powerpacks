@@ -22,6 +22,7 @@
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  font-family: var(--font-mono);
 }
 .results-viewport {
   position: relative;
@@ -199,7 +200,7 @@
   min-height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: 0;
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -347,7 +348,7 @@
   min-width: 20px;
   height: 20px;
   padding: 0 3px;
-  border-radius: 999px;
+  border-radius: 0;
   background: color-mix(in srgb, var(--primary) 25%, transparent);
   box-shadow: 0 0 0 1.5px var(--background);
   color: var(--foreground);
@@ -457,6 +458,7 @@ section.review-sections {
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  font-family: var(--font-mono);
 }
 .drawer-inner .review-sections p {
   font-size: 13px;
@@ -492,7 +494,7 @@ section.review-sections {
   text-decoration-color: var(--foreground);
 }
 .show-more:focus-visible {
-  border-radius: 2px;
+  border-radius: 0;
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
@@ -583,7 +585,7 @@ section.review-sections {
 }
 .career-chip {
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--ok-soft);
   color: var(--ok);
   font-size: 11px;

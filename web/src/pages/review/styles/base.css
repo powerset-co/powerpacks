@@ -73,7 +73,7 @@
 .review-page .decision-card {
   position: relative;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 0;
   background: var(--card);
   padding: clamp(22px, 5vw, 38px);
 }
@@ -120,7 +120,7 @@
   gap: 6px;
   padding: 3px 8px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 0;
   color: var(--muted);
   font-size: 11px;
   font-weight: 700;
@@ -170,7 +170,7 @@
 .review-page .button {
   min-height: 48px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 0;
   padding: 0 20px;
   cursor: pointer;
   font-size: 14px;
@@ -188,7 +188,7 @@
 }
 .review-page .button-primary {
   background: var(--primary-action);
-  color: white;
+  color: var(--primary-foreground);
 }
 .review-page .button-primary:hover {
   background: var(--primary-hover);
@@ -406,7 +406,7 @@
   min-width: 0;
   height: 48px;
   border: 1px solid var(--input);
-  border-radius: 8px;
+  border-radius: 0;
   background: var(--background);
   color: var(--foreground);
   padding: 0 13px;
@@ -425,7 +425,7 @@
   justify-content: center;
   padding: 42px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 0;
   background: var(--card);
   text-align: center;
 }
@@ -462,7 +462,7 @@
   margin-top: 14px;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 0;
   background: var(--background);
 }
 .review-page .handoff-copy code {
@@ -545,7 +545,7 @@
   display: inline-block;
   padding: 3px 8px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--secondary);
   color: var(--muted);
   font-size: 11px;
@@ -570,7 +570,7 @@
   background: var(--background);
   color: var(--foreground);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 0;
   box-shadow: 0 4px 16px #0002;
 }
 .review-page .person-label-more:hover .person-label-tooltip,
@@ -583,7 +583,7 @@
   display: inline-block;
   flex-shrink: 0;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--accent);
   color: var(--foreground);
   font-size: 11px;
@@ -601,7 +601,7 @@
   max-width: min(300px, 70vw);
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 0;
   background: var(--background);
   color: var(--foreground);
   font-size: 12px;

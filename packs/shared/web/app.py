@@ -42,6 +42,7 @@ PAGE_PATHS = frozenset({"/", "/home", "/install", "/permission", "/people", "/pe
 ASSETS = {
     "app.js": (WEB_DIST / "app.js", "text/javascript; charset=utf-8"),
     "app.css": (WEB_DIST / "app.css", "text/css; charset=utf-8"),
+    "HALMatex-Regular.woff2": (WEB_DIST / "HALMatex-Regular.woff2", "font/woff2"),
 }
 
 

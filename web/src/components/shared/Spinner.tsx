@@ -6,7 +6,7 @@ export function Spinner({ className }: { className?: string }) {
     <span
       aria-hidden
       className={cn(
-        "inline-block size-3 shrink-0 animate-spin rounded-full border-[1.5px] border-current border-t-transparent",
+        "inline-block size-3 shrink-0 animate-spin rounded-[50%] border-[1.5px] border-current border-t-transparent",
         className,
       )}
     />

@@ -22,6 +22,7 @@
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  font-family: var(--font-mono);
 }
 .grid-head .right,
 .row .right {
@@ -226,7 +227,7 @@
   min-width: 0;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: 0;
   background: transparent;
   color: inherit;
   cursor: pointer;
