@@ -147,6 +147,33 @@ class MappingFileTest(unittest.TestCase):
         self.assertEqual(len({rec["education_id"] for rec in result["education"]}), 2)
         self.assertEqual([(s["id"], s["school_name"], s["person_count"]) for s in result["schools"]], [(kth, "KTH Royal Institute of Technology", 2)])
 
+    def test_curated_subschools_and_twins_roll_up_with_distinct_campus_guardrails(self):
+        rows = school_rows()
+
+        def by_prefix(prefix):
+            matches = [row_id for row_id in rows if row_id.startswith(prefix)]
+            self.assertEqual(len(matches), 1, prefix)
+            return rows[matches[0]]
+
+        def family(prefix):
+            school = by_prefix(prefix)
+            return school["parent_id"] or school["id"]
+
+        # Positive consolidations
+        self.assertEqual(family("2887844e"), family("96051267"))  # Lauder Institute -> UPenn
+        self.assertEqual(family("2df238ff"), family("55eaed1a"))  # Stanford in Berlin -> Stanford
+        self.assertEqual(family("5167e290"), family("55eaed1a"))  # Stanford Centre Cape Town -> Stanford
+        self.assertEqual(family("bbe9fbf5"), family("623b56d4"))  # ECornell -> Cornell
+        self.assertEqual(family("d2822aab"), family("1e6c37b5"))  # City St George's -> City, Univ of London
+        self.assertEqual(family("dbf3df52"), family("f6471a27"))  # Northeastern (CN) name -> provider
+
+        # Negative guardrails: distinct institutions stay apart
+        self.assertNotEqual(family("00b832c3"), family("a0c7e153"))  # Harvard-Westlake != Harvard
+        self.assertNotEqual(family("5ee4b1e1"), family("a5359fe0"))  # Illinois Tech != Indian IIT
+        self.assertNotEqual(family("f6471a27"), family("8158ce94"))  # Northeastern (CN) != Northeastern (US)
+        self.assertNotEqual(family("3ea85155"), family("97d56d84"))  # Universidad Central (CO) != (CL)
+        self.assertNotEqual(family("7e65018f"), family("ff665817"))  # St. John's (MD) != (NM)
+
 
 if __name__ == "__main__":
     unittest.main()
