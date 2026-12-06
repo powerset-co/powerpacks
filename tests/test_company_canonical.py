@@ -164,3 +164,10 @@ class CompanyCanonicalUnificationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_rapidapi_zero_company_id_is_no_id():
+    first = {"company_name": "Powertronix", "company_key": "rapidapi:0", "rapidapi_company_id": "0"}
+    second = {"company_name": "Freelance", "company_key": "rapidapi:0", "rapidapi_company_id": "0"}
+    assert company_canonical.canonical_company_key(first).startswith("name:")
+    assert company_canonical.canonical_company_key(second) != company_canonical.canonical_company_key(first)

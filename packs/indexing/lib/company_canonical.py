@@ -145,9 +145,6 @@ def _extract_raw_signals(exp_or_company: dict[str, Any]) -> dict[str, str]:
                 break
     if not rapidapi_id:
         rapidapi_id = extract_rapidapi_company_id(exp_or_company)
-    if rapidapi_id in {"0", "None", "null"}:
-        rapidapi_id = ""
-
     raw_slug = _clean(identity.get("company_public_identifier"))
     if not raw_slug:
         for field in ("company_public_identifier", "public_identifier", "linkedin_slug"):
@@ -200,6 +197,10 @@ def _extract_raw_signals(exp_or_company: dict[str, Any]) -> dict[str, str]:
         ek_id = _clean(existing_key.split(":", 1)[1])
         if ek_id and not rapidapi_id:
             rapidapi_id = ek_id
+    # RapidAPI reports "0" for a company with no LinkedIn page; it is no id at all,
+    # so those companies fall back to their names instead of sharing one key.
+    if rapidapi_id in {"0", "None", "null"}:
+        rapidapi_id = ""
 
     return {
         "rapidapi_id": rapidapi_id,
