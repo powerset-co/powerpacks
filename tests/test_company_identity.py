@@ -132,3 +132,13 @@ class CompanyIdentityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_rapidapi_zero_is_not_a_company_id():
+    from packs.ingestion.schemas.company_identity import resolve_company_identity
+
+    lookup = {"rapidapi:0": {"rapidapi_company_id": "0", "company_name": "Some Other Co", "company_key": "rapidapi:0"}}
+    result = resolve_company_identity({"company_name": "Powertronix", "companyId": "0"}, lookup)
+    assert result["rapidapi_company_id"] == ""
+    assert result["company_key"] == ""
+    assert result["company_name"] == "Powertronix"

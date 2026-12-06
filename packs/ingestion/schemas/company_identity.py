@@ -122,16 +122,21 @@ def extract_rapidapi_company_id(exp_or_company: dict[str, Any]) -> str:
         candidates.extend(company.get(field) for field in (*_RAPIDAPI_ID_FIELDS, "id"))
     for value in candidates:
         text = _clean_string(value)
-        if text and not _is_harmonic_urn(text):
+        if _is_company_id(text):
             return text
     return ""
+
+
+def _is_company_id(text: str) -> bool:
+    # RapidAPI reports "0" for a company with no LinkedIn page: that is no id at all.
+    return bool(text) and text != "0" and not _is_harmonic_urn(text)
 
 
 def _metadata_from_row(row: dict[str, Any]) -> dict[str, str]:
     rapidapi_id = ""
     for field in _LOOKUP_RAPIDAPI_ID_FIELDS:
         value = _clean_string(row.get(field))
-        if value and not _is_harmonic_urn(value):
+        if _is_company_id(value):
             rapidapi_id = value
             break
 
