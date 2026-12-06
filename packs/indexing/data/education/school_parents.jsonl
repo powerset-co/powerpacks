@@ -20,7 +20,7 @@
 {"id": "00407246-fc18-5c16-bff6-e95b3c3dbe09", "key": "name:lake braddock secondary school", "parent_id": null, "school_name": "Lake Braddock Secondary School", "source": "llm"}
 {"id": "0040c2ed-4335-52fc-b99d-d02877a90aeb", "key": "provider:6652185", "parent_id": null, "school_name": "Institute of Chartered Accountants of Sri Lanka", "source": "llm"}
 {"id": "0043a88a-e938-5a3b-b2ca-c9589619bd1f", "key": "name:stedelijk gymnasium arnhem", "parent_id": null, "school_name": "Stedelijk Gymnasium Arnhem", "source": "llm"}
-{"id": "0045785a-00a0-5ebf-bef7-21c0e84b3fcd", "key": "provider:15133773", "parent_id": null, "school_name": "Latin School of Chicago", "source": "llm"}
+{"id": "0045785a-00a0-5ebf-bef7-21c0e84b3fcd", "key": "provider:15133773", "parent_id": "830e6af2-7733-5d87-b851-061c5632cef7", "school_name": "Latin School of Chicago", "source": "manual"}
 {"id": "0048eb59-39e1-58cc-bde7-c5ef9dc238a8", "key": "name:guberna", "parent_id": null, "school_name": "Guberna", "source": "llm"}
 {"id": "004964f8-63b0-560c-8d3c-e805ef73477b", "key": "name:universidad tecnológica de la habana \"josé antonio echeverría\"​, cujae", "parent_id": "f2dc277d-ee32-573f-82c3-da2b70a657e3", "school_name": "Universidad Tecnológica de La Habana \"José Antonio Echeverría\"​, CUJAE", "source": "name"}
 {"id": "004b33c7-d8f8-543a-a96e-8f0b1d1534e0", "key": "provider:4695", "parent_id": null, "school_name": "Michigan State University", "source": "llm"}
@@ -1312,7 +1312,7 @@
 {"id": "0cd1cf88-b684-5b8c-a1c0-3a45734632c3", "key": "name:arborfield / british army", "parent_id": null, "school_name": "Arborfield / British Army", "source": "llm"}
 {"id": "0cd26e81-b761-5553-b55d-8f0b281e0f42", "key": "provider:479618", "parent_id": null, "school_name": "Chartered Institute of Marketing", "source": "llm"}
 {"id": "0cd81ae2-ec1d-54ab-a158-5db0effd4578", "key": "name:universidade presbiteriana mackenzie", "parent_id": null, "school_name": "Universidade Presbiteriana Mackenzie", "source": "name"}
-{"id": "0cd8c942-42bd-50f4-adc3-c20cbf769601", "key": "provider:8480066", "parent_id": null, "school_name": "The Philippine Women's University", "source": "llm"}
+{"id": "0cd8c942-42bd-50f4-adc3-c20cbf769601", "key": "provider:8480066", "parent_id": "35600ee1-cd05-5fb6-9821-6a325ee8da61", "school_name": "The Philippine Women's University", "source": "manual"}
 {"id": "0cdcf7d6-bb21-50ae-ae05-6eb69993b90c", "key": "provider:21037", "parent_id": null, "school_name": "International Space University", "source": "llm"}
 {"id": "0ce33d82-269c-5926-a805-57857577bed3", "key": "name:centro universitario méxico - cum", "parent_id": null, "school_name": "Centro Universitario México - CUM", "source": "llm"}
 {"id": "0ce5814a-9f37-5b54-96f6-f76b98fb8ad3", "key": "name:university of sydney", "parent_id": "fda1ae98-bf23-5750-9744-5846733211d0", "school_name": "University of Sydney", "source": "seed"}
@@ -3096,7 +3096,7 @@
 {"id": "1e400b5f-e180-5c18-8f97-2d29f7c0668e", "key": "name:st. francis xavier sixth form college", "parent_id": null, "school_name": "St. Francis Xavier Sixth Form College", "source": "llm"}
 {"id": "1e43edcb-2e53-5cdc-abb4-ba5cb2fcd10d", "key": "name:connecticut college", "parent_id": "12bfd1f9-f3ff-5af4-8c58-ef507f459312", "school_name": "Connecticut College", "source": "name"}
 {"id": "1e45387e-5037-5cf9-b93e-6ee4a6e31834", "key": "name:koningin wilhelmina school", "parent_id": null, "school_name": "Koningin Wilhelmina School", "source": "llm"}
-{"id": "1e482d1e-f1ca-5fbe-acb3-7d90a5f92cdc", "key": "provider:40950139", "parent_id": null, "school_name": "International Baccalaureate (IB)", "source": "llm"}
+{"id": "1e482d1e-f1ca-5fbe-acb3-7d90a5f92cdc", "key": "provider:40950139", "parent_id": "ab6c5aaa-ffc8-5147-93a8-f6c039e4109b", "school_name": "International Baccalaureate (IB)", "source": "manual"}
 {"id": "1e486fd9-7028-5c25-afe5-55b531690ac7", "key": "name:computing and information technology college in jelenia gora, poland", "parent_id": null, "school_name": "Computing and Information Technology College in Jelenia Gora, Poland", "source": "llm"}
 {"id": "1e48b7f8-8e9f-5776-a177-4012a3697060", "key": "name:pan american school of porto alegre", "parent_id": null, "school_name": "Pan American School of Porto Alegre", "source": "llm"}
 {"id": "1e4accf4-3c6c-571b-8a22-30be54c5434d", "key": "provider:94136", "parent_id": null, "school_name": "SUNY Orange", "source": "seed"}
@@ -3172,7 +3172,7 @@
 {"id": "1f016685-a6f2-5b80-afc0-01e43095d315", "key": "name:oratory school, reading, uk", "parent_id": "dc7b65bf-65e4-5835-98c6-b65eb3ea688a", "school_name": "Oratory School, Reading, UK", "source": "llm"}
 {"id": "1f09b044-52d4-546c-9b37-bb9cf12a0ac7", "key": "provider:11710", "parent_id": null, "school_name": "Deakin University", "source": "llm"}
 {"id": "1f09eba0-69ab-516d-950f-d43a9d4d2bca", "key": "name:loyola high school - jesuit college preparatory", "parent_id": null, "school_name": "Loyola High School - Jesuit College Preparatory", "source": "llm"}
-{"id": "1f0ebf02-811f-50eb-97f9-39de5837bfed", "key": "provider:86679222", "parent_id": null, "school_name": "Gujarat Technological University", "source": "llm"}
+{"id": "1f0ebf02-811f-50eb-97f9-39de5837bfed", "key": "provider:86679222", "parent_id": "773a9678-6754-54ed-9c5c-6abd6c41e9b0", "school_name": "Gujarat Technological University", "source": "manual"}
 {"id": "1f10e8c9-6ac5-5316-930a-ae0e67fab02e", "key": "name:mines saint-étienne", "parent_id": null, "school_name": "Mines Saint-Étienne", "source": "llm"}
 {"id": "1f139586-9d31-5656-9826-9ca2ce207e55", "key": "name:saint monica catholic high school", "parent_id": null, "school_name": "Saint Monica Catholic High School", "source": "llm"}
 {"id": "1f15662a-bdfc-5e20-93a1-2021561c2ec5", "key": "provider:15095155", "parent_id": "9d59e9d8-b128-5e80-865b-7cc903cf33df", "school_name": "Amirkabir University of Technology - Tehran Polytechnic", "source": "llm"}
@@ -4103,7 +4103,7 @@
 {"id": "275ff283-2502-569d-acb5-a25eb302ab6f", "key": "name:bellarmine college prep", "parent_id": "8d75dd87-abea-5842-a9f4-82ed431936aa", "school_name": "Bellarmine College Prep", "source": "llm"}
 {"id": "276009fa-96e9-5c0a-af3b-edc984d9bfe0", "key": "name:miracosta college", "parent_id": "765e1279-3780-5a40-82ae-14b90a84c551", "school_name": "MiraCosta College", "source": "seed"}
 {"id": "27607e96-5a7a-5272-9b14-74b616ed882f", "key": "name:boston university college of arts and sciences", "parent_id": "91ce4801-b291-5484-bd22-76b446e0115e", "school_name": "Boston University College of Arts and Sciences", "source": "llm"}
-{"id": "27609732-8743-580d-a9c8-933ce1def98c", "key": "name:st. john's college (md)", "parent_id": null, "school_name": "St. John's College (MD)", "source": "llm"}
+{"id": "27609732-8743-580d-a9c8-933ce1def98c", "key": "name:st. john's college (md)", "parent_id": "7e65018f-518e-5c14-ab18-649550d95adf", "school_name": "St. John's College (MD)", "source": "manual"}
 {"id": "276251e5-db11-5731-a5ba-6f4a56cf3e11", "key": "provider:33442979", "parent_id": "255928d8-0c02-5f74-ba6b-4541e891e0a9", "school_name": "Mt. Pleasant High School", "source": "seed"}
 {"id": "2764d0bc-7649-52a2-9396-7b5aac188e13", "key": "provider:15102311", "parent_id": "bc6e339b-c00b-5b65-84b1-5db5329afa4c", "school_name": "Texas Tech University School of Law", "source": "seed"}
 {"id": "2765bf3c-dc09-5ec0-a253-3c2c374b28d5", "key": "name:cmcc - toronto", "parent_id": null, "school_name": "CMCC - Toronto", "source": "llm"}
@@ -4202,7 +4202,7 @@
 {"id": "28810e60-a685-56ef-a8b1-cd869420d688", "key": "name:systems technology institute", "parent_id": "3f67461a-4b4f-584d-8df7-e64dbe4f5cb1", "school_name": "Systems Technology Institute", "source": "llm"}
 {"id": "28858b1a-c6e6-5e8c-a2b3-655220e4d7a1", "key": "provider:9618", "parent_id": null, "school_name": "William & Mary", "source": "llm"}
 {"id": "28872e37-5f0a-528f-904d-82b69ce040c6", "key": "name:cyfrin updraft", "parent_id": "a5e249ba-f357-5280-abd2-959d188d53a9", "school_name": "Cyfrin Updraft", "source": "name"}
-{"id": "2887844e-dbaa-539b-ae80-b9401e5fc1dc", "key": "name:university of pennsylvania - the lauder institute", "parent_id": null, "school_name": "University of Pennsylvania - The Lauder Institute", "source": "name"}
+{"id": "2887844e-dbaa-539b-ae80-b9401e5fc1dc", "key": "name:university of pennsylvania - the lauder institute", "parent_id": "96051267-74e9-551d-971f-25141a74c0d7", "school_name": "University of Pennsylvania - The Lauder Institute", "source": "manual"}
 {"id": "2887d1ba-8ddb-5d59-9676-3081b98a85ef", "key": "name:lake highlands high school", "parent_id": null, "school_name": "Lake Highlands High School", "source": "llm"}
 {"id": "28881fa3-4c37-543a-bc4b-765f2f1167fd", "key": "provider:1850436", "parent_id": null, "school_name": "Cheltenham Ladies'​ College", "source": "llm"}
 {"id": "28896040-fc47-5b36-beaf-b0ea2ca631d9", "key": "provider:7797700", "parent_id": null, "school_name": "Founder Friendly Labs", "source": "llm"}
@@ -4274,7 +4274,7 @@
 {"id": "292cef19-57a0-5307-9f69-72e18af4f925", "key": "provider:24995", "parent_id": null, "school_name": "Texas A&M International University", "source": "llm"}
 {"id": "292d2682-ae21-5138-a74d-47fa60dadbaa", "key": "provider:8041", "parent_id": null, "school_name": "Paradise Valley Community College", "source": "llm"}
 {"id": "292d9275-65cc-5793-88d7-ccd481baa867", "key": "provider:35491128", "parent_id": null, "school_name": "Seminole High School", "source": "llm"}
-{"id": "2932c027-715f-5e76-9e45-38f49cb47c71", "key": "name:stanford university - o'connor hospital", "parent_id": null, "school_name": "Stanford University - O'Connor Hospital", "source": "llm"}
+{"id": "2932c027-715f-5e76-9e45-38f49cb47c71", "key": "name:stanford university - o'connor hospital", "parent_id": "55eaed1a-b431-581c-89eb-74be014e73c7", "school_name": "Stanford University - O'Connor Hospital", "source": "manual"}
 {"id": "2934ce15-c42a-5849-ad2c-b3d8a2e246e2", "key": "name:international school of lausanne", "parent_id": "721dc6b5-21cf-5003-bc70-3277f59fba52", "school_name": "International School of Lausanne", "source": "name"}
 {"id": "29383116-9b4d-5861-9e77-202dc3b333c6", "key": "provider:13761916", "parent_id": null, "school_name": "APJ Abdul Kalam Technological University", "source": "seed"}
 {"id": "2938e828-a151-5ce8-b83a-8f07f807efae", "key": "name:downside school", "parent_id": "4e149196-8a13-5561-8ed5-79b85fc6b65f", "school_name": "Downside School", "source": "seed"}
@@ -4774,7 +4774,7 @@
 {"id": "2deb10ac-90e2-5e5e-b92d-9c78177f1709", "key": "name:international christian university", "parent_id": null, "school_name": "International Christian University", "source": "llm"}
 {"id": "2dec1684-f901-5ff6-91b3-2d5493eb91b8", "key": "name:milken community high school", "parent_id": "17707b66-ac11-5abf-b42f-83e096b6384a", "school_name": "Milken Community High School", "source": "manual"}
 {"id": "2decafe6-e8ed-52e3-9317-e22a8dfb2140", "key": "name:consensys", "parent_id": null, "school_name": "ConsenSys", "source": "llm"}
-{"id": "2df238ff-afa7-5f90-be60-9d2d68039f6e", "key": "name:stanford university in berlin", "parent_id": null, "school_name": "Stanford University in Berlin", "source": "llm"}
+{"id": "2df238ff-afa7-5f90-be60-9d2d68039f6e", "key": "name:stanford university in berlin", "parent_id": "55eaed1a-b431-581c-89eb-74be014e73c7", "school_name": "Stanford University in Berlin", "source": "manual"}
 {"id": "2df4282d-6c03-5ff3-9a27-5c2996882a85", "key": "provider:101888639", "parent_id": null, "school_name": "Commecs College", "source": "llm"}
 {"id": "2df471fa-4fca-53bd-93ef-a8e89c42c588", "key": "provider:18909252", "parent_id": "6f2f15db-0def-528b-80e3-d12c4c4b5db3", "school_name": "Northern Vermont University", "source": "llm"}
 {"id": "2df7c9ab-4779-557c-a537-84f0739234a6", "key": "name:woodrow senior secondary school", "parent_id": null, "school_name": "Woodrow Senior Secondary School", "source": "llm"}
@@ -4844,7 +4844,7 @@
 {"id": "2e812677-d5f0-56f3-bdeb-acc2f58eba99", "key": "name:mentorship", "parent_id": null, "school_name": "Mentorship", "source": "llm"}
 {"id": "2e84230f-3ebe-53f1-8232-57705f54a189", "key": "name:jawahar vidyalaya, chennai", "parent_id": null, "school_name": "Jawahar Vidyalaya, Chennai", "source": "llm"}
 {"id": "2e85d2c4-d201-569c-8ab1-06f7761eccc8", "key": "provider:139762", "parent_id": null, "school_name": "Afeka Tel Aviv Academic College of Engineering", "source": "llm"}
-{"id": "2e8d2079-5e5d-553b-a29e-dcd1e4ff3af5", "key": "name:gujarat technological university", "parent_id": null, "school_name": "Gujarat Technological University", "source": "llm"}
+{"id": "2e8d2079-5e5d-553b-a29e-dcd1e4ff3af5", "key": "name:gujarat technological university", "parent_id": "773a9678-6754-54ed-9c5c-6abd6c41e9b0", "school_name": "Gujarat Technological University", "source": "manual"}
 {"id": "2e8ddc13-3fae-556b-bc43-33e5f694605c", "key": "provider:18644711", "parent_id": null, "school_name": "Woodside High School", "source": "seed"}
 {"id": "2e8e8104-8bbe-5440-9517-18b6599d8bf9", "key": "name:stanford business school", "parent_id": "55eaed1a-b431-581c-89eb-74be014e73c7", "school_name": "Stanford Business School", "source": "seed"}
 {"id": "2e90c1d8-dfed-53b8-8b02-a9ca58b1031d", "key": "name:iab - ad ops certified", "parent_id": null, "school_name": "IAB - Ad Ops Certified", "source": "llm"}
@@ -5873,7 +5873,7 @@
 {"id": "3902865f-a720-51f8-88f7-997b429a1779", "key": "name:the university of london, royal holloway", "parent_id": "e3754416-ff37-557b-a87c-bc107e5f5cf7", "school_name": "The University of London, Royal Holloway", "source": "llm"}
 {"id": "3905d8fb-cdae-586b-bc12-d2c0dab2c134", "key": "name:skills mastery institute", "parent_id": null, "school_name": "Skills Mastery Institute", "source": "llm"}
 {"id": "39083503-ab36-5f2d-8a7e-30f718bbe11e", "key": "name:montana technological university", "parent_id": "39595035-4133-55ff-a388-ec7bf1615475", "school_name": "Montana Technological University", "source": "name"}
-{"id": "390c9163-c9e6-54b9-b1e0-2c194bc3ddb0", "key": "provider:109982792", "parent_id": "3d7fa477-6760-5595-a393-718cb918e929", "school_name": "CFA Institute", "source": "seed"}
+{"id": "390c9163-c9e6-54b9-b1e0-2c194bc3ddb0", "key": "provider:109982792", "parent_id": "14d78e56-88f7-5db5-b6aa-f175f16760bc", "school_name": "CFA Institute", "source": "seed"}
 {"id": "391245ac-ba3e-5d08-b1f5-6f00a084d25a", "key": "name:aksaray fen lisesi", "parent_id": null, "school_name": "Aksaray Fen Lisesi", "source": "llm"}
 {"id": "39126eae-6482-5a4c-8d78-8cac35da8069", "key": "name:merkaz limudim academaim", "parent_id": null, "school_name": "Merkaz Limudim Academaim", "source": "llm"}
 {"id": "391517d5-6a0a-556b-89ca-c4e049b4e9c8", "key": "name:austin prep", "parent_id": null, "school_name": "Austin Prep", "source": "llm"}
@@ -6295,7 +6295,7 @@
 {"id": "3d3a6c59-6bf1-5a98-8658-65627311e96c", "key": "name:shaker heights high school", "parent_id": null, "school_name": "Shaker Heights High School", "source": "llm"}
 {"id": "3d3d5f81-a03f-5ba9-9c87-9aed292c7d0f", "key": "provider:3890793", "parent_id": null, "school_name": "Buffalo Grove High School", "source": "llm"}
 {"id": "3d414265-7089-5468-8c49-119b44783d6d", "key": "name:esade business school", "parent_id": "d3b5cf32-0421-5476-badc-a46d2b7784b4", "school_name": "ESADE Business School", "source": "manual"}
-{"id": "3d41aefa-beb2-56ef-bcb0-43e907c42bf9", "key": "name:university of westminster", "parent_id": null, "school_name": "University of Westminster", "source": "llm"}
+{"id": "3d41aefa-beb2-56ef-bcb0-43e907c42bf9", "key": "name:university of westminster", "parent_id": "df123ff0-574c-5f4e-974d-7a9dec0e1fa3", "school_name": "University of Westminster", "source": "manual"}
 {"id": "3d4456e2-8511-5c83-a3b1-56f66b68fa67", "key": "name:creighton preparatory school", "parent_id": "c1fc491e-5960-557a-bb2c-55808f8b9cf2", "school_name": "Creighton Preparatory School", "source": "name"}
 {"id": "3d46e104-1fae-5aaa-94d4-4a05c8b52a06", "key": "name:bellarmine college preparatory", "parent_id": "8d75dd87-abea-5842-a9f4-82ed431936aa", "school_name": "Bellarmine College Preparatory", "source": "name"}
 {"id": "3d49d96a-fc66-508c-88ba-e9980f7b6532", "key": "name:the method studio", "parent_id": null, "school_name": "The Method Studio", "source": "llm"}
@@ -6315,7 +6315,7 @@
 {"id": "3d737bee-1262-5ea4-bcdb-2660177b70d1", "key": "name:branson high school", "parent_id": null, "school_name": "Branson High School", "source": "llm"}
 {"id": "3d777270-414c-501b-b4e8-5bdb24a11a6c", "key": "provider:15142023", "parent_id": null, "school_name": "Indian Law Institute", "source": "llm"}
 {"id": "3d7a6da5-d749-5663-8b6f-d36131265c95", "key": "name:university of california education abroad program, london", "parent_id": "dfae26e2-f816-5b16-92c9-c01369938583", "school_name": "University of California Education Abroad Program, London", "source": "llm"}
-{"id": "3d7fa477-6760-5595-a393-718cb918e929", "key": "provider:31078213", "parent_id": null, "school_name": "CFA Institute", "source": "llm"}
+{"id": "3d7fa477-6760-5595-a393-718cb918e929", "key": "provider:31078213", "parent_id": "14d78e56-88f7-5db5-b6aa-f175f16760bc", "school_name": "CFA Institute", "source": "manual"}
 {"id": "3d815116-392b-5d47-ab3f-b69d340cd66d", "key": "name:yeshivat yishrei lev", "parent_id": null, "school_name": "Yeshivat Yishrei Lev", "source": "llm"}
 {"id": "3d862d32-79c0-5371-8c33-50580095443d", "key": "provider:34213448", "parent_id": null, "school_name": "West High School", "source": "llm"}
 {"id": "3d8b0946-7899-5c07-a442-6dd06ccdc175", "key": "name:gsa agent academy", "parent_id": null, "school_name": "GSA Agent Academy", "source": "llm"}
@@ -7122,7 +7122,7 @@
 {"id": "44af8c8e-dda9-5c16-8959-7106136e7654", "key": "provider:13365150", "parent_id": null, "school_name": "National Institute of Technology Tiruchirappalli", "source": "llm"}
 {"id": "44afe489-4ac7-5a4f-9a2d-57b36bebbdd1", "key": "name:sacred heart preparatory atherton", "parent_id": "dc28016f-795e-5937-85b7-ac357d022c96", "school_name": "Sacred Heart Preparatory Atherton", "source": "name"}
 {"id": "44b07e6e-05b4-58fc-8534-c4a4df73ebea", "key": "provider:67201", "parent_id": null, "school_name": "Birzeit University", "source": "llm"}
-{"id": "44b0e46b-dac6-534a-a182-1823b9b0afcd", "key": "name:universidad central (co)", "parent_id": null, "school_name": "Universidad Central (CO)", "source": "llm"}
+{"id": "44b0e46b-dac6-534a-a182-1823b9b0afcd", "key": "name:universidad central (co)", "parent_id": "3ea85155-2c1b-5d1c-9c4d-2c1563b5f012", "school_name": "Universidad Central (CO)", "source": "manual"}
 {"id": "44b32b14-3d0a-5387-83c4-e5e45a5a0ecb", "key": "provider:15101196", "parent_id": "d469bfef-20bb-5afe-bc2d-8ffb79ea4da5", "school_name": "Suffolk University - Sawyer Business School", "source": "seed"}
 {"id": "44b48777-5a26-597a-b172-eaf1912cc2bc", "key": "name:university of florida college of journalism and communications", "parent_id": "ca372263-82e8-509f-829c-d0f8fe51b837", "school_name": "University of Florida College of Journalism and Communications", "source": "llm"}
 {"id": "44b49581-b33d-5773-a30d-846922767f6c", "key": "provider:15133435", "parent_id": null, "school_name": "City College-Miami", "source": "llm"}
@@ -8425,7 +8425,7 @@
 {"id": "51496c21-b461-5bbd-8e98-f5e7ef03985e", "key": "name:umbra institute", "parent_id": "3b4d9373-37f7-5d4b-8374-58cec3f93951", "school_name": "Umbra Institute", "source": "name"}
 {"id": "514ab712-bd8a-57cd-aeae-00bc848ff277", "key": "name:dr. frank j. kinslow", "parent_id": null, "school_name": "dr. Frank J. Kinslow", "source": "llm"}
 {"id": "514ce237-3123-5c54-a50d-2beadb1058d5", "key": "name:johns hopkins center for talented youth (cty)", "parent_id": null, "school_name": "Johns Hopkins Center For Talented Youth (CTY)", "source": "manual"}
-{"id": "5156f66b-593e-5b28-b2e6-a0be79bf9722", "key": "name:gujarat technological university (gtu)", "parent_id": "2e8d2079-5e5d-553b-a29e-dcd1e4ff3af5", "school_name": "Gujarat Technological University (GTU)", "source": "seed"}
+{"id": "5156f66b-593e-5b28-b2e6-a0be79bf9722", "key": "name:gujarat technological university (gtu)", "parent_id": "773a9678-6754-54ed-9c5c-6abd6c41e9b0", "school_name": "Gujarat Technological University (GTU)", "source": "seed"}
 {"id": "51570b56-c1e8-5607-9a08-2f873d26e7b6", "key": "name:moeller high school", "parent_id": "68f3e39e-c31b-5c5b-b17e-cda0603bf35b", "school_name": "Moeller High School", "source": "llm"}
 {"id": "515b843d-f31b-5160-88ca-052b4708dd00", "key": "provider:21110", "parent_id": null, "school_name": "St. Petersburg College", "source": "llm"}
 {"id": "515b94f9-5804-556f-9864-576a9feaa827", "key": "name:certificate of achievement", "parent_id": null, "school_name": "Certificate of Achievement", "source": "llm"}
@@ -8435,7 +8435,7 @@
 {"id": "5164a890-5dc3-5b2a-b27f-b8ac14426e34", "key": "provider:15100380", "parent_id": "79470c8e-95c3-5369-96e5-799ad6773bda", "school_name": "Lazaridis School of Business & Economics at Wilfrid Laurier University", "source": "seed"}
 {"id": "5164d560-2851-54bc-bfd3-d3ee816a73e9", "key": "name:ebs madrid - european business school", "parent_id": null, "school_name": "ebs Madrid - European Business School", "source": "llm"}
 {"id": "51654b83-eb0e-50ff-8c46-2b56cd3da456", "key": "name:ono academic college", "parent_id": "89d69566-de6c-5e5c-869e-7e0825f62c3c", "school_name": "Ono academic college", "source": "seed"}
-{"id": "5167e290-efcd-5ed3-90db-d25c36247d70", "key": "name:stanford centre cape town", "parent_id": null, "school_name": "Stanford Centre Cape Town", "source": "llm"}
+{"id": "5167e290-efcd-5ed3-90db-d25c36247d70", "key": "name:stanford centre cape town", "parent_id": "55eaed1a-b431-581c-89eb-74be014e73c7", "school_name": "Stanford Centre Cape Town", "source": "manual"}
 {"id": "51687b25-1bd3-5cf2-96f3-32ed3682a433", "key": "name:la consolacion college - tanauan city, batangas", "parent_id": "4f50e9e3-638d-5bf9-9e29-8195f9f9632b", "school_name": "La Consolacion College - Tanauan City, Batangas", "source": "seed"}
 {"id": "516b3ca5-bd06-5b4b-b9d9-d4d5d6f74d99", "key": "provider:15091778", "parent_id": null, "school_name": "Masaryk University Brno", "source": "llm"}
 {"id": "516c267f-9fa2-5e2a-9fca-638f40e52219", "key": "name:st.patrick's", "parent_id": null, "school_name": "St.Patrick's", "source": "llm"}
@@ -8948,7 +8948,7 @@
 {"id": "568293cc-fa5d-51f0-b89b-80bede7df10b", "key": "name:harvard business school executive education, harvard university, boston, ma - 2005", "parent_id": "a0c7e153-d297-5be4-b9d2-384733dfbb24", "school_name": "Harvard Business School Executive Education, Harvard University, Boston, MA - 2005", "source": "llm"}
 {"id": "56897fe3-401f-5004-97fa-6ed3aabe1da5", "key": "name:via uc horsens", "parent_id": "60db7bda-96f5-5400-9922-6a5296d9c21c", "school_name": "VIA UC Horsens", "source": "llm"}
 {"id": "5689da58-5a8c-505e-b6c9-f8df68007fd9", "key": "name:waterville high school", "parent_id": null, "school_name": "Waterville High School", "source": "llm"}
-{"id": "568a9ecf-54b3-5faa-8cd3-b3ba17f02a11", "key": "name:bayes business school", "parent_id": "d2822aab-7b69-5853-b70c-d3cc0f33e391", "school_name": "Bayes Business School", "source": "llm"}
+{"id": "568a9ecf-54b3-5faa-8cd3-b3ba17f02a11", "key": "name:bayes business school", "parent_id": "1e6c37b5-61fb-5210-aa7e-cdca00394e9f", "school_name": "Bayes Business School", "source": "llm"}
 {"id": "568baaae-405f-5207-99c6-f620ee971445", "key": "name:polytech nancy - ex esstin", "parent_id": "3ec26a1e-7725-5164-8598-6321f5c6fbde", "school_name": "Polytech Nancy - ex ESSTIN", "source": "manual"}
 {"id": "568dc0ae-a31e-511e-8235-eb9fd0b6564d", "key": "name:yale graduate school", "parent_id": "67cbba0b-0a55-5a16-8296-1221093875d0", "school_name": "Yale Graduate School", "source": "seed"}
 {"id": "568e0b92-6071-5439-adaa-95b751720b60", "key": "name:government engineering college", "parent_id": null, "school_name": "Government Engineering College", "source": "llm"}
@@ -9675,7 +9675,7 @@
 {"id": "5d78941d-e870-5015-afa2-6f4757a92527", "key": "name:stanford university, college of engineering", "parent_id": "55eaed1a-b431-581c-89eb-74be014e73c7", "school_name": "Stanford University, College of Engineering", "source": "seed"}
 {"id": "5d7da3cb-1734-5a0a-8f8c-82646ee70f21", "key": "provider:23589", "parent_id": null, "school_name": "Trinity International University", "source": "llm"}
 {"id": "5d7f4eb6-3e51-5858-be19-5439d58932bc", "key": "provider:13588801", "parent_id": null, "school_name": "Gogte Institute of Technology", "source": "seed"}
-{"id": "5d81c876-498e-553f-b393-0bf6f9357149", "key": "name:philippine women's university, manila", "parent_id": "0cd8c942-42bd-50f4-adc3-c20cbf769601", "school_name": "Philippine Women's University, Manila", "source": "llm"}
+{"id": "5d81c876-498e-553f-b393-0bf6f9357149", "key": "name:philippine women's university, manila", "parent_id": "35600ee1-cd05-5fb6-9821-6a325ee8da61", "school_name": "Philippine Women's University, Manila", "source": "llm"}
 {"id": "5d91698d-9fb9-59ac-94a8-838d15e8f2c3", "key": "name:marketing", "parent_id": null, "school_name": "Marketing", "source": "llm"}
 {"id": "5d916ccb-99fd-5070-8ae3-c03cd9663f96", "key": "name:colegio vista hermosa", "parent_id": null, "school_name": "Colegio Vista Hermosa", "source": "llm"}
 {"id": "5d936953-98e5-5007-aa0c-fe052af49739", "key": "provider:20064", "parent_id": null, "school_name": "Winona State University", "source": "seed"}
@@ -10281,7 +10281,7 @@
 {"id": "63c69fe1-95e4-52b5-9f3d-3d67bd75afd4", "key": "name:notre dame preparatory high school", "parent_id": null, "school_name": "Notre Dame Preparatory High School", "source": "llm"}
 {"id": "63ca73e2-7937-5a85-9cb7-a532254b38f0", "key": "provider:15092694", "parent_id": null, "school_name": "Université de Bourgogne", "source": "seed"}
 {"id": "63cbcdb5-a1ee-5998-b184-e95a0a9e4d69", "key": "name:cite university", "parent_id": null, "school_name": "Cite University", "source": "llm"}
-{"id": "63cf0fb0-a9fb-587f-8e48-6ad841a1fd49", "key": "provider:15108155", "parent_id": null, "school_name": "Indian Institute Of Technology", "source": "llm"}
+{"id": "63cf0fb0-a9fb-587f-8e48-6ad841a1fd49", "key": "provider:15108155", "parent_id": "a5359fe0-e16d-5f55-afe8-70c822890870", "school_name": "Indian Institute Of Technology", "source": "manual"}
 {"id": "63d04afa-b19e-579c-a0dc-10d969685f03", "key": "provider:11671582", "parent_id": null, "school_name": "Exeter School", "source": "llm"}
 {"id": "63d0914f-96d3-54ce-87d9-6fb91e886779", "key": "provider:166810", "parent_id": null, "school_name": "Virginia Commonwealth University", "source": "llm"}
 {"id": "63d21999-5d67-5e9d-928a-7b86d2bc0303", "key": "provider:67214604", "parent_id": null, "school_name": "Institut d'Etudes Politiques de Fontainebleau", "source": "llm"}
@@ -10290,7 +10290,7 @@
 {"id": "63d4281b-838b-5a19-8236-9d3b04c4daa6", "key": "name:inetese", "parent_id": null, "school_name": "INETESE", "source": "llm"}
 {"id": "63d66e75-3386-51b1-8d0b-4b179b7f463f", "key": "provider:15095123", "parent_id": null, "school_name": "Punjabi University", "source": "llm"}
 {"id": "63da14ac-77bf-59a0-bbc5-71f865e2ebf8", "key": "name:school of travel and life experiences", "parent_id": null, "school_name": "School of Travel and Life Experiences", "source": "llm"}
-{"id": "63e35d1d-eb2a-53c0-96cf-f74b0afacba8", "key": "name:international baccalaureate (ib)", "parent_id": null, "school_name": "International Baccalaureate (IB)", "source": "llm"}
+{"id": "63e35d1d-eb2a-53c0-96cf-f74b0afacba8", "key": "name:international baccalaureate (ib)", "parent_id": "ab6c5aaa-ffc8-5147-93a8-f6c039e4109b", "school_name": "International Baccalaureate (IB)", "source": "manual"}
 {"id": "63e56558-367d-5124-8ea3-5d5ef2476823", "key": "name:southern connecticut state university", "parent_id": "b5c56918-3047-58bd-b4e4-dfb107973d60", "school_name": "Southern Connecticut State University", "source": "seed"}
 {"id": "63e804f0-d454-584a-85d6-eee85189bb18", "key": "name:surana college,no. 16,south end circle bangalore-4.", "parent_id": "bb0c5bc5-fbb6-5708-bf4b-b123eab5d7b9", "school_name": "Surana College,No. 16,South End Circle Bangalore-4.", "source": "manual"}
 {"id": "63e92c94-3243-5a44-894f-044a2b4ea03a", "key": "provider:103982904", "parent_id": "b553f511-2196-5abc-94ea-ea40ac385a97", "school_name": "Sijal Institute for Arabic Language & Culture", "source": "manual"}
@@ -11552,7 +11552,7 @@
 {"id": "6f996755-9563-535d-98db-765d144bfa21", "key": "name:bi norwegian school of management", "parent_id": "0366dbf8-6d17-5d1a-aaf9-c65f1ca068fd", "school_name": "BI Norwegian school of management", "source": "llm"}
 {"id": "6f9a12ca-54fe-5eed-885e-65dd7a51be17", "key": "name:université de limoges", "parent_id": null, "school_name": "Université de Limoges", "source": "llm"}
 {"id": "6f9d1e4b-7428-5651-b256-d5eb6d5168fc", "key": "provider:157274", "parent_id": null, "school_name": "Indian Institute of Management, Calcutta", "source": "llm"}
-{"id": "6fa04ef6-2a2e-58c1-9c76-2ceec3b307bd", "key": "name:gujarat technological university, ahmedbabd", "parent_id": "2e8d2079-5e5d-553b-a29e-dcd1e4ff3af5", "school_name": "Gujarat Technological University, Ahmedbabd", "source": "llm"}
+{"id": "6fa04ef6-2a2e-58c1-9c76-2ceec3b307bd", "key": "name:gujarat technological university, ahmedbabd", "parent_id": "773a9678-6754-54ed-9c5c-6abd6c41e9b0", "school_name": "Gujarat Technological University, Ahmedbabd", "source": "llm"}
 {"id": "6fa1a201-456b-596d-bc67-1059062f9dfa", "key": "name:universidad anáhuac mexico norte", "parent_id": "a3e24cb0-51d7-5981-8426-5f293a8d0015", "school_name": "Universidad Anáhuac Mexico Norte", "source": "name"}
 {"id": "6faa25bb-74ff-5824-9af9-0e30315f1536", "key": "name:stillwater high school", "parent_id": null, "school_name": "Stillwater High School", "source": "llm"}
 {"id": "6faae910-618d-59c0-8a14-5aee0e0994ef", "key": "name:stuyvesant high school", "parent_id": "a18fd80c-8a20-551d-b736-63a80152cfff", "school_name": "Stuyvesant High School", "source": "seed"}
@@ -11677,7 +11677,7 @@
 {"id": "70b5f5a1-c579-5468-a8ff-addd76fc232a", "key": "provider:80985", "parent_id": null, "school_name": "Durban University of Technology", "source": "llm"}
 {"id": "70b7ecd4-5fac-5b8a-a8d8-333bf33ba9fd", "key": "name:la salle high school", "parent_id": null, "school_name": "La Salle High School", "source": "llm"}
 {"id": "70bde65f-af22-539f-96f8-917c42ec7a50", "key": "name:icreate institute", "parent_id": null, "school_name": "iCreate Institute", "source": "llm"}
-{"id": "70bea3d4-835c-5a95-814a-856a276d2272", "key": "name:cfa instititute", "parent_id": "3d7fa477-6760-5595-a393-718cb918e929", "school_name": "CFA Instititute", "source": "llm"}
+{"id": "70bea3d4-835c-5a95-814a-856a276d2272", "key": "name:cfa instititute", "parent_id": "14d78e56-88f7-5db5-b6aa-f175f16760bc", "school_name": "CFA Instititute", "source": "llm"}
 {"id": "70c3cbdd-6bc5-5488-ba90-790b4db4c2d1", "key": "name:carnegie mellon university/nacd", "parent_id": null, "school_name": "Carnegie Mellon University/NACD", "source": "llm"}
 {"id": "70c60a9e-b8c1-51a3-83b7-34562d2cf5d4", "key": "name:dtea lodi estate", "parent_id": "b827dcd8-d01b-5999-95ed-127f7022cbb8", "school_name": "DTEA Lodi Estate", "source": "manual"}
 {"id": "70c90fd2-ac84-5f23-887f-445ffef9aea6", "key": "name:ronald w. reagan/doral senior high school", "parent_id": "355fc4c3-943b-50b2-81bb-199d8e339ba7", "school_name": "Ronald W. Reagan/Doral Senior High School", "source": "name"}
@@ -11760,7 +11760,7 @@
 {"id": "71909bc7-1aec-5e1b-b405-f1183415a129", "key": "name:hakola umesh chandra high school (hs)", "parent_id": null, "school_name": "Hakola Umesh Chandra High School (HS)", "source": "llm"}
 {"id": "71943ae3-edf6-5da1-b089-6421d12aa858", "key": "name:national association of corporate directors (nacd)", "parent_id": null, "school_name": "National Association of Corporate Directors (NACD)", "source": "llm"}
 {"id": "71972494-27ef-517f-9a42-528e5797e165", "key": "provider:15131770", "parent_id": "e460e6b6-3d07-5d60-8b35-5f3554572303", "school_name": "Pierce College at Puyallup", "source": "llm"}
-{"id": "7197a3ed-6ad2-5bac-9508-b5d30ed15ec2", "key": "provider:34716518", "parent_id": null, "school_name": "The U.S. Army Command and General Staff College", "source": "llm"}
+{"id": "7197a3ed-6ad2-5bac-9508-b5d30ed15ec2", "key": "provider:34716518", "parent_id": "e5f9d1e0-5a84-5ff7-b627-3e385bad3685", "school_name": "The U.S. Army Command and General Staff College", "source": "manual"}
 {"id": "7197e47b-de9a-5e70-8cd8-4d7f507539c0", "key": "name:arya central school", "parent_id": null, "school_name": "Arya Central School", "source": "llm"}
 {"id": "719945cf-a24b-5bc6-9756-6ae1eb5c3b0e", "key": "name:realschule oberesslingen", "parent_id": null, "school_name": "Realschule Oberesslingen", "source": "llm"}
 {"id": "719bf5e9-a788-5ef6-9a68-80c7cea60bd4", "key": "provider:2234138", "parent_id": null, "school_name": "University of the District of Columbia David A. Clarke School of Law (UDC Law)", "source": "llm"}
@@ -12429,7 +12429,7 @@
 {"id": "782e19f5-2868-57c2-b86b-9c94a6237bd4", "key": "name:università di modena", "parent_id": "c09f9b53-0423-5691-9a80-f24f16ab5b68", "school_name": "Università di Modena", "source": "manual"}
 {"id": "782fe03f-25e2-527e-90e9-234bd8563b1d", "key": "provider:15138868", "parent_id": null, "school_name": "Bangalore Institute Of Technology", "source": "llm"}
 {"id": "78301258-1eab-58eb-be11-089184d0ec0f", "key": "provider:82796738", "parent_id": null, "school_name": "Bethel School of Supernatural Ministry", "source": "llm"}
-{"id": "7831192c-00c0-5a8c-a642-cb4d6b62dc54", "key": "provider:13457108", "parent_id": null, "school_name": "University of San Agustin", "source": "llm"}
+{"id": "7831192c-00c0-5a8c-a642-cb4d6b62dc54", "key": "provider:13457108", "parent_id": "7d77a321-b65e-5717-9c50-5a88f1247559", "school_name": "University of San Agustin", "source": "manual"}
 {"id": "7832a086-e702-5796-8644-8d6c6d7feff6", "key": "provider:484224", "parent_id": null, "school_name": "Gold Coast Schools", "source": "llm"}
 {"id": "78356a06-7a3d-5dd4-a6a0-05873d8a6a98", "key": "name:hærens reserve officerskole", "parent_id": null, "school_name": "Hærens Reserve Officerskole", "source": "llm"}
 {"id": "7838c2ef-d01f-58b9-bade-d668af6e3c2f", "key": "provider:833389", "parent_id": "42e7c4fa-1e43-5ee2-92dc-baf438135475", "school_name": "Libera Università di Bolzano", "source": "llm"}
@@ -13061,7 +13061,7 @@
 {"id": "7e27dabf-f5e0-5f68-952b-c5cbff19eb88", "key": "provider:34213778", "parent_id": null, "school_name": "San Marcos High School", "source": "llm"}
 {"id": "7e2e9314-2db3-5db5-a20c-8895dbbb0708", "key": "name:belfast royal academy", "parent_id": null, "school_name": "belfast royal academy", "source": "llm"}
 {"id": "7e319b63-3e56-5f69-bfc5-65610435bd1e", "key": "name:commercial theater institute (cti)", "parent_id": null, "school_name": "Commercial Theater Institute (CTI)", "source": "llm"}
-{"id": "7e32d37c-cf9d-508f-8f4f-9ca976144e9d", "key": "name:cfa institute", "parent_id": "3d7fa477-6760-5595-a393-718cb918e929", "school_name": "CFA Institute", "source": "seed"}
+{"id": "7e32d37c-cf9d-508f-8f4f-9ca976144e9d", "key": "name:cfa institute", "parent_id": "14d78e56-88f7-5db5-b6aa-f175f16760bc", "school_name": "CFA Institute", "source": "seed"}
 {"id": "7e341884-c055-5ba3-833e-5407353bf1fc", "key": "provider:7650", "parent_id": null, "school_name": "University of Louisville", "source": "llm"}
 {"id": "7e36f8ee-020f-58de-a8fc-572e35b8eb4f", "key": "provider:34216187", "parent_id": null, "school_name": "Oak Ridge High School", "source": "llm"}
 {"id": "7e3a095a-9b06-511c-9374-0f63050c71b3", "key": "provider:15093674", "parent_id": null, "school_name": "Institute of Technology, Sligo", "source": "llm"}
@@ -13276,7 +13276,7 @@
 {"id": "8050df64-97de-58a0-8617-c18cf91babf8", "key": "provider:34214990", "parent_id": null, "school_name": "Thomas Jefferson High School", "source": "llm"}
 {"id": "8051f00b-e247-57a4-a4ce-a328fccce351", "key": "name:cumbres international school mexico", "parent_id": "40876715-5e11-50db-b9b9-3dc096749e1e", "school_name": "Cumbres International School Mexico", "source": "name"}
 {"id": "805aac0d-1316-5c64-a359-428d8085e5c9", "key": "name:maheswari public school jaipur", "parent_id": null, "school_name": "Maheswari public school jaipur", "source": "llm"}
-{"id": "805dfb15-c5d8-51a1-b3d9-b6536c23a5bb", "key": "name:the latin school of chicago", "parent_id": null, "school_name": "The Latin school of chicago", "source": "llm"}
+{"id": "805dfb15-c5d8-51a1-b3d9-b6536c23a5bb", "key": "name:the latin school of chicago", "parent_id": "830e6af2-7733-5d87-b851-061c5632cef7", "school_name": "The Latin school of chicago", "source": "manual"}
 {"id": "8060f7eb-801d-5f5e-8be5-4843d593a007", "key": "name:capital market authority of kingdom of saudi arabia", "parent_id": null, "school_name": "Capital Market Authority of Kingdom of Saudi Arabia", "source": "llm"}
 {"id": "806249f2-c2bb-578f-9b6a-cf94315c61a4", "key": "name:wellesley high school", "parent_id": "62c0b911-6e1f-5f7d-9cc6-3cdef0a59532", "school_name": "Wellesley High School", "source": "name"}
 {"id": "80628237-c079-583d-b62c-298800444955", "key": "name:atlanta technical college/ clayton state university", "parent_id": null, "school_name": "Atlanta Technical College/ Clayton State University", "source": "llm"}
@@ -13463,7 +13463,7 @@
 {"id": "8226a33e-1611-5f66-b3c9-3d7d6ec98fc6", "key": "provider:13629271", "parent_id": "a54d917a-937b-5af9-b27e-e181473fee04", "school_name": "Monash Law", "source": "llm"}
 {"id": "8227cc67-f2a6-51dc-b378-c5228c2d2820", "key": "name:anglo-chinese school", "parent_id": null, "school_name": "Anglo-Chinese School", "source": "llm"}
 {"id": "822c4bed-2b5a-5e0c-8531-6f0819d84d9c", "key": "name:highland park high school", "parent_id": null, "school_name": "highland park high school", "source": "manual"}
-{"id": "82307d03-43f0-565d-a971-64903c707a54", "key": "provider:15114491", "parent_id": "2e8d2079-5e5d-553b-a29e-dcd1e4ff3af5", "school_name": "Gujarat Technological University (GTU)", "source": "seed"}
+{"id": "82307d03-43f0-565d-a971-64903c707a54", "key": "provider:15114491", "parent_id": "773a9678-6754-54ed-9c5c-6abd6c41e9b0", "school_name": "Gujarat Technological University (GTU)", "source": "seed"}
 {"id": "8233f6c3-47ff-5ed5-8c3a-60a5e07aaab3", "key": "name:villa walsh academy", "parent_id": "92d5b96e-525d-55c6-b477-cd6f950cf966", "school_name": "Villa Walsh Academy", "source": "name"}
 {"id": "8235efd4-ff1d-51a1-b979-4af6b37e1fe2", "key": "name:alabama school of fine arts", "parent_id": null, "school_name": "Alabama School of Fine Arts", "source": "llm"}
 {"id": "82370704-a14d-5f1f-8701-ac7f11e6ad1b", "key": "name:northwestern university - the feinberg school of medicine", "parent_id": "813f85f9-9647-5f31-8288-a6f62a8b4f72", "school_name": "Northwestern University - The Feinberg School of Medicine", "source": "name"}
@@ -15240,7 +15240,7 @@
 {"id": "9357e2b5-4293-597f-8eb4-c8ee91af340c", "key": "name:islamic azad university,science and research branch", "parent_id": "685a25ed-7c61-5833-88f4-118efacdb834", "school_name": "Islamic Azad University,Science And Research Branch", "source": "seed"}
 {"id": "935998ed-0937-5d04-af9f-fb15348c7688", "key": "name:pensacola catholic high school", "parent_id": null, "school_name": "Pensacola Catholic High School", "source": "llm"}
 {"id": "935bb0f5-6c92-5786-a141-07daa046a631", "key": "name:lycée franco-libanais de tripoli", "parent_id": null, "school_name": "Lycée Franco-Libanais de Tripoli", "source": "llm"}
-{"id": "935c011f-eecf-52c2-a4ad-4dc968919571", "key": "name:u.s. army command and general staff college", "parent_id": null, "school_name": "U.S. Army Command and General Staff College", "source": "llm"}
+{"id": "935c011f-eecf-52c2-a4ad-4dc968919571", "key": "name:u.s. army command and general staff college", "parent_id": "e5f9d1e0-5a84-5ff7-b627-3e385bad3685", "school_name": "U.S. Army Command and General Staff College", "source": "manual"}
 {"id": "935c7249-1630-5cbb-bbd7-0eff76f3d36b", "key": "provider:15142560", "parent_id": "c650f5f8-e49d-5148-832b-807e68922eb5", "school_name": "École des sciences de la gestion (ESG UQAM)", "source": "llm"}
 {"id": "935f155d-20f2-55da-bfe9-0cfcb88d488f", "key": "name:bryn mawr school", "parent_id": "65cad747-2ec2-501a-b72b-d078be764683", "school_name": "Bryn Mawr School", "source": "name"}
 {"id": "93629b8b-b714-5dc7-9c7b-7e72a205201c", "key": "name:mansarovar global university", "parent_id": null, "school_name": "Mansarovar Global University", "source": "llm"}
@@ -15547,7 +15547,7 @@
 {"id": "96584062-0761-57d4-900c-1555a1d3ce54", "key": "provider:1281686", "parent_id": null, "school_name": "Isfahan University of Technology", "source": "llm"}
 {"id": "965843b8-72f7-56a3-8298-b7bc5462fad0", "key": "name:vcu brandcenter", "parent_id": "63d0914f-96d3-54ce-87d9-6fb91e886779", "school_name": "VCU Brandcenter", "source": "llm"}
 {"id": "965aca38-e999-5169-9fb9-ececcd9d2e9b", "key": "name:mahatma gandhi university", "parent_id": null, "school_name": "Mahatma Gandhi University", "source": "llm"}
-{"id": "965c9a2e-5e83-5e0d-a5dd-3babdf256c67", "key": "provider:15130764", "parent_id": null, "school_name": "Pacific College of Health and Science", "source": "llm"}
+{"id": "965c9a2e-5e83-5e0d-a5dd-3babdf256c67", "key": "provider:15130764", "parent_id": "7a9e1d69-346d-593d-aedc-31b71663ddee", "school_name": "Pacific College of Health and Science", "source": "manual"}
 {"id": "96621f49-98c8-5658-b9f4-9476d892d40c", "key": "name:total wellness medical center", "parent_id": null, "school_name": "Total Wellness Medical Center", "source": "llm"}
 {"id": "9662cdf6-fb87-5a1c-8dea-59093b8312fe", "key": "name:la belle beauty school", "parent_id": "2e25a24a-b847-5af9-846d-de89d3808fd6", "school_name": "La Belle Beauty School", "source": "name"}
 {"id": "9667751d-201e-5d23-b438-542a13c3f4fd", "key": "name:ecole du barreau", "parent_id": null, "school_name": "Ecole du barreau", "source": "llm"}
@@ -15722,7 +15722,7 @@
 {"id": "97db465f-1ea9-5695-8d95-4176ed560fa9", "key": "provider:69572312", "parent_id": null, "school_name": "The Mae Boyar High School", "source": "llm"}
 {"id": "97dd938a-26cf-5b83-be98-4023f7638122", "key": "provider:15142927", "parent_id": "245c9900-432e-53a3-bf18-cd45dcd18041", "school_name": "MISB Bocconi University", "source": "llm"}
 {"id": "97ddd212-e43d-5cc0-a19d-07d06d1bd3e2", "key": "name:accademia dell'arte", "parent_id": null, "school_name": "Accademia Dell'Arte", "source": "llm"}
-{"id": "97debb2e-6ec2-54aa-9d1c-dc2d644e42f1", "key": "name:university of illinois college of medicine", "parent_id": null, "school_name": "University of Illinois College of Medicine", "source": "manual"}
+{"id": "97debb2e-6ec2-54aa-9d1c-dc2d644e42f1", "key": "name:university of illinois college of medicine", "parent_id": "7028f807-d881-5c35-96de-564ef06bb591", "school_name": "University of Illinois College of Medicine", "source": "manual"}
 {"id": "97dfc872-d110-5ac7-a994-d06f0513cbf6", "key": "name:seminole high school", "parent_id": "292d9275-65cc-5793-88d7-ccd481baa867", "school_name": "Seminole High School", "source": "seed"}
 {"id": "97e467aa-1bf2-52a6-b9bc-1ca05ed8c4c4", "key": "name:grossmont college", "parent_id": "fe7e0b3d-36f2-52ff-9177-7c7664f109ae", "school_name": "Grossmont College", "source": "seed"}
 {"id": "97e7ef88-9279-59b3-ab56-38ec97d5c238", "key": "name:hofstra university school of law", "parent_id": "7c66f578-d18c-5ccd-bd56-007ffa907aab", "school_name": "Hofstra University School of Law", "source": "seed"}
@@ -17527,7 +17527,7 @@
 {"id": "a8a7325e-cebb-5199-9230-3dd9f41a4012", "key": "name:dharmsinh desai university", "parent_id": null, "school_name": "Dharmsinh Desai University", "source": "llm"}
 {"id": "a8a84932-874e-550f-a188-cfea6cd6e820", "key": "name:big bend community college", "parent_id": "5924254b-95d9-5095-a960-ed34e8a4b754", "school_name": "Big Bend Community College", "source": "name"}
 {"id": "a8a8fd4e-193a-5ca7-9f63-4995457eccbf", "key": "name:recanati business school - tel aviv university", "parent_id": "eb198aba-a890-5001-87b6-9bd8414b86bb", "school_name": "Recanati Business School - Tel Aviv University", "source": "llm"}
-{"id": "a8b1dedf-5cb9-5baa-9ae2-fd9ab0905137", "key": "provider:7847714", "parent_id": null, "school_name": "University of Karachi", "source": "llm"}
+{"id": "a8b1dedf-5cb9-5baa-9ae2-fd9ab0905137", "key": "provider:7847714", "parent_id": "a53828fd-7070-530d-b5c9-6985f5989210", "school_name": "University of Karachi", "source": "manual"}
 {"id": "a8b9130d-315d-557e-93a2-e686a446ae02", "key": "name:truffle university", "parent_id": null, "school_name": "Truffle University", "source": "llm"}
 {"id": "a8bb2723-297f-59d1-ae19-4209b1d97010", "key": "name:wyndham high school", "parent_id": null, "school_name": "Wyndham High School", "source": "llm"}
 {"id": "a8c226dc-e739-5c18-948f-b0fcd6262429", "key": "name:community college of the air force, montgomery, al", "parent_id": "064d8040-ab17-564e-a89e-c456873a0f3d", "school_name": "Community College of the Air Force, Montgomery, AL", "source": "llm"}
@@ -18387,7 +18387,7 @@
 {"id": "b0ee8180-f625-5a86-beb5-56aa1db18133", "key": "name:chadwick", "parent_id": "0c24144f-27e1-5fb7-bbae-aac77607cba5", "school_name": "Chadwick", "source": "llm"}
 {"id": "b0ee8f6b-622f-526f-98af-2d876d6ff646", "key": "name:the marlborough school", "parent_id": "443c4f9d-ecfd-511d-9019-400f54b483ab", "school_name": "The Marlborough School", "source": "name"}
 {"id": "b0f6e2ce-d59c-5932-9cb8-d32c78e9cb59", "key": "name:wisconsin lutheran high school", "parent_id": "d3ca8fb4-b298-5949-9f38-070120f6d347", "school_name": "Wisconsin Lutheran High School", "source": "name"}
-{"id": "b0fa98b0-6ffc-5967-99f2-f28849f48dc0", "key": "name:university of chicago laboratory school", "parent_id": null, "school_name": "University of Chicago Laboratory School", "source": "llm"}
+{"id": "b0fa98b0-6ffc-5967-99f2-f28849f48dc0", "key": "name:university of chicago laboratory school", "parent_id": "ac4a8f8b-5fd9-5100-aa09-dbe33c67edd0", "school_name": "University of Chicago Laboratory School", "source": "manual"}
 {"id": "b0faaff9-a268-5adf-8790-cf884e28fd23", "key": "name:open center new york", "parent_id": null, "school_name": "Open Center New York", "source": "llm"}
 {"id": "b0fb0bb7-9546-5339-a06f-3fd7557315f0", "key": "provider:1626175", "parent_id": null, "school_name": "Entrepreneurship Development Institute of India", "source": "llm"}
 {"id": "b101fae2-4f98-533c-804a-d63e9d7fa53a", "key": "name:st. ninian's high school, isle of man", "parent_id": null, "school_name": "St. Ninian's High School, Isle of Man", "source": "llm"}
@@ -18511,7 +18511,7 @@
 {"id": "b20d676e-dce8-5939-a22e-a564f39fea46", "key": "name:the university of manchester", "parent_id": "c361b7ba-174c-52c4-b987-f749eb4b25d4", "school_name": "The University of Manchester", "source": "seed"}
 {"id": "b20e3b9c-29a1-5a99-aceb-8abd2d6e0b1a", "key": "provider:29099", "parent_id": null, "school_name": "Bryan College", "source": "llm"}
 {"id": "b20f6918-48d7-5802-adbf-93d1c54dd198", "key": "name:international coaching federation (pcc )", "parent_id": "471c7693-e7ac-5e55-aad3-99375d803a98", "school_name": "International Coaching Federation (PCC )", "source": "name"}
-{"id": "b2191e61-e1ed-5ed7-8fdb-5b3e1af6ef8b", "key": "name:the university of chicago lab schools", "parent_id": null, "school_name": "The University of Chicago Lab Schools", "source": "manual"}
+{"id": "b2191e61-e1ed-5ed7-8fdb-5b3e1af6ef8b", "key": "name:the university of chicago lab schools", "parent_id": "ac4a8f8b-5fd9-5100-aa09-dbe33c67edd0", "school_name": "The University of Chicago Lab Schools", "source": "manual"}
 {"id": "b21c6112-b4e9-586c-946f-36b4d489def4", "key": "name:wilfrid laurier university", "parent_id": "79470c8e-95c3-5369-96e5-799ad6773bda", "school_name": "Wilfrid Laurier University", "source": "seed"}
 {"id": "b22013ef-6c5c-58c7-8a55-eabd45f4e64a", "key": "provider:210965", "parent_id": null, "school_name": "National University", "source": "llm"}
 {"id": "b22564f5-bfa3-5998-a9de-b4fbf027171b", "key": "name:avenues: the world school", "parent_id": "2e314d7f-9124-5967-b30d-636b3b7b0694", "school_name": "Avenues: The World School", "source": "name"}
@@ -18939,7 +18939,7 @@
 {"id": "b5ec3992-9ad8-550a-be1a-d7ea819d51c7", "key": "provider:33309510", "parent_id": null, "school_name": "Flour Bluff High School", "source": "llm"}
 {"id": "b5ec4a73-fda2-5b99-abf1-4d206c13280f", "key": "provider:6217130", "parent_id": null, "school_name": "Morrison Academy", "source": "llm"}
 {"id": "b5f01a56-0270-57e6-b2c5-facd8dcf4ddd", "key": "provider:652317", "parent_id": "694787f2-ea17-5c5d-a237-863fb64ec132", "school_name": "York University - Osgoode Hall Law School", "source": "seed"}
-{"id": "b5f16c5e-a33d-544d-98a2-960ec38d29ae", "key": "name:university of san agustin", "parent_id": "7831192c-00c0-5a8c-a642-cb4d6b62dc54", "school_name": "University of San Agustin", "source": "manual"}
+{"id": "b5f16c5e-a33d-544d-98a2-960ec38d29ae", "key": "name:university of san agustin", "parent_id": "7d77a321-b65e-5717-9c50-5a88f1247559", "school_name": "University of San Agustin", "source": "manual"}
 {"id": "b5f23e2b-b685-5357-9773-0b52b7882830", "key": "name:ida b. wells-barnett high school", "parent_id": null, "school_name": "Ida B. Wells-Barnett High School", "source": "llm"}
 {"id": "b5f2d91f-e69a-5b7e-8512-f17c90fb490c", "key": "provider:1111713", "parent_id": null, "school_name": "University of Indonesia", "source": "llm"}
 {"id": "b5f31faf-847b-5325-9bd3-ac19fd9a904f", "key": "provider:15100166", "parent_id": null, "school_name": "National Taiwan Normal University", "source": "seed"}
@@ -19533,7 +19533,7 @@
 {"id": "bbe54b49-f610-5bf4-8a9b-4a6be5fd4063", "key": "name:dallas theological seminary", "parent_id": "3ecaf091-6789-5b8e-a78a-564b31216fda", "school_name": "Dallas Theological Seminary", "source": "name"}
 {"id": "bbe6a051-e954-5bd5-aafd-bc47d7e48ea5", "key": "provider:328382", "parent_id": null, "school_name": "King AbdulAziz University", "source": "llm"}
 {"id": "bbe87021-3e7a-5341-a979-7b6b6adf0c08", "key": "name:coder academy", "parent_id": null, "school_name": "Coder Academy", "source": "llm"}
-{"id": "bbe9fbf5-ea5d-54c3-9824-6d9e19d6a73b", "key": "name:ecornell", "parent_id": null, "school_name": "ECornell", "source": "llm"}
+{"id": "bbe9fbf5-ea5d-54c3-9824-6d9e19d6a73b", "key": "name:ecornell", "parent_id": "623b56d4-caf0-5d7b-93b2-ecd4577f8214", "school_name": "ECornell", "source": "manual"}
 {"id": "bbf68d26-462b-585f-9671-1e3f74766b6b", "key": "name:centennial college", "parent_id": "89c88e08-38ac-5beb-86cb-5f0858588d99", "school_name": "Centennial College", "source": "seed"}
 {"id": "bbf6ad8b-114e-5116-ae52-1e8cee175ec9", "key": "name:vivekanand education society's institute of technology", "parent_id": null, "school_name": "Vivekanand Education Society's Institute Of Technology", "source": "llm"}
 {"id": "bbf7a54b-81c8-5bdb-bd0a-10247104594c", "key": "name:chanakya education societys indira college of commerce & science, pune", "parent_id": null, "school_name": "Chanakya Education Societys Indira College of Commerce & Science, Pune", "source": "name"}
@@ -21784,7 +21784,7 @@
 {"id": "d221fb0b-1238-5b9e-a6ae-a29353b004bd", "key": "name:sim global education", "parent_id": "33db054d-63f5-515d-9711-f8ba879739d1", "school_name": "SIM Global Education", "source": "llm"}
 {"id": "d225a587-0791-5551-a7f9-a9b80a381791", "key": "provider:566351", "parent_id": null, "school_name": "Universidad del Valle de Atemajac", "source": "llm"}
 {"id": "d22942b9-96d2-53d6-b6b8-93fa59d812f8", "key": "name:cathedral and john connnon", "parent_id": "96b1fbe9-808a-5a40-9967-b94928349c6d", "school_name": "Cathedral and John Connnon", "source": "llm"}
-{"id": "d2297e01-bfb3-57a2-bb42-614b48b2e81d", "key": "provider:15141685", "parent_id": "2887844e-dbaa-539b-ae80-b9401e5fc1dc", "school_name": "University of Pennsylvania - The Lauder Institute", "source": "seed"}
+{"id": "d2297e01-bfb3-57a2-bb42-614b48b2e81d", "key": "provider:15141685", "parent_id": "96051267-74e9-551d-971f-25141a74c0d7", "school_name": "University of Pennsylvania - The Lauder Institute", "source": "seed"}
 {"id": "d22a5f44-dbef-5f24-8bfa-904717fe7be1", "key": "provider:28651728", "parent_id": "b23538db-983b-5a13-9437-7a0e85f7cd5a", "school_name": "Central High School", "source": "seed"}
 {"id": "d22b84e9-04a4-5b3a-a9b7-91004d1c5fcb", "key": "provider:3950571", "parent_id": null, "school_name": "The Aryan School", "source": "llm"}
 {"id": "d231786d-86b6-5709-99bf-1074cd3d8382", "key": "name:cherry hill east", "parent_id": null, "school_name": "Cherry Hill East", "source": "llm"}
@@ -21818,7 +21818,7 @@
 {"id": "d275ac0a-253c-5211-8d9b-6a3f5f62cd70", "key": "name:mahidol university", "parent_id": null, "school_name": "Mahidol University", "source": "name"}
 {"id": "d2790bc5-c02d-5295-9d98-6c17eb60139a", "key": "name:h akademy", "parent_id": null, "school_name": "H Akademy", "source": "llm"}
 {"id": "d27b219b-8788-5650-84c4-8ed0200c7631", "key": "provider:144720", "parent_id": "0d2e6aa7-f4a2-5306-aa90-238258e145e6", "school_name": "Johns Hopkins School of Advanced International Studies (SAIS)", "source": "seed"}
-{"id": "d2822aab-7b69-5853-b70c-d3cc0f33e391", "key": "name:city st george’s, university of london", "parent_id": null, "school_name": "City St George’s, University of London", "source": "llm"}
+{"id": "d2822aab-7b69-5853-b70c-d3cc0f33e391", "key": "name:city st george’s, university of london", "parent_id": "1e6c37b5-61fb-5210-aa7e-cdca00394e9f", "school_name": "City St George’s, University of London", "source": "manual"}
 {"id": "d283555c-ba70-570f-84fd-e5ac642d0773", "key": "name:pgsp-stanford psyd consortium", "parent_id": "76e0234e-35df-5903-8ff9-119d7e95a7e2", "school_name": "PGSP-Stanford PsyD Consortium", "source": "manual"}
 {"id": "d2840e81-1dcf-598b-a117-4f36faf0a3b1", "key": "name:st hilda's college, oxford", "parent_id": "39f8c24c-09a0-5493-b051-7bdf8373ef4f", "school_name": "St Hilda's College, Oxford", "source": "llm"}
 {"id": "d284c485-20b3-5a80-a7ee-74782a2c2bc8", "key": "name:lev avraham", "parent_id": null, "school_name": "Lev Avraham", "source": "llm"}
@@ -22809,7 +22809,7 @@
 {"id": "dbedbbb5-b1c4-5057-afb9-da34d21c31c8", "key": "provider:505908", "parent_id": "24d07a9b-cf15-5e0c-bfe1-8417bdf125eb", "school_name": "Rutgers School of Public Affairs and Administration", "source": "llm"}
 {"id": "dbf32c28-7446-5aa0-9f8b-fcdb0515d2ec", "key": "name:national institutes of health", "parent_id": null, "school_name": "National Institutes of Health", "source": "llm"}
 {"id": "dbf37a0e-8458-52e1-884d-c17a8d86b386", "key": "provider:14313", "parent_id": null, "school_name": "Wichita State University", "source": "llm"}
-{"id": "dbf3df52-50db-55a0-b9f2-e2f2ff5f381d", "key": "name:northeastern university (cn)", "parent_id": null, "school_name": "Northeastern University (CN)", "source": "llm"}
+{"id": "dbf3df52-50db-55a0-b9f2-e2f2ff5f381d", "key": "name:northeastern university (cn)", "parent_id": "f6471a27-ee4a-5d16-8485-10b89dbdcf6f", "school_name": "Northeastern University (CN)", "source": "manual"}
 {"id": "dbf61272-959c-57d9-8d4e-897ca5d453e1", "key": "name:university of utah college of engineering", "parent_id": "6d2133d9-e83f-5318-8c0d-20e1bb120fd4", "school_name": "University of Utah College of Engineering", "source": "llm"}
 {"id": "dbf74fe0-ee55-5b17-886b-495fe7f31fe8", "key": "name:centralesupélec", "parent_id": "236eaedf-de2d-5ff1-866c-1bc1b0a3d6ca", "school_name": "CentraleSupélec", "source": "name"}
 {"id": "dbf7c0d8-72f7-5c6e-95d5-2c39f074b01b", "key": "name:o'reilly school of technology", "parent_id": null, "school_name": "O'Reilly School of Technology", "source": "llm"}
@@ -24699,7 +24699,7 @@
 {"id": "ee6dbe59-058f-5604-a3dd-e1211aae175f", "key": "name:el modena high school", "parent_id": null, "school_name": "El Modena High School", "source": "llm"}
 {"id": "ee6dfbf4-d115-5f11-9f15-18ae21ca31e6", "key": "name:insa de lyon", "parent_id": "d90d6641-50cd-52bd-acdc-4c18a977b7d2", "school_name": "INSA de Lyon", "source": "manual"}
 {"id": "ee718dc7-6f1a-5e21-a17f-c4b95425df32", "key": "provider:4017280", "parent_id": null, "school_name": "The Royal Grammar School, High Wycombe", "source": "llm"}
-{"id": "ee734b8c-94fc-5dcb-a176-2821a659e6df", "key": "name:latin school of chicago", "parent_id": "805dfb15-c5d8-51a1-b3d9-b6536c23a5bb", "school_name": "Latin School Of Chicago", "source": "llm"}
+{"id": "ee734b8c-94fc-5dcb-a176-2821a659e6df", "key": "name:latin school of chicago", "parent_id": "830e6af2-7733-5d87-b851-061c5632cef7", "school_name": "Latin School Of Chicago", "source": "llm"}
 {"id": "ee752f59-2a62-586c-acd9-23b04396c751", "key": "provider:3692", "parent_id": "651c6bb6-bee1-5c95-a0d0-2ad68558a504", "school_name": "AUT University", "source": "llm"}
 {"id": "ee787c3f-0e2b-537b-91e6-37a55f6ae2ca", "key": "name:rheinische friedrich-wilhems-universität bonn", "parent_id": "bd1eb74c-98cd-5438-9111-6146feffc917", "school_name": "Rheinische Friedrich-Wilhems-Universität Bonn", "source": "llm"}
 {"id": "ee7970ac-98f6-59bd-9aa9-3daba45408c8", "key": "name:lourenço castanho", "parent_id": null, "school_name": "Lourenço Castanho", "source": "llm"}
@@ -25741,7 +25741,7 @@
 {"id": "f8692f24-10dd-57f9-8975-5594d8bdd5a7", "key": "name:pare manyanet school", "parent_id": null, "school_name": "Pare Manyanet School", "source": "llm"}
 {"id": "f86f9c06-d07c-5f85-b957-3826044fa10b", "key": "name:london south bank university", "parent_id": "a994ff22-73c1-56da-a9da-749998501dda", "school_name": "London South Bank University", "source": "seed"}
 {"id": "f87401e1-627a-5814-bf27-59d096e44277", "key": "name:akiba academy", "parent_id": null, "school_name": "Akiba Academy", "source": "llm"}
-{"id": "f87615d7-a79d-521e-a26b-e6e53d76a643", "key": "name:u.s. army command & general staff college", "parent_id": "935c011f-eecf-52c2-a4ad-4dc968919571", "school_name": "U.S. Army Command & General Staff College", "source": "llm"}
+{"id": "f87615d7-a79d-521e-a26b-e6e53d76a643", "key": "name:u.s. army command & general staff college", "parent_id": "e5f9d1e0-5a84-5ff7-b627-3e385bad3685", "school_name": "U.S. Army Command & General Staff College", "source": "llm"}
 {"id": "f8771c74-3af2-5196-94ae-12dbfcb01a04", "key": "name:st xavier's high school", "parent_id": null, "school_name": "St Xavier's High School", "source": "llm"}
 {"id": "f878ee83-a579-57eb-a277-c0c330118261", "key": "name:queensland univeristy of technology", "parent_id": "1ab67eaf-f9d0-5846-99b7-50803cfd722e", "school_name": "Queensland Univeristy of Technology", "source": "llm"}
 {"id": "f878fd51-3512-5086-af36-e26d9a9ad35b", "key": "name:dublin school", "parent_id": null, "school_name": "Dublin School", "source": "llm"}

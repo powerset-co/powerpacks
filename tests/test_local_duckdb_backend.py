@@ -1271,6 +1271,33 @@ class LocalDuckDBBackendTests(LocalDuckDBFixtureMixin, unittest.TestCase):
         self.assertEqual(rows[0]["person_id"], "person-engineer")
         self.assertEqual(rows[0]["retrieval_mode"], "hybrid")
 
+    def test_core_title_matches_past_top_k_come_back_as_hail_mary(self) -> None:
+        """Shared packs.search.core title filter: a core-title match the ranked channels cut is still retrieved."""
+        payload = {
+            "bm25_queries": ["backend engin"],
+            "role_core_patterns": [{"regex": r"\bBackend Engineer\b|\bProduct Manager\b"}],
+        }
+        rows = asyncio.run(local_backend._hybrid_role_rows_single(
+            payload,
+            ("country", "Eq", "United States"),
+            top_k=1,
+            include_attributes=["base_id", "position_title"],
+        ))
+        by_title = {row["position_title"]: row for row in rows}
+        self.assertEqual(set(by_title), {"Backend Engineer", "Product Manager"})
+        extra = by_title["Product Manager"]
+        self.assertEqual(extra["person_id"], "person-founder")
+        self.assertEqual(extra["bucket"], "hail_mary")
+        self.assertEqual(extra["retrieval_mode"], "title_filter")
+
+        founder = asyncio.run(local_backend._hybrid_role_rows_single(
+            {**payload, "role_function": "founder"},
+            ("country", "Eq", "United States"),
+            top_k=1,
+            include_attributes=["base_id", "position_title"],
+        ))
+        self.assertIn("title_filter", {row["retrieval_mode"] for row in founder})
+
     def test_bm25_adjacency_path(self) -> None:
         rows = asyncio.run(local_backend.bm25_adjacency_rows(
             ["backend engin"],

@@ -89,7 +89,7 @@ export function Guide({ source, person }: { source: GuideSource; person: Person 
               <span
                 className={cn(
                   "grid size-6 shrink-0 place-items-center rounded-full border text-[11px]",
-                  at === step ? "border-primary bg-primary text-white" : "border-line-strong",
+                  at === step ? "border-primary bg-primary text-primary-foreground" : "border-line-strong",
                 )}
               >
                 {at + 1}

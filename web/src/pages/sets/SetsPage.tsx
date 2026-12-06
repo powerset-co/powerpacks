@@ -231,7 +231,9 @@ function SetCard({
               <td className="px-3 py-3">
                 <Badge
                   variant="muted"
-                  className={member.role === "owner" ? "bg-primary-action text-white" : undefined}
+                  className={
+                    member.role === "owner" ? "bg-primary-action text-primary-foreground" : undefined
+                  }
                 >
                   {member.role}
                 </Badge>

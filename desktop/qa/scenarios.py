@@ -569,6 +569,69 @@ def accounts_gmail_remove(app: App) -> None:
         app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
 
 
+# Answers Accounts as if Gmail held one signed-in mailbox with a finished job from earlier (the server
+# keeps every job until it restarts) and, once `window.__qaExpired` is set, one expired mailbox too;
+# Reconnect signs it straight back in. A page reload drops it.
+FAKE_STALE_JOB = """(() => {
+  if (!window.__qaFetch) window.__qaFetch = window.fetch;
+  const json = (body) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+  const mailbox = (name, health, note) => ({ source: 'gmail', name, health, note, messages: 1572, contacts: 40,
+    latest_message_at: new Date().toISOString(), last_sync_at: new Date().toISOString() });
+  window.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.startsWith('/accounts/api/reconnect')) return (window.__qaFixed = true, json({ status: 'started' }));
+    if (!url.startsWith('/accounts/api/accounts')) return window.__qaFetch(input, init);
+    const body = await window.__qaFetch(input, init).then((r) => r.json())
+      .catch(() => ({ accounts: [], jobs: {}, scheduled: null }));
+    const gmail = [mailbox('casey@example.com', 'ok', 'Up to date')];
+    if (window.__qaExpired) gmail.push(window.__qaFixed ? mailbox('casey@oldjob.example.com', 'ok', 'Up to date')
+                                                        : mailbox('casey@oldjob.example.com', 'error', 'Sign-in expired'));
+    window.__qaAccountsRead = true;
+    return json({ ...body, jobs: { 'casey@example.com': { state: 'done', step: 'Synced.' } },
+      accounts: [...gmail, ...body.accounts.filter((a) => a.source !== 'gmail')] });
+  };
+  return true;
+})()"""
+GMAIL_BLOCK = {"css": "section[aria-label='Gmail sign-in']"}
+
+
+def tasks_gmail_stale(app: App) -> None:
+    """Scheduled tasks' Gmail sign-in block shows only while a mailbox is expired: a signed-in mailbox
+    with a finished sync from earlier kept it up, "expired" over "Signed in", with no way to close
+    it. Its marker is a warning icon (not a colored left edge) and Reconnect is green. Once the
+    reconnected mailbox reads Signed in, × closes the block without a reload. Simulated through
+    Accounts' own routes, so nothing reaches Google."""
+    try:
+        app.go("/people", {"css": "main"}, PAGE)
+        app.js(FAKE_STALE_JOB)
+        app.go("/tasks", {"text": "Scheduled tasks", "exact": True}, PAGE)
+        app.wait_for("window.__qaAccountsRead === true", PAGE, "the page reads the accounts")
+        time.sleep(0.3)  # the read's answer renders
+        if app.shows(GMAIL_BLOCK):
+            raise Failed("the Gmail sign-in block shows while every mailbox is signed in")
+        app.picture("tasks-gmail-signed-in")
+        app.go("/people", {"css": "main"}, PAGE)
+        app.js("(window.__qaExpired = true, true)")
+        app.go("/tasks", GMAIL_BLOCK, PAGE)
+        block = json.dumps(GMAIL_BLOCK["css"])
+        if app.js(f"document.querySelector({block}).textContent.includes('casey@example.com')"):
+            raise Failed("the signed-in mailbox is listed under Gmail sign-in expired")
+        if not app.js(f"!!document.querySelector({block} + ' h2 svg')"):
+            raise Failed("the block has no icon beside its title")
+        if app.js(f"getComputedStyle(document.querySelector({block})).borderLeftWidth") != "1px":
+            raise Failed("the block still has a thick colored left edge")
+        app.picture("tasks-gmail-expired")
+        if app.shows({"css": "button[aria-label='Dismiss']"}):
+            raise Failed("an expired mailbox can be dismissed before it is signed in")
+        app.click({"css": f"{GMAIL_BLOCK['css']} button", "text": "Reconnect"})
+        app.wait_for({"css": "button[aria-label='Dismiss']"}, PAGE, "× shows once the mailbox reads Signed in")
+        app.picture("tasks-gmail-signed-in-dismiss")
+        app.click({"css": "button[aria-label='Dismiss']"})
+        app.wait_for(f"!document.querySelector({block})", CLICK, "× closes the block")
+    finally:
+        app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
+
+
 ACCESS = "[...document.querySelectorAll('form button[aria-pressed]')].find((b) => /^(Full Access|Ask First)$/.test(b.getAttribute('aria-label')))"
 
 
@@ -677,6 +740,7 @@ SCENARIOS = {
     "refresh-toggle": refresh_toggle,
     "accounts-refresh-prompt": accounts_refresh_prompt,
     "accounts-gmail-remove": accounts_gmail_remove,
+    "tasks-gmail-stale": tasks_gmail_stale,
     "chat-access-pill": chat_access_pill,
     "logbook-open": logbook_open,
 }

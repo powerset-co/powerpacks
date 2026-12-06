@@ -20,6 +20,12 @@ from packs.indexing.lib.identity import (
     stable_location_id_from_key,
     summary_uuid,
 )
+from packs.indexing.lib.company_canonical import (
+    build_local_company_map,
+    canonical_company_key as _canonical_company_key,
+    canonical_parent_uuid,
+    canonical_row_by_key,
+)
 from packs.indexing.lib.school_parents import parent_row
 
 
@@ -109,31 +115,12 @@ def stable_person_uuid(row: dict[str, Any]) -> str:
     return person_uuid(canonical_person_key(row))
 
 
-def company_canonical_key(data: dict[str, Any]) -> str:
-    company_key = _clean(data.get("company_key"))
-    if company_key.startswith("linkedin_company:"):
-        return company_key
-    for field in ("company_public_identifier", "public_identifier", "linkedin_slug"):
-        value = _key_text(data.get(field))
-        if value:
-            return f"linkedin_company:{value}"
-    identity = resolve_company_identity(data)
-    if identity.get("company_public_identifier"):
-        return f"linkedin_company:{identity['company_public_identifier']}"
-    if company_key.startswith("rapidapi:"):
-        return company_key
-    for field in ("rapidapi_company_id", "company_id", "companyId"):
-        value = _clean(data.get(field))
-        if value and not value.lower().startswith("urn:harmonic:"):
-            return f"rapidapi:{value}"
-    if identity.get("rapidapi_company_id"):
-        return f"rapidapi:{identity['rapidapi_company_id']}"
-    name = _key_text(data.get("company_name") or data.get("company") or data.get("organization") or data.get("name"))
-    return f"name:{name}"
+def company_canonical_key(data: dict[str, Any], local_map: dict[str, str] | None = None) -> str:
+    return _canonical_company_key(data, local_map=local_map)
 
 
-def stable_company_uuid(data: dict[str, Any]) -> str:
-    return company_uuid(company_canonical_key(data))
+def stable_company_uuid(data: dict[str, Any], local_map: dict[str, str] | None = None) -> str:
+    return company_uuid(company_canonical_key(data, local_map=local_map))
 
 
 def school_canonical_key(data: dict[str, Any]) -> str:
@@ -163,14 +150,20 @@ def stable_summary_uuid(person_id: str) -> str:
     return summary_uuid(person_id)
 
 
-def _company_from_experience(exp: dict[str, Any]) -> dict[str, Any]:
+def _company_from_experience(exp: dict[str, Any], local_map: dict[str, str] | None = None) -> dict[str, Any]:
     identity = resolve_company_identity(exp)
-    key_data = identity if (identity.get("rapidapi_company_id") or identity.get("company_public_identifier")) else exp
-    name = identity.get("company_name") or _first(exp, "company_name", "company", "organization", "name")
+    canonical_key = company_canonical_key(exp, local_map=local_map)
+    canonical_row = canonical_row_by_key(canonical_key)
+    raw_name = identity.get("company_name") or _first(exp, "company_name", "company", "organization", "name")
+    name = (canonical_row.get("canonical_name") if canonical_row else "") or raw_name
     description = _first(exp, "description", "summary")
     semantic_text = " ".join(part for part in [name, description, _first(exp, "industry", "sector")] if part)
-    company_urn = stable_company_uuid(key_data)
-    aliases = [name] if name else []
+    company_urn = company_uuid(canonical_key)
+    aliases: list[str] = []
+    for alias in [name, raw_name, *((canonical_row.get("aliases") or []) if canonical_row else [])]:
+        clean_alias = _clean(alias)
+        if clean_alias and clean_alias not in aliases:
+            aliases.append(clean_alias)
     entity_sector = _first(exp, "industry", "sector", "entity_sector_text")
     stage = _first(exp, "stage", "company_stage")
     customer_type = _first(exp, "customer_type", "customer_types")
@@ -179,11 +172,18 @@ def _company_from_experience(exp: dict[str, Any]) -> dict[str, Any]:
         doc2query.append(f"{name} company")
     if entity_sector:
         doc2query.append(f"{entity_sector} company")
-    return {
+    canonical_slug = canonical_key.split(":", 1)[1] if canonical_key.startswith("linkedin_company:") else ""
+    linkedin_url = (
+        identity.get("company_linkedin_url")
+        or _first(exp, "company_linkedin_url", "linkedin_url")
+        or (f"https://www.linkedin.com/company/{canonical_slug}" if canonical_slug else "")
+    )
+    parent_id = canonical_parent_uuid(canonical_key)
+    record = {
         "id": company_urn,
         "company_urn": company_urn,
         "company_name": name,
-        "original_name": name,
+        "original_name": raw_name or name,
         "name_aliases": aliases,
         "name_aliases_text": " ".join(aliases),
         "semantic_text": semantic_text,
@@ -192,8 +192,8 @@ def _company_from_experience(exp: dict[str, Any]) -> dict[str, Any]:
         "char_text": " ".join(aliases),
         "d2q_text": " ".join(doc2query),
         "doc2query": doc2query,
-        "website_domain": _first(exp, "website_domain", "domain"),
-        "linkedin_url": identity.get("company_linkedin_url") or _first(exp, "company_linkedin_url", "linkedin_url"),
+        "website_domain": _first(exp, "website_domain", "domain") or (((canonical_row.get("domains") or [""])[0]) if canonical_row else ""),
+        "linkedin_url": linkedin_url,
         "logo_url": _first(exp, "logo_url", "company_logo_url"),
         "description": description,
         "city": _first(exp, "city"),
@@ -219,21 +219,25 @@ def _company_from_experience(exp: dict[str, Any]) -> dict[str, Any]:
         "company_type": _first(exp, "company_type"),
         "confidence_score": _number_or_none(exp.get("confidence_score")) or 0.0,
         "allowed_operator_ids": [],
-        "rapidapi_company_id": identity.get("rapidapi_company_id") or _clean(exp.get("rapidapi_company_id")),
-        "company_public_identifier": identity.get("company_public_identifier", ""),
-        "company_key": identity.get("company_key", ""),
-        "canonical_key": company_canonical_key(key_data),
+        "rapidapi_company_id": identity.get("rapidapi_company_id") or _clean(exp.get("rapidapi_company_id")) or (((canonical_row.get("li_company_ids") or [""])[0]) if canonical_row else ""),
+        "company_public_identifier": canonical_slug or identity.get("company_public_identifier", ""),
+        "company_key": canonical_key,
+        "canonical_key": canonical_key,
     }
+    if parent_id:
+        record["parent_company_id"] = parent_id
+    return record
 
 
 def build_company_corpus(people_rows: list[dict[str, Any]], default_operator_id: str | None = None) -> list[dict[str, Any]]:
+    local_map = build_local_company_map(people_rows or [])
     by_id: dict[str, dict[str, Any]] = {}
     counts: Counter[str] = Counter()
     for row in people_rows or []:
         for exp in _json_list(row.get("work_experiences")):
             if not isinstance(exp, dict):
                 continue
-            company = _company_from_experience(exp)
+            company = _company_from_experience(exp, local_map=local_map)
             company["allowed_operator_ids"] = _allowed_operator_ids(row, default_operator_id)
             if not company["company_name"] and not (company["rapidapi_company_id"] or company["linkedin_url"]):
                 continue
@@ -241,6 +245,14 @@ def build_company_corpus(people_rows: list[dict[str, Any]], default_operator_id:
             counts[cid] += 1
             existing = by_id.setdefault(cid, company)
             if existing is not company:
+                # Merge aliases observed across unified records (e.g. Facebook + Meta)
+                merged_aliases = list(dict.fromkeys([*(existing.get("name_aliases") or []), *(company.get("name_aliases") or [])]))
+                existing["name_aliases"] = merged_aliases
+                existing["name_aliases_text"] = " ".join(merged_aliases)
+                existing["char_text"] = " ".join(merged_aliases)
+                existing["allowed_operator_ids"] = list(
+                    dict.fromkeys([*(existing.get("allowed_operator_ids") or []), *(company.get("allowed_operator_ids") or [])])
+                )
                 for key, value in company.items():
                     if value not in (None, "", []) and existing.get(key) in (None, "", []):
                         existing[key] = value

@@ -1,7 +1,6 @@
 import type { VariantProps } from "class-variance-authority"
 
 import { CHANNELS, type Channel } from "@/lib/channels"
-import { cn } from "@/lib/utils"
 
 import { CHANNEL_ICON } from "./icons/channels"
 import { sourcePillVariants } from "./source-pill-variants"
@@ -17,9 +16,9 @@ interface SourcePillProps {
 
 export function SourcePill({ channel, size, count }: SourcePillProps) {
   const Icon = CHANNEL_ICON[channel]
-  const { title: name, colors } = CHANNELS[channel]
+  const { title: name } = CHANNELS[channel]
   return (
-    <span data-c={channel} title={name} className={cn(sourcePillVariants({ size }), colors)}>
+    <span data-c={channel} title={name} className={sourcePillVariants({ size })}>
       <Icon role="img" aria-label={name} />
       {count}
     </span>
