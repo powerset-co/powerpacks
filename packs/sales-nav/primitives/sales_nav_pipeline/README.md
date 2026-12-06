@@ -64,9 +64,15 @@ seen before are added and run, the rest are kept. Everything dedupes into one `l
 
 `args` take what `/v2/sales-nav/search` takes: `company_ids`, `company_names`, `past_company_ids`,
 `past_company_names`, `seniority_ids`, `function_ids`, `geography_ids`, `geography_names`,
-`headcount_ids`, `industry_id`, `title`, `title_ids`, `keywords`, `count`, `start_offset`. The local
-session honours all but `past_company_ids`, `headcount_ids` and `industry_id`, and says so in
-`unsupported_filters`. Cloud queries run four at a time; local queries run in one browser pass.
+`headcount_ids`, `industry_id`, `title`, `title_ids`, `keywords`, `count`, `start_offset`,
+`years_in_position`, `years_at_company`, `any_degree`. The local session honours all but
+`past_company_ids`, `headcount_ids`, `industry_id`, the two tenure filters and `any_degree`, and
+says so in `unsupported_filters`. Cloud queries run four at a time; local queries run in one
+browser pass.
+
+A query with `"sweep": true` beside `args` (cloud only) loads every page, one after another, and
+over LinkedIn's 1,000-result limit runs once per time-in-role bucket. Its summary carries `pages`
+and `capped` (a bucket was still over the limit).
 
 ## Scoring
 
