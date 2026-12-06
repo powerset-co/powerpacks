@@ -376,7 +376,7 @@ class SalesNavPipelineTests(unittest.TestCase):
             plan = root / "plan.json"
             plan.write_text(json.dumps({"queries": [
                 {"id": "pool", "label": "company only", "args": {"company_ids": [2135371], "company_names": {"2135371": "Stripe"}}},
-                {"id": "cxo", "label": "executives", "args": {"company_ids": [2135371], "seniority_ids": ["310"]}},
+                {"id": "cxo", "label": "executives", "args": {"company_ids": [2135371], "seniority_ids": ["310"], "years_in_position_ids": ["1", "2"]}},
             ]}))
             args = SimpleNamespace(search_plan_json=str(plan), search_args_json=None, set_id=None, conversation_id=None, count=25)
             leads = [{"name": "Ada L", "title": "CTO", "company": "Stripe", "mutual_count": 2, "member_id": 1}]
@@ -390,12 +390,13 @@ class SalesNavPipelineTests(unittest.TestCase):
             pages = sorted(path.name for path in (root / "pages").iterdir())
         self.assertEqual(cloud.call_count, 1)
         self.assertEqual([a["set_id"] for a in cloud.call_args.args[0]], ["set-1", "set-1"])
+        self.assertEqual(cloud.call_args.args[0][1]["years_in_position_ids"], ["1", "2"])
         self.assertEqual(pages, ["sales-nav-search-000.response.json", "sales-nav-search-001.response.json"])
         summaries = sales.search_summaries(saved)
         self.assertEqual([s["label"] for s in summaries], ["company only", "executives"])
         self.assertEqual(summaries[0]["filters_description"], "company=Stripe")
         self.assertEqual((summaries[0]["total_count"], summaries[0]["new_leads"], summaries[0]["lead_summaries"][0]["name"]), (180, 1, "Ada L"))
-        self.assertEqual((summaries[1]["filters_description"], summaries[1]["refinement_hint"]), ("company=2135371; seniority=CXO", "try keywords"))
+        self.assertEqual((summaries[1]["filters_description"], summaries[1]["refinement_hint"]), ("company=2135371; seniority=CXO; in_role=<1y,1-2y", "try keywords"))
 
     def test_sales_local_run_skips_enrich_and_member_urls_with_a_reason(self):
         with tempfile.TemporaryDirectory() as tmp:

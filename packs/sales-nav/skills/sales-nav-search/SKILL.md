@@ -8,6 +8,7 @@ description: Find people in the extended network with LinkedIn Sales Navigator. 
 Created: 2026-11-11 (rewritten; the MCP relay version dates from 2026-03)
 
 Change log:
+- 2026-12-06: `years_in_position_ids` (time in current role) for "recently promoted" searches.
 - 2026-11-11: No MCP. The pipeline calls Sales Navigator itself, cloud or local by set. The cloud
   agent's query playbooks (network-search-api react_graph.py) move here, since the agent reading
   this file is now the one deciding what to search next.
@@ -122,9 +123,14 @@ compact summaries in chat, and never paste lead payloads into commands.
 
 `args`: `company_ids` + `company_names` (always pass the names), `past_company_ids` +
 `past_company_names`, `seniority_ids`, `function_ids`, `geography_ids` + `geography_names`,
-`headcount_ids`, `industry_id`, `title_ids` (from resolve; `title` text also works and is resolved
-for you), `keywords`, `count` (25 max), `start_offset`. The local session cannot do
-`past_company_ids`, `headcount_ids` or `industry_id` and reports them in `unsupported_filters`.
+`headcount_ids`, `years_in_position_ids`, `industry_id`, `title_ids` (from resolve; `title` text also
+works and is resolved for you), `keywords`, `count` (25 max), `start_offset`. The local session
+cannot do `past_company_ids`, `headcount_ids`, `years_in_position_ids` or `industry_id` and reports
+them in `unsupported_filters`.
+
+Time in current role (`years_in_position_ids`, OR'd): 1 under 1 year, 2 1-2 years, 3 3-5, 4 6-10,
+5 over 10. "Promoted or hired into the role in the last 2 years" = `["1", "2"]` with the role's
+title or keywords.
 
 Seniority: 100 In Training, 110 Entry, 120 Senior, 130 Strategic, 200 Manager, 210 Senior Manager,
 220 Director, 300 VP, 310 CXO, 320 Owner/Partner. Leaders = 220,300,310,320; executives = 310,320.

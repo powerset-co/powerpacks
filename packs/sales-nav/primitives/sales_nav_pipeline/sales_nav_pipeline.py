@@ -58,13 +58,14 @@ SUMMARY_LEADS = 10
 SEARCH_ARGS = {
     "company_ids", "company_names", "past_company_ids", "past_company_names",
     "seniority_ids", "function_ids", "geography_ids", "geography_names", "headcount_ids",
-    "industry_id", "title", "title_ids", "keywords", "count", "start_offset",
+    "years_in_position_ids", "industry_id", "title", "title_ids", "keywords", "count", "start_offset",
 }
 PLAN_METADATA_KEYS = {
     "id", "label", "name", "description", "reason", "notes", "args", "search_args", "tool_args",
     "queries", "searches", "steps", "criteria", "score_criteria",
 }
-LOCAL_UNSUPPORTED = ("past_company_ids", "headcount_ids", "industry_id")
+LOCAL_UNSUPPORTED = ("past_company_ids", "headcount_ids", "years_in_position_ids", "industry_id")
+YEARS_IN_POSITION = {"1": "<1y", "2": "1-2y", "3": "3-5y", "4": "6-10y", "5": ">10y"}
 
 
 def now() -> str:
@@ -548,6 +549,8 @@ def filters_description(args: dict[str, Any]) -> str:
         parts.append("geo=" + ",".join(geo_names[i] if i < len(geo_names) and geo_names[i] else str(g) for i, g in enumerate(args["geography_ids"])))
     if args.get("headcount_ids"):
         parts.append("headcount=" + ",".join(map(str, args["headcount_ids"])))
+    if args.get("years_in_position_ids"):
+        parts.append("in_role=" + ",".join(YEARS_IN_POSITION.get(str(y), str(y)) for y in args["years_in_position_ids"]))
     if args.get("keywords"):
         parts.append(f"keywords={args['keywords']}")
     if int(args.get("start_offset") or 0):

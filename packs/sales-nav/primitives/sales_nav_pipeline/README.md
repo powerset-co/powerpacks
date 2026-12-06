@@ -3,6 +3,7 @@
 Created: 2026-11-11 (rewritten; the first version dates from the MCP relay days)
 
 Change log:
+- 2026-12-06: `years_in_position_ids` passes through to `/v2/sales-nav/search`.
 - 2026-11-11: The pipeline makes its own calls. No `blocked_tool_call`, no `get_artifact`, no
   MCP. Backend by set: with a set it calls the Powerset API's `/v2/sales-nav` routes (every
   seat in the set, merged); without one it searches through this Mac's LinkedIn session.
@@ -64,8 +65,9 @@ seen before are added and run, the rest are kept. Everything dedupes into one `l
 
 `args` take what `/v2/sales-nav/search` takes: `company_ids`, `company_names`, `past_company_ids`,
 `past_company_names`, `seniority_ids`, `function_ids`, `geography_ids`, `geography_names`,
-`headcount_ids`, `industry_id`, `title`, `title_ids`, `keywords`, `count`, `start_offset`. The local
-session honours all but `past_company_ids`, `headcount_ids` and `industry_id`, and says so in
+`headcount_ids`, `years_in_position_ids`, `industry_id`, `title`, `title_ids`, `keywords`, `count`,
+`start_offset`. The local session honours all but `past_company_ids`, `headcount_ids`,
+`years_in_position_ids` and `industry_id`, and says so in
 `unsupported_filters`. Cloud queries run four at a time; local queries run in one browser pass.
 
 ## Scoring
