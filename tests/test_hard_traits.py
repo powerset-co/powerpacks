@@ -61,6 +61,17 @@ class HardTraitTests(unittest.TestCase):
         self.assertNotIn("Old text", [trait["value"] for trait in traits])
         self.assertEqual(soft_traits(traits), [traits[0]])
 
+    def test_a_soft_trait_the_filter_does_not_decide_stays(self) -> None:
+        payload = with_hard_traits({"role_search_filters": {"sector_types": ["fintech"],
+                                                            "education_names": ["Stanford University"]},
+                                    "traits": [
+            {"value": "Works at a company selling to banks", "temporal": "current", "meaning": "company"},
+            {"value": "Has worked at a fintech company", "temporal": "all", "meaning": "company"},
+            {"value": "Computer science degree", "temporal": "all", "meaning": "education"},
+            {"value": "Attended Stanford", "temporal": "all", "meaning": "education"}]})
+        self.assertEqual([trait["value"] for trait in soft_traits(payload["traits"])],
+                         ["Works at a company selling to banks", "Computer science degree"])
+
     def test_a_soft_trait_no_filter_covers_stays(self) -> None:
         payload = {"role_search_filters": {"company_semantic_queries": ["sells to banks"]}, "traits": [
             {"value": "Works at a company selling to banks", "temporal": "current", "meaning": "company"}]}

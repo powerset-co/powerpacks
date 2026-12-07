@@ -3,8 +3,8 @@
 Every person a search returns already passed its filters, so a filter needs no LLM to score it.
 Prepare writes one trait per filter group from a template ("Based in San Francisco Bay Area",
 "Went to Stanford University", "Under 35") marked ``hard: true``; the card shows them beside the
-LLM's soft traits, the judges never see them, and each result shows them met. An LLM trait about
-something a hard trait already covers (its location, school, company or investors) is dropped.
+LLM's soft traits, the judges never see them, and each result shows them met. An LLM trait that
+restates a hard trait (a location, or the filter's own school, company or investor) is dropped.
 Seniority and role keywords stay filters of their own and make no trait.
 
 The traits are derived from the filters each time (prepare, and again after the card's edits),
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-# The LLM trait meanings a hard trait of that meaning covers.
+# The LLM trait meanings a hard trait can restate.
 COVERED_MEANINGS = {"location", "education", "company", "investor"}
 
 _WORDS = {"ai": "AI", "ml": "ML", "ar": "AR", "vr": "VR", "hr": "HR", "iot": "IoT", "saas": "SaaS",
@@ -178,13 +178,36 @@ def soft_traits(traits: Any) -> list[Any]:
     return [trait for trait in traits or [] if not is_hard(trait)]
 
 
+# Words too common in names to say a trait is about that name.
+_GENERIC = {"university", "college", "school", "institute", "company", "companies", "capital", "ventures",
+            "partners", "group", "area", "metro", "metropolitan", "greater", "united", "states", "the", "of",
+            "and", "at", "in", "for"}
+
+
+def _words(text: Any) -> set[str]:
+    cleaned = "".join(char.lower() if char.isalnum() else " " for char in str(text or ""))
+    return {word for word in cleaned.split() if len(word) > 1 and word not in _GENERIC}
+
+
+def _repeats(trait: Any, hard: list[dict[str, Any]], filters: dict[str, Any]) -> bool:
+    """Whether a soft trait restates a hard one: a location (the filter owns geography), or the same
+    meaning naming one of that filter's own values ("Attended Stanford" beside Stanford University).
+    A trait the filter does not decide ("Sells to banks" beside a fintech filter) is kept and judged."""
+    if not isinstance(trait, dict) or trait.get("meaning") not in COVERED_MEANINGS:
+        return False
+    same = [each for each in hard if each["meaning"] == trait["meaning"]]
+    if trait["meaning"] == "location":
+        return bool(same)
+    said = _words(trait.get("value"))
+    return any(said & _words(name) for each in same for name in _names(filters, *each["keys"]))
+
+
 def with_hard_traits(payload: dict[str, Any]) -> dict[str, Any]:
     """The payload with its hard traits rebuilt from its filters, after its soft traits. A soft trait
-    whose meaning a hard trait already covers is dropped, so no judge scores what a filter decides."""
+    that restates a hard one is dropped, so no judge scores what a filter decides."""
     if not isinstance(payload, dict) or payload.get("intent_type") == "person_lookup":
         return payload
-    hard = hard_traits(payload.get("role_search_filters") or {})
-    covered = {trait["meaning"] for trait in hard} & COVERED_MEANINGS
-    soft = [trait for trait in soft_traits(payload.get("traits"))
-            if not (isinstance(trait, dict) and trait.get("meaning") in covered)]
+    filters = payload.get("role_search_filters") or {}
+    hard = hard_traits(filters)
+    soft = [trait for trait in soft_traits(payload.get("traits")) if not _repeats(trait, hard, filters)]
     return {**payload, "traits": soft + hard}
