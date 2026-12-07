@@ -8,6 +8,7 @@ only when you need that level of detail.
 
 | Topic | Document | Use it for |
 | --- | --- | --- |
+| Search & entity spec | [Search & Entity Product Spec](../packs/search/docs/search-spec.md) | Binding contract for filter semantics, shared retrieval parity, and company/school/location identity invariants. |
 | People search | [`$search` architecture](../packs/search/docs/search-architecture.md) | Product walkthrough of routing, standard (`depth: fast`) search, deep recruiter search, review points, data boundaries, outputs, and roadmap. |
 | LinkedIn setup and indexing | [LinkedIn and Modal indexing pipeline](../packs/indexing/docs/linkedin-modal-pipeline.md) | How a LinkedIn `Connections.csv` becomes the local DuckDB queried by `$search local`. |
 | Gmail import | [Gmail import pipeline](../packs/ingestion/docs/gmail-import-pipeline.md) | How bounded msgvault sync, metadata extraction, directory reuse, LinkedIn lookup, hydration, fan-in, and indexing work. |
@@ -25,11 +26,11 @@ only when you need that level of detail.
 
 ```mermaid
 flowchart TD
-    HOME[Product documentation] --> SEARCH[Search product guide]
+    HOME[Product documentation] --> SPEC[Search and entity spec]
+    HOME --> SEARCH[Search product guide]
     HOME --> INDEX[LinkedIn and Modal indexing guide]
     HOME --> GMAIL[Gmail import guide]
     HOME --> MESSAGES[iMessage and WhatsApp guide]
-    HOME --> DEEPSETUP[Deep-setup guide]
     HOME --> CONTEXT[Deep-context guide]
     SEARCH --> SEARCHSKILL[Search execution contract]
     SEARCH --> DEEP[Deep-mode runbook]
@@ -37,11 +38,9 @@ flowchart TD
     INDEX --> SETUP[Setup execution contract]
     INDEX --> CODE[Indexing driver and pipeline code]
     GMAIL --> GMAILSKILL[Import-gmail execution contract]
-    GMAIL --> DEEPSETUP
+    GMAIL --> CONTEXT
     MESSAGES --> MESSAGESKILL[Import-messages execution contract]
-    MESSAGES --> DEEPSETUP
-    DEEPSETUP --> DEEPSETUPSKILL[Deep-setup execution contract]
-    DEEPSETUP --> INDEX
+    MESSAGES --> CONTEXT
     CONTEXT --> CONTEXTSKILL[Deep-context execution contract]
     CONTEXT --> INDEX
 
@@ -49,8 +48,8 @@ flowchart TD
     classDef guide fill:#e8f3f1,color:#102a2a,stroke:#2f6f6d,stroke-width:2px;
     classDef detail fill:#fff7e6,color:#3d2b0f,stroke:#b7791f;
     class HOME home;
-    class SEARCH,INDEX,GMAIL,MESSAGES,DEEPSETUP,CONTEXT guide;
-    class SEARCHSKILL,DEEP,CONTRACTS,SETUP,CODE,GMAILSKILL,MESSAGESKILL,DEEPSETUPSKILL,CONTEXTSKILL detail;
+    class SPEC,SEARCH,INDEX,GMAIL,MESSAGES,CONTEXT guide;
+    class SEARCHSKILL,DEEP,CONTRACTS,SETUP,CODE,GMAILSKILL,MESSAGESKILL,CONTEXTSKILL detail;
 ```
 
 The product guides explain what the system does and why. `SKILL.md` files are

@@ -4,6 +4,9 @@ Read this guide only when changing Powerpacks source code or preparing a PR or
 release. Product workflows follow the usage guidance in the root `AGENTS.md`
 and their skill instructions.
 
+**Before changing search, filtering, or entity indexing/identity code**, read
+the canonical [Search & Entity Product Spec](../packs/search/docs/search-spec.md).
+
 ## Engineering conduct
 
 1. **An explanatory question does not authorize code changes.** "why X",

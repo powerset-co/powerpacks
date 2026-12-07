@@ -198,11 +198,12 @@ class CoreLayoutTests(unittest.TestCase):
         self.assertIn("Never attach dossier files", text)
         self.assertIn("$deep-context", text)
 
-    def test_search_surface_documents_company_entrypoint(self) -> None:
-        text = (ROOT / "packs/search/docs/search-surface.md").read_text()
-        self.assertIn("/search-network <query>", text)
-        self.assertIn("/search-company <query>", text)
-        self.assertIn("company lookup", text.lower())
+    def test_search_spec_documents_core_invariants(self) -> None:
+        text = (ROOT / "packs/search/docs/search-spec.md").read_text()
+        self.assertIn("company's HQ only", text)
+        self.assertIn("clean_company_id", text)
+        self.assertIn("POWERPACKS_INDEXING_NAMESPACE", text)
+        self.assertIn("school_parent_reviews.jsonl", text)
 
     def test_search_network_uses_expand_primitive_directly(self) -> None:
         task = json.loads((ROOT / "packs/search/tasks/search-network.task.json").read_text())
