@@ -242,4 +242,3 @@ workspace is the supported setup path today.
 | Resumable 15-step processor | [`build_processing_pipeline.py`](../primitives/build_processing_pipeline/build_processing_pipeline.py) |
 | Local source fan-in | [`index_contacts_pipeline.py`](../primitives/index_contacts_pipeline/index_contacts_pipeline.py) |
 | DuckDB readiness check | [`validate_search_index.py`](../primitives/validate_search_index/validate_search_index.py) |
-| Historical Modal benchmark | [Modal migration plan](modal-migration-plan.md) |

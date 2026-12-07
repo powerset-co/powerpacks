@@ -11,8 +11,5 @@
 
 ## Historical references
 
-- [LinkedIn Modal onboarding plan](linkedin-modal-pipeline-plan.md) records the
-  original implementation proposal. It is not the current contract.
-- [Modal migration plan and benchmark](modal-migration-plan.md) preserves the
-  original migration measurements and memory findings. It is not the current
-  operator guide.
+Retired onboarding and migration plans live in Git history rather than beside
+maintained indexing docs.
