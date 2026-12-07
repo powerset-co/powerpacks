@@ -193,6 +193,8 @@ class TestLocationNormalization(unittest.TestCase):
             loc.fold_location("Washington D.C. Metropolitan Area"),
             loc.fold_location("Washington DC Metropolitan Area"),
         )
+        self.assertEqual(loc.fold_location("Washington, D.C."), loc.fold_location("Washington DC"))
+        self.assertEqual(loc.resolve_city_alias("Washington, D.C."), "Washington")
         self.assertEqual(loc.fold_location("St. Louis"), loc.fold_location("St Louis"))
         self.assertEqual(loc.fold_location("St. Louis"), loc.fold_location("Saint Louis"))
         self.assertEqual(loc.fold_location("Dallas\u2013Fort Worth"), loc.fold_location("Dallas-Fort Worth"))
@@ -200,6 +202,26 @@ class TestLocationNormalization(unittest.TestCase):
         self.assertEqual(loc.fold_location("København"), loc.fold_location("Kobenhavn"))
         self.assertEqual(loc.fold_location("Łódź"), loc.fold_location("Lodz"))
         self.assertEqual(loc.fold_location("Straße"), loc.fold_location("Strasse"))
+
+    def test_expand_metro_variants_and_core_city_detection(self):
+        london_variants = loc.expand_metro_variants("London Metropolitan Area")
+        self.assertEqual(london_variants[0], "London Metropolitan Area")
+        self.assertIn("London Area", london_variants)
+        self.assertIn("London Area, United Kingdom", london_variants)
+        self.assertIn(
+            "Greater Minneapolis-St. Paul Area",
+            loc.expand_metro_variants("Minneapolis-Saint Paul Metropolitan Area"),
+        )
+        self.assertIn(
+            "Greater Bengaluru Area",
+            loc.expand_metro_variants("Bengaluru Metropolitan Area"),
+        )
+        self.assertTrue(loc.is_core_metro_city("SF", "San Francisco Bay Area"))
+        self.assertTrue(loc.is_core_metro_city("New York City", "New York Metropolitan Area"))
+        self.assertTrue(loc.is_core_metro_city("Washington, D.C.", "Washington D.C. Metropolitan Area"))
+        self.assertFalse(loc.is_core_metro_city("Palo Alto", "San Francisco Bay Area"))
+        self.assertTrue(loc.is_ambiguous_city("Portland"))
+        self.assertFalse(loc.is_ambiguous_city("Dallas"))
 
     def test_exonyms_canonicalize_at_ingest_and_expand_at_query(self):
         blr = loc.normalize_location_fields(city="Bangalore", state="Karnataka", country="India")
@@ -240,6 +262,16 @@ class TestLocationNormalization(unittest.TestCase):
                     out_city["metro_areas"][0],
                     out_metro["metro_areas"],
                     f"metro_to_city[{mk!r}] produced {out_metro['metro_areas']}, expected {out_city['metro_areas'][0]!r}",
+                )
+
+        # Every legacy_metro_spellings key and value must resolve to the canonical key
+        for canonical, variants in raw.get("legacy_metro_spellings", {}).items():
+            self.assertEqual(loc.resolve_metro_alias(canonical), canonical)
+            for variant in variants:
+                self.assertEqual(
+                    loc.resolve_metro_alias(variant),
+                    canonical,
+                    f"legacy_metro_spellings[{canonical!r}] variant {variant!r} resolved to {loc.resolve_metro_alias(variant)!r}",
                 )
 
         # Every region_aliases country must exist in country_macro_region.csv

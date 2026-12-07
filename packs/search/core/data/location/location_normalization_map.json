@@ -1042,6 +1042,9 @@
     "tustin|california|united states": [
       "Los Angeles Metropolitan Area"
     ],
+    "saint louis|missouri|united states": [
+      "St. Louis Metropolitan Area"
+    ],
     "vancouver|british columbia|canada": [
       "Vancouver Metropolitan Area"
     ],
@@ -3731,10 +3734,75 @@
     "greater minneapolis-st. paul area": "Minneapolis-Saint Paul Metropolitan Area",
     "greater london": "London Metropolitan Area",
     "london area": "London Metropolitan Area",
+    "london area, united kingdom": "London Metropolitan Area",
+    "greater st. louis": "St. Louis Metropolitan Area",
+    "st. louis metropolitan area": "St. Louis Metropolitan Area",
+    "greater toronto area, canada": "Toronto Metropolitan Area",
+    "greater toronto area": "Toronto Metropolitan Area",
+    "toronto metropolitan area": "Toronto Metropolitan Area",
+    "berlin metropolitan area": "Berlin Metropolitan Area",
+    "dublin metropolitan area": "Dublin Metropolitan Area",
+    "houston metropolitan area": "Houston Metropolitan Area",
+    "melbourne metropolitan area": "Melbourne Metropolitan Area",
+    "sydney metropolitan area": "Sydney Metropolitan Area",
+    "the randstad, netherlands": "Amsterdam Metropolitan Area",
+    "miami-fort lauderdale area": "Miami Metropolitan Area",
+    "greater milan metropolitan area": "Milan Metropolitan Area",
+    "greater philadelphia": "Philadelphia Metropolitan Area",
+    "área metropolitana de ciudad de méxico": "Mexico City Metropolitan Area",
     "greater vancouver metropolitan area": "Vancouver Metropolitan Area",
     "greater zurich area": "Zurich Metropolitan Area",
     "greater bengaluru area": "Bengaluru Metropolitan Area",
     "greater munich metropolitan area": "Munich Metropolitan Area"
+  },
+  "legacy_metro_spellings": {
+    "Amsterdam Metropolitan Area": [
+      "The Randstad, Netherlands"
+    ],
+    "Bengaluru Metropolitan Area": [
+      "Greater Bengaluru Area"
+    ],
+    "Dallas-Fort Worth Metropolitan Area": [
+      "Dallas-Fort Worth Metroplex"
+    ],
+    "London Metropolitan Area": [
+      "London Area",
+      "London Area, United Kingdom"
+    ],
+    "Mexico City Metropolitan Area": [
+      "Área Metropolitana De Ciudad De México"
+    ],
+    "Miami Metropolitan Area": [
+      "Miami-Fort Lauderdale Area"
+    ],
+    "Milan Metropolitan Area": [
+      "Greater Milan Metropolitan Area"
+    ],
+    "Minneapolis-Saint Paul Metropolitan Area": [
+      "Greater Minneapolis-St. Paul Area"
+    ],
+    "Munich Metropolitan Area": [
+      "Greater Munich Metropolitan Area"
+    ],
+    "New York Metropolitan Area": [
+      "New York City Metropolitan Area"
+    ],
+    "Philadelphia Metropolitan Area": [
+      "Greater Philadelphia"
+    ],
+    "St. Louis Metropolitan Area": [
+      "Greater St. Louis"
+    ],
+    "Toronto Metropolitan Area": [
+      "Greater Toronto Area, Canada"
+    ],
+    "Vancouver Metropolitan Area": [
+      "Greater Vancouver Metropolitan Area"
+    ],
+    "Washington D.C. Metropolitan Area": [
+      "Washington Dc-Baltimore Area",
+      "Washington DC-Baltimore Area"
+    ]
   },
   "region_aliases": {
     "macro_regions": {

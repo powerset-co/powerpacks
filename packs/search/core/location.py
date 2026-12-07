@@ -205,7 +205,7 @@ def fold_location(value: Any) -> str:
     text = text.translate(_LATIN_TRANSLIT)
     text = text.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
     text = text.replace(".", "")
-    text = re.sub(r"[-/]+", " ", text)
+    text = re.sub(r"[-/,]+", " ", text)
     text = re.sub(r"\bst\b", "saint", text)
     return " ".join(text.split())
 
@@ -562,6 +562,47 @@ def resolve_metro_alias(value: Any) -> str:
     return vocab.get(key, "")
 
 
+def expand_metro_variants(metro: Any) -> list[str]:
+    """Return canonical metro + exact-cased legacy indexed spellings for query matching.
+
+    Reads ``legacy_metro_spellings`` from the single canonical map so existing
+    un-reindexed rows in cloud TurboPuffer and local DuckDB (e.g. ``London Area``,
+    ``Greater Minneapolis-St. Paul Area``, ``Greater Bengaluru Area``) match
+    immediately while new ingests write canonical names only.
+    """
+    text = _clean(metro)
+    if not text:
+        return []
+    canonical = resolve_metro_alias(text) or text
+    variants: list[str] = [canonical]
+    seen = {canonical}
+    legacy_map = load_location_mapping().get("legacy_metro_spellings") or {}
+    for variant in legacy_map.get(canonical) or []:
+        cleaned = _clean(variant)
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            variants.append(cleaned)
+    return variants
+
+
+def is_core_metro_city(city: Any, metro: Any, *, country: Any = "") -> bool:
+    """Return True when ``city`` is a namesake core city of ``metro`` (not a suburb).
+
+    Examples: ``San Francisco`` / ``SF`` -> ``San Francisco Bay Area`` (True),
+    ``New York City`` / ``NYC`` -> ``New York Metropolitan Area`` (True),
+    ``Washington, D.C.`` -> ``Washington D.C. Metropolitan Area`` (True),
+    ``Palo Alto`` -> ``San Francisco Bay Area`` (False).
+    """
+    resolved_city = resolve_city_alias(city, country=country)
+    city_folded = fold_location(resolved_city)
+    metro_folded = fold_location(metro)
+    if not city_folded or not metro_folded:
+        return False
+    base = city_folded[:-5].strip() if city_folded.endswith(" city") else city_folded
+    candidates = {city_folded, base} if base else {city_folded}
+    return any(re.search(rf"\b{re.escape(tok)}\b", metro_folded) for tok in candidates)
+
+
 def _canonical_metro_from_raw(raw_key: str, fix: dict[str, Any], source: str = "") -> str:
     """Resolve a matched metro_to_city entry to the authoritative canonical metro name."""
     mapping = load_location_mapping()
@@ -631,6 +672,14 @@ def _metros_for_city(city: str, state: str, country: str) -> list[str]:
             return [next(iter(metros))]
         return []
     return []
+
+
+def is_ambiguous_city(city: Any, *, country: Any = "") -> bool:
+    """Return True when ``city`` is a homonym under ``country`` (empty = bare city)."""
+    return _is_ambiguous_city(
+        fold_location(resolve_city_alias(city, country=country)),
+        fold_location(normalize_country(country)),
+    )
 
 
 def _is_ambiguous_city(city_key: str, country_key: str) -> bool:

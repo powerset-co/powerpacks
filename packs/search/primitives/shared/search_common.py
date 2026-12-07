@@ -355,12 +355,25 @@ def shortcut_role_id_filter(payload: dict[str, Any]) -> list[str]:
 
 
 def location_filter_from_payload(payload: dict[str, Any], mapping: list[tuple[str, str, str]]) -> tuple | None:
+    from packs.search.core.location import expand_city_variants, expand_metro_variants
+
     clauses: list[tuple] = []
     populated_families: set[str] = set()
+    countries = payload.get("countries") or payload.get("company_countries") or []
+    single_country = countries[0] if isinstance(countries, list) and len(countries) == 1 else ""
     for payload_key, field, op in mapping:
         values = payload.get(payload_key)
         if values:
-            clauses.append(comparison(field, op, values))
+            expanded = list(values)
+            if field in ("metro_areas", "metro_area"):
+                expanded = list(dict.fromkeys(
+                    variant for v in values for variant in expand_metro_variants(v)
+                ))
+            elif field == "city":
+                expanded = list(dict.fromkeys(
+                    variant for v in values for variant in expand_city_variants(v, country=single_country)
+                ))
+            clauses.append(comparison(field, op, expanded))
             populated_families.add(payload_key)
     if not clauses:
         return None

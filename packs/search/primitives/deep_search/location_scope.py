@@ -156,10 +156,14 @@ def canonical_location_label(filters: dict[str, list[str]]) -> str:
         if set(filters["macro_regions"]) == {"Western Europe", "Eurasia"}:
             return "Europe"
         return " or ".join(filters["macro_regions"])
-    for field in ("metro_areas", "cities", "states"):
-        if filters.get(field):
-            return " or ".join(filters[field])
-    return ""
+    if set(filters) == {"metro_areas"}:
+        return " or ".join(filters["metro_areas"])
+    if set(filters) in ({"cities", "countries"}, {"states", "countries"}):
+        field = "cities" if "cities" in filters else "states"
+        return f"{' or '.join(filters[field])}, {filters['countries'][0]}"
+    return " and ".join(
+        f"{' or '.join(values)} ({field})" for field, values in filters.items()
+    )
 
 
 def query_location_label(raw_filters: Any) -> str:
