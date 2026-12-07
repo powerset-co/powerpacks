@@ -30,8 +30,8 @@ Change log:
 - 2026-09-02: First version. Written after Jake's three Sept-2 feedback runs
   (Listen Labs MTS, Pylon MTS API, Listen Labs Research Scientist), his two
   recorded recruiting walkthroughs, and a full read of the engine at 1.25.1
-  (see `../primitives/deep_search/README.md`). Amends the L1–L4 layers of
-  `reflect-and-search-v2-proposal.md` for the pond-harness era.
+  (see `../primitives/deep_search/README.md`). Amends the L1–L4 layers of the
+  retired `reflect-and-search-v2-proposal.md` (in Git history) for the pond-harness era.
 
 ## TL;DR
 

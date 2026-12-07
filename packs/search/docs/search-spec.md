@@ -1,3 +1,8 @@
+Created: 2026-12-06
+
+Change log:
+- 2026-12-06: Initial collated search & entity product spec across Powerpacks local DuckDB and shared `packs/search/core` retrieval; addressed Fable review findings (verified function names, line numbers, company key precedence, public-repo hygiene).
+
 # Search & Entity Product Spec
 
 > Canonical contract for search semantics, shared retrieval parity, and entity identity across Powerpacks (local DuckDB) and Powerset cloud search.
@@ -9,34 +14,34 @@
 
 ### Hard filters vs. soft signals
 - **Hard facts are exact filters — never silently loosened.** Hard filters (`company_ids`, `education_ids`, `investors`, `yc_batches`, `funding_stage_*`, `role_ids`, `seniority_bands`, `role_tracks`, person locations, company HQ locations, date ranges, `degree_levels`, `fields_of_study`) combine **OR within a category, AND across categories**. They are never re-judged by an LLM and never bypassed when a resolved filter returns `[]` (`None` = no filter; `[]` = zero matches → empty search).
-  - Code: `packs/search/core/prefilter.py` (`intersect_candidate_ids`), `packs/search/core/retriever.py` (`run_retrieval`).
+  - Code: `packs/search/core/prefilter.py:23` (`intersect_candidate_ids`), `packs/search/core/retriever.py:433` (`run_retrieval`).
 - **Company location filters match the company's HQ only.** `company_cities`, `company_states`, `company_countries`, `company_metro_areas`, and `company_macro_regions` filter on the company's own HQ attributes — **never** expanded or rewritten to person residence (`cities`/`metro_areas`). A company with no HQ on file, or only a satellite office in that city, does not match.
-  - Code: `packs/search/primitives/local/local_resolve_companies.py:191-195` (cloud twin: `api_v2/search/turbopuffer_client.py:298-312`, enforced after `network-search-api#307`).
+  - Code: `packs/search/primitives/local/local_resolve_companies.py:191-195` (enforced equally in cloud company filtering).
 - **Person location filters are deterministic and accent-folded.** `cities`, `states`, `countries`, `metro_areas`, and `macro_regions` are ORed with each other on person positions and ANDed with every other filter. Location normalization folds Unicode accents (NFKD) on both input and mapping-table keys (`packs/indexing/lib/location_normalization.py:158-175`) and maps cities to metros deterministically. A city stays a city; do not silently widen a city filter to a country or non-US metro.
   - Tests: `tests/test_location_normalization.py`.
 - **`role_ids` is a hard filter (`ContainsAny`), not an additive union.** Seniority bands (`seniority_bands`) and `role_tracks` are likewise hard filters on every people query.
-- **Zero-position people survive filter-only searches.** When a search has no role query and filters only on person-level facts (e.g., education, operator scope), `base_candidate_ids` returns matching people directly even if they have zero indexed work positions.
-  - Code: `packs/search/core/prefilter.py:53` (`can_use_base_candidate_shortcut`), `packs/search/core/retriever.py`.
-- **Bare queries return empty.** A search with no role query and no active filters returns `0` people (`packs/search/core/retriever.py:433`). The summary vertical (`effective_summary_query`, `packs/search/core/retriever.py:129`) never falls back to the raw user query when hard filters are active.
+- **Zero-position people survive filter-only searches.** When a search has no role query and filters only on person-level facts (e.g., education, scope), `base_candidate_ids` returns matching people directly even if they have zero indexed work positions.
+  - Code: `packs/search/core/prefilter.py:48` (`can_shortcut_base_ids`), `packs/search/core/retriever.py`.
+- **Bare queries return empty by default.** A search with no role query and no active filters returns `0` people (`packs/search/core/retriever.py:340-341`, unless `allow_bare_query_summary` is explicitly opted in). The summary vertical (`effective_summary_query`, `packs/search/core/retriever.py:129`) never falls back to the raw user query when hard filters are active.
 
 ### Domain intent & industry searches (`has_domain_intent`)
-- **Current shipped behavior:** When `has_domain_intent=True` (or when `sector_types` and `company_semantic_queries` are both present without a founder override), retrieval runs in **`COMPANY_UNION`** mode (broad role search unioned with people at resolved companies); `role_function == "founder"` with a company filter always uses **`COMPANY_INTERSECTION`**.
-- **Industry company filtering:** Semantic company retrieval is filtered by an LLM industry predicate (`local_resolve_companies.py` locally; `company_decisions.py` in cloud) to drop name-only noise.
+- **Current shipped behavior:** When a company filter is present alongside a role constraint and `has_domain_intent=True` (or `sector_types` + `company_semantic_queries` are both set, without a founder override or explicit `search_mode` override in `packs/search/primitives/shared/search_common.py:612-621`), retrieval runs in **`COMPANY_UNION`** mode (broad role search unioned with people at resolved companies). `role_function == "founder"` with a company filter always uses **`COMPANY_INTERSECTION`**.
+- **Industry company filtering:** Semantic company retrieval is filtered by an LLM industry predicate (`packs/search/primitives/local/local_resolve_companies.py` locally, and the equivalent industry filter in cloud) to drop name-only noise.
 - **Open design items (tracked, not yet changed in code):**
   1. Moving industry + role queries from `COMPANY_UNION` to companies-then-role (`COMPANY_INTERSECTION`).
   2. Reconciling `has_domain_intent` defaults across request/intent layers (`False` on execute vs. `True` on intent fallback).
 
 ### Traits, current vs. past, and search flow
-- **Traits govern current vs. past.** Current/past scoping is derived from trait temporal flags (`current` / `past` / `all`), not a standalone `is_current` execute flag. Every standard search must carry at least one trait; summary search stays enabled.
+- **Traits govern current vs. past.** Current/past scoping is derived from trait temporal flags (`current` / `past` / `all`), not a standalone `is_current` execute flag. Standard searches are expected to carry at least one trait (enforced in prepare/UI; the cloud request validator still accepts `[]`). Summary search stays enabled.
 - **Powerpacks owns expansion.** Powerpacks expands every query locally (`packs/search/primitives/expand_search_request/`). For a local index, resolution and retrieval run offline against DuckDB. For a Powerset set, Powerpacks resolves names via `POST /v2/search/resolve` (no LLM) and executes via `POST /v2/search/execute`.
 - **Person-name lookup shortcut.** Queries asking for a named person (`intent_type: person_lookup`) resolve directly against contacts/profiles without running role search or LLM ranking.
-- **Scope is always an explicit CLI argument.** The target set (`--set-id`) or local index (`--db`) is passed explicitly on the command, never persisted to `.env` or inferred from environment defaults.
+- **Scope is always an explicit CLI argument.** Search primitives take the target set (`--set-id`) or local index (`--db`) explicitly on the command and never read `.env` for scope (even though onboarding writes `POWERPACKS_DEFAULT_SET_ID` for setup defaults).
 
 ---
 
 ## 2. Shared Retrieval Core & Local ↔ Cloud Parity
 
-- **One home for retrieval policy:** Retrieval orchestration, prefilter intersection, cross-vertical RRF fusion, title regex filtering, and prior ordering live in `packs/search/core/` (published to cloud as `powerpacks-search-core`). Any retrieval fix lands in `packs/search/core/` first so local DuckDB and cloud TurboPuffer stay behaviorally identical.
+- **One home for retrieval policy:** Retrieval orchestration, prefilter intersection, cross-vertical RRF fusion, title regex filtering, and prior ordering live in `packs/search/core/` (packaged as `powerpacks-search-core`). Any retrieval fix lands in `packs/search/core/` first so local DuckDB and cloud search stay behaviorally identical.
 - **Offline-first open-source invariant:** Everything in `packs/indexing/` and `packs/search/` local mode must run 100% offline with zero cloud API dependency using checked-in public, non-PII mapping tables under `packs/indexing/data/`.
 - **Deep search vs. standard (`fast`) search:** Standard search runs one expand → retrieve → rerank pass. Deep search (JDs, recruiting shortlists) screens every hydrated candidate, then evaluates domain qualifications and opportunity fit (`packs/search/primitives/deep_search/README.md`).
 
@@ -54,12 +59,10 @@
 - **Tests:** `tests/test_company_canonical.py` (`test_rapidapi_zero_company_id_is_no_id`), `tests/test_company_identity.py` (`test_rapidapi_zero_is_not_a_company_id`).
 
 ### Companies
-- **Canonical key precedence (`packs/indexing/lib/company_canonical.py:293`):**
+- **Canonical key precedence (`packs/indexing/lib/company_canonical.py:293-327`):**
   1. Checked-in public non-PII `packs/indexing/data/company/company_canonical.jsonl` match (by `li_company_ids`, `slugs`, `domains` when no conflicting slug, or unambiguous `aliases`).
-  2. Immutable numeric LinkedIn `company_id` (including `/company/<digits>` URLs) over mutable slugs.
-  3. LinkedIn company slug (`linkedin_company:<slug>`).
-  4. Offline cross-row local unification (`build_local_company_map`, `packs/indexing/lib/company_canonical.py:346`) across rows sharing a LinkedIn ID, slug, or domain within a build.
-  5. Normalized name fallback (`name:<normalized>`), preserving mixed-script/CJK names.
+  2. Offline cross-row local unification map (`build_local_company_map`, `packs/indexing/lib/company_canonical.py:346-391`), looked up by `rapidapi:<id>` first and then by the raw key (unifying rows sharing a LinkedIn ID, slug, or unambiguous name within a build).
+  3. Raw key precedence: LinkedIn company slug (`linkedin_company:<slug>`), then numeric LinkedIn/RapidAPI ID (`rapidapi:<id>`, including `/company/<digits>` URLs), then normalized name fallback (`name:<normalized>`, preserving mixed-script/CJK names).
 - **Same entity vs. subsidiaries:** Rebrands and duplicate IDs collapse to one `company_id` (preserving historical names in aliases). Subsidiaries carry an optional `parent_key` hierarchy rather than losing their distinct `company_id`.
 - **No false merges:** Generic/ambiguous names (e.g., `"Freelance"`, `"Self-Employed"`, `"Stealth"`) never merge by name; never merge two companies with different non-empty LinkedIn slugs purely by `website_domain` (hosting/retail domains like `github.com` or `amazon.com` cause false collapses).
 - **Tests:** `tests/test_company_canonical.py`.
@@ -80,5 +83,5 @@
 ## 4. Change & Evaluation Guardrails
 
 - **No silent semantics changes for recall:** Never weaken a hard filter (such as expanding company HQ location to person location) to gain benchmark points.
-- **Keep pool sizes bounded:** Retrieval changes must not blow up candidate pools (`median_pool <= 1.15x` baseline) or regress latency.
+- **Keep pool sizes bounded:** Retrieval changes must avoid pool blowups and latency regressions alongside recall checks.
 - **Public repo hygiene:** Powerpacks is open source. Never commit personal data, operator IDs, internal cloud schema/infrastructure details, local paths, or PII into docs, tests, or mapping files.
