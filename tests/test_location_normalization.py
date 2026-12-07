@@ -263,6 +263,21 @@ class TestLocationNormalization(unittest.TestCase):
             ["Greater Oxford Area"],
         )
 
+    def test_city_plus_latam_stays_or_in_search_common(self):
+        sys.path.insert(0, str(ROOT / "packs/search/primitives/lib"))
+        sys.path.insert(0, str(ROOT / "packs/search/primitives/shared"))
+        import search_common  # type: ignore[import-not-found]
+
+        flt = search_common.filters_from_role_payload({
+            "cities": ["Miami"],
+            "macro_regions": ["LATAM"],
+        })
+        self.assertIsNotNone(flt)
+        assert flt is not None
+        self.assertEqual(flt[0], "Or")
+        clause_fields = {c[0] for c in flt[1]}
+        self.assertEqual(clause_fields, {"city", "country"})
+
     def test_folded_city_overrides_are_case_insensitive(self):
         out = loc.normalize_location_fields(city="york", state="new york", country="United States")
         self.assertEqual(out["city"], "New York")

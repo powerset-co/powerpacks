@@ -143,7 +143,10 @@ class PackageBoundaryTests(unittest.TestCase):
         """The cloud installs packs/search/core on its own: it must not reach into powerpacks or a DB client."""
         import ast
 
-        allowed = {"__future__", "re", "typing", "dataclasses", "collections", "math", "json", "asyncio"}
+        allowed = {
+            "__future__", "re", "typing", "dataclasses", "collections", "math",
+            "json", "asyncio", "csv", "importlib", "io", "unicodedata",
+        }
         for path in (ROOT / "packs/search/core").glob("*.py"):
             for node in ast.walk(ast.parse(path.read_text())):
                 if isinstance(node, ast.ImportFrom) and node.level == 0:

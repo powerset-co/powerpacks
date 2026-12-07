@@ -379,11 +379,14 @@ def location_filter_from_payload(payload: dict[str, Any], mapping: list[tuple[st
                     extra_countries.append(c)
 
     for payload_key, field, op in mapping:
-        raw_values = list(payload.get(payload_key) or [])
+        explicit_values = list(payload.get(payload_key) or [])
+        raw_values = explicit_values
         if field == "macro_region" and payload_key in expanded_macros_by_key:
             raw_values = expanded_macros_by_key[payload_key]
+            if explicit_values:
+                populated_families.add(payload_key)
         elif field == "country" and extra_countries:
-            raw_values = list(dict.fromkeys([*raw_values, *extra_countries]))
+            raw_values = list(dict.fromkeys([*explicit_values, *extra_countries]))
         if not raw_values:
             continue
         expanded = raw_values
@@ -396,7 +399,8 @@ def location_filter_from_payload(payload: dict[str, Any], mapping: list[tuple[st
                 variant for v in raw_values for variant in expand_city_variants(v, country=single_country)
             ))
         clauses.append(comparison(field, op, expanded))
-        populated_families.add(payload_key)
+        if explicit_values:
+            populated_families.add(payload_key)
     if not clauses:
         return None
     if len(clauses) == 1:
