@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.72.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.71.0...powerpacks-v3.72.0) (2026-12-07)
+
+
+### Features
+
+* **indexing:** deterministic offline company canonicalization, checked-in company_canonical.jsonl, and accent-folded locations ([#1287](https://github.com/powerset-co/powerpacks/issues/1287)) ([87b21d1](https://github.com/powerset-co/powerpacks/commit/87b21d1836490aa90e789e6e2dbea6566d1f6f71))
+* sales nav search can load a full roster and filter by time in role ([#1279](https://github.com/powerset-co/powerpacks/issues/1279)) ([a24a6a3](https://github.com/powerset-co/powerpacks/commit/a24a6a35d301a4407b885449b2b740d5d9b6b7d9))
+
+
+### Bug Fixes
+
+* realize fills warmth for the cloud sync; the scheduled refresh is on by default, weekly ([#1292](https://github.com/powerset-co/powerpacks/issues/1292)) ([7672e76](https://github.com/powerset-co/powerpacks/commit/7672e760fbe7514f4e54cffbfdeba9d48d6f2859))
+
 ## [3.71.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.70.0...powerpacks-v3.71.0) (2026-12-06)
 
 
