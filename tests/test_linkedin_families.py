@@ -34,6 +34,7 @@ from packs.ingestion.primitives.deep_context_v2.worth import luna
 from packs.ingestion.primitives.deep_context_v2.worth.worth import Worth
 from packs.ingestion.primitives.enrich.profile_transforms import normalize_rapidapi
 from packs.ingestion.primitives.share.person_labels import PersonLabels
+from packs.ingestion.primitives.share.questions import CHOICE_LABELS, SCORE_LABELS
 from packs.ingestion.primitives.share.store import share_rows
 from packs.ingestion.primitives.share.web.model import SharePeople
 from packs.ingestion.primitives.share.web.server import ShareRoutes, make_handler
@@ -133,6 +134,18 @@ class LinkedInFamiliesTests(unittest.TestCase):
                 load.write_connections(self.conn, self.root / load.CONNECTIONS_CSV, NOW)
         self.assertIsNone(self.conn.execute("SELECT 1 FROM candidates WHERE candidate_id='candidate:linkedin:99'").fetchone())
         self.assertEqual(self.count("candidate_linkedins"), 2)
+
+    def test_realize_leaves_every_family_with_its_warmth(self) -> None:
+        """The cloud sync reads families.warmth after a scheduled refresh, with the People page never opened."""
+        candidate = self.message()
+        labels = ({name: "colleague" for name in CHOICE_LABELS} | {f"{name}_p": 1.0 for name in CHOICE_LABELS}
+                  | {name: 2.4 for name in SCORE_LABELS} | {"version": luna.REQUEST_VERSION})
+        self.conn.execute("INSERT INTO worth (candidate_id, worth, decided_by, reason, labels_json, input_fingerprint, "
+                          "created_at) VALUES (?, 'yes', 'machine', '', ?, 'f', ?)", (candidate, json.dumps(labels), NOW))
+        self.conn.commit()
+        realize(self.root)
+        self.assertEqual([tuple(row) for row in self.conn.execute("SELECT parent_id, warmth, derived FROM families")],
+                         [("p:message", 2.4, 1)])
 
     def test_collect_reports_each_person_read(self) -> None:
         node = Collect(self.conn, self.root, 1, self.root / "absent-chat.sqlite")
