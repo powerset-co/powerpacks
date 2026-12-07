@@ -26,8 +26,8 @@ from typing import Any, Iterable
 
 from packs.indexing.lib.identity import company_uuid
 from packs.ingestion.schemas.company_identity import (
+    clean_company_id,
     extract_company_public_identifier,
-    extract_rapidapi_company_id,
     resolve_company_identity,
 )
 from packs.ingestion.schemas.people_schema import parse_jsonish
@@ -136,22 +136,18 @@ def _extract_raw_signals(exp_or_company: dict[str, Any]) -> dict[str, str]:
     """Extract normalized LinkedIn ID, slug, domain, and name signals from any experience/company dict."""
     identity = resolve_company_identity(exp_or_company)
 
-    rapidapi_id = _clean(identity.get("rapidapi_company_id"))
+    # Every id or slug goes through clean_company_id as it is read, so RapidAPI's "0"
+    # (a company with no LinkedIn page) never shadows a real id read later.
+    rapidapi_id = clean_company_id(identity.get("rapidapi_company_id"))
     if not rapidapi_id:
-        for field in ("rapidapi_company_id", "li_company_id", "company_id", "companyId"):
-            val = _clean(exp_or_company.get(field))
-            if val and not val.lower().startswith("urn:harmonic:"):
-                rapidapi_id = val
+        for field in ("rapidapi_company_id", "li_company_id"):
+            rapidapi_id = clean_company_id(exp_or_company.get(field))
+            if rapidapi_id:
                 break
-    if not rapidapi_id:
-        rapidapi_id = extract_rapidapi_company_id(exp_or_company)
-    if rapidapi_id in {"0", "None", "null"}:
-        rapidapi_id = ""
-
     raw_slug = _clean(identity.get("company_public_identifier"))
     if not raw_slug:
         for field in ("company_public_identifier", "public_identifier", "linkedin_slug"):
-            raw_slug = _clean(exp_or_company.get(field))
+            raw_slug = clean_company_id(exp_or_company.get(field))
             if raw_slug:
                 break
     if not raw_slug:
@@ -160,7 +156,7 @@ def _extract_raw_signals(exp_or_company: dict[str, Any]) -> dict[str, str]:
             if raw_slug:
                 break
 
-    slug = normalize_company_slug(raw_slug)
+    slug = clean_company_id(normalize_company_slug(raw_slug))
     # LinkedIn numeric company URLs (e.g. /company/1441) carry the numeric LinkedIn company ID,
     # not a text slug. Promote pure-digit slugs to rapidapi_id so they unify with company_id="1441".
     if slug.isdigit():
@@ -190,17 +186,16 @@ def _extract_raw_signals(exp_or_company: dict[str, Any]) -> dict[str, str]:
 
     existing_key = _clean(exp_or_company.get("company_key"))
     if existing_key.lower().startswith("linkedin_company:"):
-        ek_slug = normalize_company_slug(existing_key.split(":", 1)[1])
+        ek_slug = clean_company_id(normalize_company_slug(existing_key.split(":", 1)[1]))
         if ek_slug.isdigit():
             if not rapidapi_id:
                 rapidapi_id = ek_slug
         elif ek_slug and not slug:
             slug = ek_slug
     elif existing_key.lower().startswith("rapidapi:"):
-        ek_id = _clean(existing_key.split(":", 1)[1])
+        ek_id = clean_company_id(existing_key.split(":", 1)[1])
         if ek_id and not rapidapi_id:
             rapidapi_id = ek_id
-
     return {
         "rapidapi_id": rapidapi_id,
         "slug": slug,
