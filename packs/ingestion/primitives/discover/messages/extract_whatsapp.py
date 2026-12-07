@@ -18,6 +18,8 @@ Changelog:
     `name_for_jid`, `names_by_phone`, and the export loop use accessors instead of
     `.get(...)` chains over raw row dicts. `best_contact_name` became
     `ContactRow.best_name`. Exported rows and manifest values unchanged.
+  2026-12-07 (left groups): a group the owner left is skipped in the participants
+    cache too, not only in the live participants, so it adds no members or counts.
   2026-12-07 (group counts): `credit_group_messages` adds each member's own messages
     in kept groups to their count. Group-only members had a blank count, so the
     import's 1-message floor dropped them however much they wrote. Group-only
@@ -429,7 +431,12 @@ def export_contacts_from_store(
             "queries_read_message_body_columns": False,
         }
 
+        group_rows = store_db.group_rows(conn)
+        left_group_jids = set() if include_left_groups else {
+            str(row["jid"] or "") for row in group_rows if row["left_at"]}
         for group in participant_cache.groups:
+            if group.jid in left_group_jids:
+                continue
             if max_group_participants > 0 and group.participant_count > max_group_participants:
                 skipped_large_group_jids.add(group.jid)
                 diagnostics["group_participants_skipped_large"] += 1
@@ -449,7 +456,7 @@ def export_contacts_from_store(
                     group_names={group_name},
                 ))
 
-        for row in store_db.group_rows(conn):
+        for row in group_rows:
             jid = str(row["jid"] or "")
             if not jid:
                 continue

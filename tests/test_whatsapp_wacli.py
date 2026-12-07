@@ -729,6 +729,25 @@ class ImportWhatsAppWacliTests(unittest.TestCase):
             self.assertEqual(payload["counts"]["contacts"], 3)
             self.assertFalse(payload["privacy"]["export_reads_message_bodies"])
 
+    def test_a_left_group_in_the_participant_cache_adds_no_members_or_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            store = Path(td) / "wacli"
+            create_wacli_db(store)  # 111222333@g.us is a group the owner left
+            write_json(sync.group_participants_cache_path(store), {"version": 1, "groups": {
+                "111222333@g.us": {"jid": "111222333@g.us", "name": "Old Group", "participant_count": 1,
+                                   "participants": [{"phone": "+14155557777", "name": "Old Member"}]},
+            }})
+            conn = sqlite3.connect(store / "wacli.db")
+            conn.executemany("INSERT INTO messages (chat_jid, msg_id, sender_jid, ts, from_me) VALUES (?, ?, ?, ?, 0)",
+                             [("111222333@g.us", f"old-{i}", "14155557777@s.whatsapp.net", 1735690000 + i) for i in range(15)])
+            conn.commit()
+            conn.close()
+
+            contacts, _ = extract.export_contacts_from_store(store, name_fallback_csv=None)
+            self.assertNotIn("+14155557777", contacts)
+            kept, _ = extract.export_contacts_from_store(store, include_left_groups=True, name_fallback_csv=None)
+            self.assertEqual(kept["+14155557777"].message_count, 15)
+
     def test_export_uses_live_group_participant_cache(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
