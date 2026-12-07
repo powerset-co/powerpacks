@@ -319,13 +319,16 @@ function RunDetail({ run }: { run: RefreshRun }) {
   return (
     <article aria-label="Run details" className="flex flex-col gap-2 px-3 pb-2.5 text-xs">
       {run.problems.map((problem) => (
-        <div key={problem.title} className="border-l-2 border-warn py-0.5 pl-2.5">
-          <b className="block">{problem.title}</b>
-          {/* Gmail reconnects at the top; a refresh problem is this run, already open. */}
-          {problem.detail}{" "}
-          {problem.source === "gmail" || problem.source === "refresh" ? null : (
-            <ProblemLink problem={problem} />
-          )}
+        <div key={problem.title} className="flex gap-2 py-0.5">
+          <NoticeIcon />
+          <span>
+            <b className="block">{problem.title}</b>
+            {/* Gmail reconnects at the top; a refresh problem is this run, already open. */}
+            {problem.detail}{" "}
+            {problem.source === "gmail" || problem.source === "refresh" ? null : (
+              <ProblemLink problem={problem} />
+            )}
+          </span>
         </div>
       ))}
       {run.error && !run.problems.some((problem) => problem.detail === run.error) && (
@@ -333,6 +336,11 @@ function RunDetail({ run }: { run: RefreshRun }) {
       )}
     </article>
   )
+}
+
+/** A notice's marker: a warning icon beside its title, not a colored edge. */
+function NoticeIcon() {
+  return <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0 text-warn" strokeWidth={2.5} />
 }
 
 function ProblemLink({ problem }: { problem: Problem }) {
@@ -347,11 +355,13 @@ function ProblemLink({ problem }: { problem: Problem }) {
 const JOB_POLL_MS = 2_000
 
 /** Gmail's one place to sign back in: each mailbox whose sign-in is expired now, read live (not from
- *  a run), with its own Reconnect. Shown only while one needs it, or one reconnected here has an
- *  answer to show. One sign-in at a time: the others wait while one runs. */
+ *  a run), with its own Reconnect. Shown only while one needs it, or one reconnected on this page
+ *  has an answer to show. The server keeps every job (an Accounts sync too) until it restarts, so a
+ *  finished job alone never brings a mailbox back. One sign-in at a time: the others wait. */
 function GmailReconnect() {
   const client = useQueryClient()
   const [error, setError] = useState<string | null>(null)
+  const [reconnected, setReconnected] = useState<string[]>([])
   const accounts = useQuery({
     queryKey: ["accounts"],
     queryFn: ({ signal }) => fetchAccounts(signal),
@@ -365,11 +375,19 @@ function GmailReconnect() {
   const { jobs } = accounts.data
   const running = Object.values(jobs).some((job) => job.state === "running")
   const expired = accounts.data.accounts.filter(
-    (account) => account.source === "gmail" && (account.health === "error" || jobs[account.name]),
+    (account) =>
+      account.source === "gmail" && (account.health === "error" || reconnected.includes(account.name)),
   )
   if (!expired.length) return null
+  const signedIn = (name: string) =>
+    accounts.data.accounts.some(
+      (account) => account.name === name && account.health !== "error" && jobs[name]?.state !== "running",
+    )
+  // × takes away the mailboxes already signed in again; one still expired stays.
+  const dismiss = () => setReconnected((names) => names.filter((name) => !signedIn(name)))
   const reconnect = (email: string) => {
     setError(null)
+    setReconnected((names) => [...names, email])
     reconnectGmail(email)
       .catch((caught: unknown) => setError(errorText(caught)))
       .finally(() => void client.invalidateQueries({ queryKey: ["accounts"] }))
@@ -377,9 +395,19 @@ function GmailReconnect() {
   return (
     <section
       aria-label="Gmail sign-in"
-      className="flex flex-col gap-2 rounded-[var(--radius-m)] border border-line border-l-2 border-l-warn bg-card p-4 text-xs"
+      className="flex flex-col gap-2 rounded-[var(--radius-m)] border border-line bg-card p-4 text-xs"
     >
-      <h2 className="m-0 text-sm font-semibold">Gmail sign-in expired</h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="m-0 flex items-center gap-2 text-sm font-semibold">
+          <NoticeIcon />
+          Gmail sign-in expired
+        </h2>
+        {expired.some((account) => signedIn(account.name)) && (
+          <Button size="icon" variant="ghost" aria-label="Dismiss" className="-my-2 -mr-2" onClick={dismiss}>
+            <X aria-hidden />
+          </Button>
+        )}
+      </div>
       {expired.map((account) => {
         const job = jobs[account.name]
         const signingIn = job?.state === "running"
@@ -405,7 +433,7 @@ function GmailReconnect() {
               <span className="text-ok">Signed in</span>
             ) : (
               !signingIn && (
-                <Button size="sm" variant="bad" disabled={running} onClick={() => reconnect(account.name)}>
+                <Button size="sm" variant="ok" disabled={running} onClick={() => reconnect(account.name)}>
                   Reconnect
                 </Button>
               )

@@ -68,7 +68,7 @@ function ToastButton({ action }: { action: ToastAction }) {
     <button
       type="button"
       onClick={action.onClick}
-      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[5px] border border-current bg-transparent px-2 py-1 text-inherit disabled:cursor-wait disabled:opacity-60"
+      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-none border border-current bg-transparent px-2 py-1 text-inherit disabled:cursor-wait disabled:opacity-60"
     >
       {action.label}
       {action.kbd ? (

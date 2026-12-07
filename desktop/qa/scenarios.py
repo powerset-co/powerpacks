@@ -569,6 +569,69 @@ def accounts_gmail_remove(app: App) -> None:
         app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
 
 
+# Answers Accounts as if Gmail held one signed-in mailbox with a finished job from earlier (the server
+# keeps every job until it restarts) and, once `window.__qaExpired` is set, one expired mailbox too;
+# Reconnect signs it straight back in. A page reload drops it.
+FAKE_STALE_JOB = """(() => {
+  if (!window.__qaFetch) window.__qaFetch = window.fetch;
+  const json = (body) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+  const mailbox = (name, health, note) => ({ source: 'gmail', name, health, note, messages: 1572, contacts: 40,
+    latest_message_at: new Date().toISOString(), last_sync_at: new Date().toISOString() });
+  window.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.startsWith('/accounts/api/reconnect')) return (window.__qaFixed = true, json({ status: 'started' }));
+    if (!url.startsWith('/accounts/api/accounts')) return window.__qaFetch(input, init);
+    const body = await window.__qaFetch(input, init).then((r) => r.json())
+      .catch(() => ({ accounts: [], jobs: {}, scheduled: null }));
+    const gmail = [mailbox('casey@example.com', 'ok', 'Up to date')];
+    if (window.__qaExpired) gmail.push(window.__qaFixed ? mailbox('casey@oldjob.example.com', 'ok', 'Up to date')
+                                                        : mailbox('casey@oldjob.example.com', 'error', 'Sign-in expired'));
+    window.__qaAccountsRead = true;
+    return json({ ...body, jobs: { 'casey@example.com': { state: 'done', step: 'Synced.' } },
+      accounts: [...gmail, ...body.accounts.filter((a) => a.source !== 'gmail')] });
+  };
+  return true;
+})()"""
+GMAIL_BLOCK = {"css": "section[aria-label='Gmail sign-in']"}
+
+
+def tasks_gmail_stale(app: App) -> None:
+    """Scheduled tasks' Gmail sign-in block shows only while a mailbox is expired: a signed-in mailbox
+    with a finished sync from earlier kept it up, "expired" over "Signed in", with no way to close
+    it. Its marker is a warning icon (not a colored left edge) and Reconnect is green. Once the
+    reconnected mailbox reads Signed in, × closes the block without a reload. Simulated through
+    Accounts' own routes, so nothing reaches Google."""
+    try:
+        app.go("/people", {"css": "main"}, PAGE)
+        app.js(FAKE_STALE_JOB)
+        app.go("/tasks", {"text": "Scheduled tasks", "exact": True}, PAGE)
+        app.wait_for("window.__qaAccountsRead === true", PAGE, "the page reads the accounts")
+        time.sleep(0.3)  # the read's answer renders
+        if app.shows(GMAIL_BLOCK):
+            raise Failed("the Gmail sign-in block shows while every mailbox is signed in")
+        app.picture("tasks-gmail-signed-in")
+        app.go("/people", {"css": "main"}, PAGE)
+        app.js("(window.__qaExpired = true, true)")
+        app.go("/tasks", GMAIL_BLOCK, PAGE)
+        block = json.dumps(GMAIL_BLOCK["css"])
+        if app.js(f"document.querySelector({block}).textContent.includes('casey@example.com')"):
+            raise Failed("the signed-in mailbox is listed under Gmail sign-in expired")
+        if not app.js(f"!!document.querySelector({block} + ' h2 svg')"):
+            raise Failed("the block has no icon beside its title")
+        if app.js(f"getComputedStyle(document.querySelector({block})).borderLeftWidth") != "1px":
+            raise Failed("the block still has a thick colored left edge")
+        app.picture("tasks-gmail-expired")
+        if app.shows({"css": "button[aria-label='Dismiss']"}):
+            raise Failed("an expired mailbox can be dismissed before it is signed in")
+        app.click({"css": f"{GMAIL_BLOCK['css']} button", "text": "Reconnect"})
+        app.wait_for({"css": "button[aria-label='Dismiss']"}, PAGE, "× shows once the mailbox reads Signed in")
+        app.picture("tasks-gmail-signed-in-dismiss")
+        app.click({"css": "button[aria-label='Dismiss']"})
+        app.wait_for(f"!document.querySelector({block})", CLICK, "× closes the block")
+    finally:
+        app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
+
+
 ACCESS = "[...document.querySelectorAll('form button[aria-pressed]')].find((b) => /^(Full Access|Ask First)$/.test(b.getAttribute('aria-label')))"
 
 
@@ -584,6 +647,72 @@ def chat_access_pill(app: App) -> None:
         pressed = app.js(f"{ACCESS}.getAttribute('aria-pressed')")
         if pressed != ("true" if label == "Full Access" else "false"):
             raise Failed(f"the pill reads {label} but aria-pressed is {pressed}")
+
+
+# Answers the Logbook routes with synthetic saved logbooks, so the page and reader show the same
+# on any root. A page reload drops it.
+FAKE_LOGBOOKS = """(() => {
+  if (!window.__qaFetch) window.__qaFetch = window.fetch;
+  const json = (body) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+  const entry = (slug, name, kind, channels, messages, last_at) => ({ slug, name, kind,
+    parent_id: kind === 'person' ? slug : null, messages, channels, first_at: '2019-03-01T12:00:00Z', last_at });
+  const entries = [
+    entry('quinn-ivers', 'Quinn Ivers', 'person', ['gmail', 'imessage', 'whatsapp'], 412, '2026-12-01T12:00:00Z'),
+    entry('family', 'Family', 'group', ['imessage'], 1320, '2026-11-30T12:00:00Z'),
+    entry('jordan-bravo', 'Jordan Bravo', 'person', ['gmail', 'imessage'], 286, '2026-11-29T12:00:00Z'),
+    entry('casey-delta', 'Casey Delta', 'person', ['gmail', 'whatsapp'], 143, '2026-11-24T12:00:00Z'),
+  ];
+  window.fetch = async (input, init) => {
+    const url = new URL(String(input), location.origin);
+    if (url.pathname === '/api/people/logbook/entries') return json({ entries });
+    if (url.pathname === '/api/people/logbook/entry') {
+      const found = entries.find((e) => e.slug === url.searchParams.get('slug'));
+      const path = `${found.slug}/gmail/coffee.md`;
+      return json({ ...found, conversations: [{ path, channel: 'gmail', kind: 'thread', title: 'Coffee next week?',
+        messages: 2, first_at: found.last_at, last_at: found.last_at }] });
+    }
+    if (url.pathname === '/api/people/logbook/conversation') {
+      return json({ participants: null, messages: [
+        { at: '2026-11-20 09:12', sender: 'Jordan Bravo', text: 'Are you around next week?' },
+        { at: '2026-11-20 09:40', sender: 'me', text: 'Tuesday works. Lunch?' }] });
+    }
+    return window.__qaFetch(input, init);
+  };
+  return true;
+})()"""
+LOGBOOK_ROW = {"css": "[data-logbook-row='jordan-bravo']"}
+
+
+def logbook_open(app: App) -> None:
+    """Logbook in the side nav lists the saved logbooks; a row opens the reader on that person,
+    Back returns to the list with its search as it was, and Add opens a name search."""
+    try:
+        # From a page that reads no logbook, so no real read is in flight when the fake goes in.
+        app.go("/tasks", {"css": "main"}, PAGE)
+        app.js(FAKE_LOGBOOKS)
+        app.click({"css": "[data-nav=logbook]"})
+        app.wait_for(LOGBOOK_ROW, PAGE, "the saved logbooks list")
+        app.picture("logbook-list")
+        app.click({"css": "input[aria-label='Search logbooks']"})
+        app.type("jor")
+        app.wait_for("document.querySelectorAll('[data-logbook-row]').length === 1", CLICK, "the search narrows the list")
+        app.click(LOGBOOK_ROW)
+        app.wait_for({"css": "[data-logbook] .logbook-main", "text": "Tuesday works"}, PAGE, "the reader opens on the conversation")
+        app.picture("logbook-reader")
+        app.click({"css": "[data-back]"})
+        app.wait_for(LOGBOOK_ROW, CLICK, "Back returns to the list")
+        if app.value("input[aria-label='Search logbooks']") != "jor":
+            raise Failed("Back lost the list's search")
+        app.click({"text": "Add", "exact": True})
+        app.wait_for(
+            "document.activeElement?.getAttribute('aria-label') === 'Search people by name'",
+            CLICK,
+            "Add opens the name search, ready to type",
+        )
+        app.key("Escape")
+        app.wait_for("!document.querySelector('[role=dialog]')", CLICK, "Escape closes Add")
+    finally:
+        app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
 
 
 SCENARIOS = {
@@ -611,7 +740,9 @@ SCENARIOS = {
     "refresh-toggle": refresh_toggle,
     "accounts-refresh-prompt": accounts_refresh_prompt,
     "accounts-gmail-remove": accounts_gmail_remove,
+    "tasks-gmail-stale": tasks_gmail_stale,
     "chat-access-pill": chat_access_pill,
+    "logbook-open": logbook_open,
 }
 
 # Need the desktop bridge (chat runs only in the app): left out of a --browser run.

@@ -5,28 +5,48 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: "HAL Matex";
+  src: url("../assets/fonts/HALMatex-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Azeret Mono";
+  src: url("../assets/fonts/AzeretMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Azeret Mono";
+  src: url("../assets/fonts/AzeretMono-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
 @layer base {
   :root {
     color-scheme: dark;
     /* surfaces */
-    --background: #1a1614;
-    --card: #242120;
-    --surface-2: #2c2826;
-    --secondary: #2e2a28;
-    --accent: #3a2420;
-    --border: #3a3432;
-    --line: #2f2a28;
-    --line-strong: #4a433e;
-    --input: #4a433e;
+    --background: #000000;
+    --card: #0b0b0b;
+    --surface-2: #141414;
+    --secondary: #1a1a1a;
+    --accent: #1f1f1f;
+    --border: #2e2e2e;
+    --line: #242424;
+    --line-strong: #5f5f5f;
+    --input: #5f5f5f;
     /* ink */
-    --foreground: #f0eae2;
-    --muted: #9c8e84;
-    --faint: #857a70;
+    --foreground: #e9e9e5;
+    --muted: #878787;
+    --faint: #6b6b6b;
     /* brand */
-    --primary: #dd3d17;
-    --primary-action: #d33916;
-    --primary-hover: #c73312;
-    --primary-soft: rgba(221, 61, 23, 0.14);
+    --primary: #e9e9e5;
+    --primary-action: #e9e9e5;
+    --primary-hover: #ffffff;
+    --primary-soft: rgba(233, 233, 229, 0.12);
+    --primary-foreground: #000000;
     /* meaning */
     --ok: #4ade80;
     --ok-soft: rgba(34, 197, 94, 0.16);
@@ -42,9 +62,10 @@
     /* the side nav's background; its badges ring themselves with it */
     --sidebar-bg: color-mix(in srgb, var(--card) 55%, var(--background));
     --drawer-w: 440px;
-    --radius-s: 6px;
-    --radius-m: 10px;
-    --radius-l: 14px;
+    --radius-s: 0px;
+    --radius-m: 0px;
+    --radius-l: 0px;
+    --radius-full: 0px;
     --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
     --shadow-2: 0 12px 40px -12px rgba(0, 0, 0, 0.65);
     /* motion: short; ease-out in, ease-in out; transform, opacity and color only. The one
@@ -58,7 +79,9 @@
     --t-slow: 280ms;
     /* The loading shimmer's sweep: a loop, not a transition. */
     --t-shimmer: 1.3s;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --font-sans: "HAL Matex", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --font-mono: "Azeret Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    font-family: var(--font-sans);
     font-synthesis: none;
   }
   * {
@@ -307,6 +330,7 @@
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+  font-family: var(--font-mono);
 }
 
 /* The desktop app (desktop/src-tauri) on macOS draws the window buttons over the top-left
@@ -341,9 +365,15 @@ html[data-desktop="mac"] [data-collapsed="true"] [data-sidebar-brand] {
 .warmth-bar i {
   width: 5px;
   height: 10px;
-  border-radius: 1.5px;
+  border-radius: 0;
   background: var(--secondary);
 }
 .warmth-bar i.on {
   background: var(--primary);
+}
+
+/* Short uppercase labels (table headers, section keys) use the mono face, as the Powerset site's
+   navigation does. */
+.uppercase {
+  font-family: var(--font-mono);
 }

@@ -76,3 +76,16 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''web/src/pages/settings/ProviderKeys\.test\.tsx''']
 regexes = ['''sk-synthetic-9876''']
+
+[[allowlists]]
+description = "Public LinkedIn company slugs in canonical company mapping and tests"
+targetRules = ["linkedin-client-id", "linkedin-client-secret"]
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''packs/indexing/data/company/company_canonical\.jsonl''',
+  '''tests/test_company_canonical\.py''',
+]
+regexes = [
+  '''linkedin_company:[a-z0-9-]+''',
+]

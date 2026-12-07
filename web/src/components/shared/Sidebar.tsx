@@ -21,7 +21,7 @@ import {
   TasksIcon,
   TeamIcon,
 } from "./icons/nav"
-import { HiveIcon } from "./icons/actions"
+import { BookIcon, HiveIcon } from "./icons/actions"
 import { Building2, CircleUserRound } from "lucide-react"
 import { PowersetMark } from "./PowersetMark"
 import { useStoredSize } from "@/hooks/useStoredSize"
@@ -36,6 +36,7 @@ const ICONS: Record<PageKey, ComponentType<SVGProps<SVGSVGElement>>> = {
   agent: ChatIcon,
   searches: SearchesIcon,
   people: PeopleIcon,
+  logbook: BookIcon,
   companies: Building2,
   sets: HiveIcon,
   team: TeamIcon,
@@ -111,10 +112,10 @@ export function Sidebar() {
           aria-label="Powerset home"
           className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[var(--radius-s)]"
         >
-          <PowersetMark className="size-7 rounded-[7px] shadow-[var(--shadow-1)]" />
+          <PowersetMark className="size-7" />
           {!rail && (
-            <span className="min-w-0 flex-1 truncate text-[12px] font-extrabold tracking-[.14em] text-foreground">
-              POWER<span className="text-primary">SET</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-[11px] font-bold tracking-[.14em] text-foreground">
+              POWERSET
             </span>
           )}
         </NavLink>

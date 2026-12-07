@@ -13,6 +13,41 @@ ROOT = Path(__file__).resolve().parents[1]
 PRIMITIVE = ROOT / "packs/sales-nav/primitives/sales_nav_artifacts/sales_nav_artifacts.py"
 
 
+def load_primitive():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sales_nav_artifacts", PRIMITIVE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
+
+
+class CareerFactsTests(unittest.TestCase):
+    facts = staticmethod(load_primitive().career_facts)
+
+    def test_work_years_start_after_college_and_skip_internships(self) -> None:
+        experiences = [
+            {"title": "Fund Controller", "start_year": 2025, "is_current": True},
+            {"title": "Senior Fund Accountant", "start_year": 2021, "end_year": 2025},
+            {"title": "Summer Analyst", "start_year": 2020, "end_year": 2020},
+            {"title": "Cashier", "start_year": 2016, "end_year": 2018},
+        ]
+        education = [{"degree": "High School Diploma", "end_year": 2016}, {"degree": "Bachelor of Science", "end_year": 2020},
+                     {"degree": "MBA", "end_year": 2024}]
+        self.assertEqual(self.facts("Fund Controller", experiences, education, this_year=2026),
+                         {"role_start_year": 2025, "work_years": 5})
+
+    def test_current_role_is_the_one_matching_the_title(self) -> None:
+        experiences = [{"title": "Board Member", "start_year": 2026, "is_current": True},
+                       {"title": "Controller", "start_year": 2023, "is_current": True}]
+        self.assertEqual(self.facts("controller", experiences, [], this_year=2026)["role_start_year"], 2023)
+
+    def test_no_degree_falls_back_to_the_first_job_and_empty_profiles_stay_blank(self) -> None:
+        self.assertEqual(self.facts("Controller", [{"title": "Accountant", "start_year": 2010}], [], this_year=2026),
+                         {"role_start_year": None, "work_years": 16})
+        self.assertEqual(self.facts("Controller", [], [], this_year=2026),
+                         {"role_start_year": None, "work_years": None})
+
+
 class SalesNavArtifactsTests(unittest.TestCase):
     def run_json(self, args: list[str], *, cwd: Optional[Path] = None) -> dict:
         proc = subprocess.run(
@@ -24,6 +59,22 @@ class SalesNavArtifactsTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
         return json.loads(proc.stdout)
+
+    def test_a_birth_year_page_adds_age_and_keeps_the_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "run"
+            state_path = Path(self.run_json(["init", "--query", "controllers", "--set-id", "set-1", "--conversation-id", "conv-1",
+                                             "--out-dir", str(out_dir), "--run-id", "run-1"])["state"])
+            profile = {"member_id": 7, "name": "Sam Sample", "title": "Controller", "mutual_count": 3,
+                       "experiences": [{"title": "Controller", "start_year": 2024, "is_current": True}],
+                       "education": [{"degree": "BS", "end_year": 2015}]}
+            for name, leads in (("profile", [profile]), ("ages", [{"member_id": 7, "inferred_birth_year": 1993}])):
+                page = Path(td) / f"{name}.json"
+                page.write_text(json.dumps({"leads": leads}))
+                self.run_json(["ingest-page", "--state", str(state_path), "--response", str(page)])
+            row, = [json.loads(line) for line in (out_dir / "leads.jsonl").read_text().splitlines() if line.strip()]
+        self.assertEqual((row["name"], row["mutual_count"], row["role_start_year"], row["inferred_birth_year"]), ("Sam Sample", 3, 2024, 1993))
+        self.assertEqual(row["age"], __import__("datetime").datetime.now().year - 1993)
 
     def test_ingest_pagination_urls_export_and_lookup(self) -> None:
         with tempfile.TemporaryDirectory() as td:

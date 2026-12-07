@@ -38,10 +38,11 @@ WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 APP_HTML = Path(__file__).resolve().parent / "app.html"
 ASSET_PREFIX = "/app/assets/"
 # The paths the React router owns; the server answers each with the shell page.
-PAGE_PATHS = frozenset({"/", "/home", "/install", "/permission", "/people", "/people/logbook", "/companies", "/searches", "/searches/run", "/sets", "/accounts", "/tasks", "/agent", "/settings", "/team", "/onboarding", "/onboarding/signup", "/onboarding/codex", "/onboarding/linkedin", "/onboarding/setup", "/onboarding/sources", "/onboarding/import"})
+PAGE_PATHS = frozenset({"/", "/home", "/install", "/permission", "/people", "/people/logbook", "/logbook", "/logbook/read", "/companies", "/searches", "/searches/run", "/sets", "/accounts", "/tasks", "/agent", "/settings", "/team", "/onboarding", "/onboarding/signup", "/onboarding/codex", "/onboarding/linkedin", "/onboarding/setup", "/onboarding/sources", "/onboarding/import"})
 ASSETS = {
     "app.js": (WEB_DIST / "app.js", "text/javascript; charset=utf-8"),
     "app.css": (WEB_DIST / "app.css", "text/css; charset=utf-8"),
+    "HALMatex-Regular.woff2": (WEB_DIST / "HALMatex-Regular.woff2", "font/woff2"),
 }
 
 
