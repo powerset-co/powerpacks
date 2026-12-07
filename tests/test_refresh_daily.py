@@ -94,6 +94,19 @@ class RecordTests(unittest.TestCase):
         # Changing the time while on keeps when it was turned on.
         self.assertEqual(daily.write_settings(self.root, True, "08:00").enabled_at, saved.enabled_at)
 
+    def test_an_install_with_no_settings_is_turned_on_weekly_and_saved_settings_are_kept(self):
+        with patch.object(daily, "now", return_value=at("2026-12-09T10:00:00")):  # a Wednesday
+            daily.turn_on_by_default(self.root)
+        settings = daily.read_settings(self.root)
+        self.assertEqual((settings.enabled, settings.summary()), (True, "weekly on Monday at 9:00 AM"))
+        # The Monday before it was turned on is not a missed run; the next Monday is the first.
+        self.assertFalse(daily.due(at("2026-12-09T10:01:00"), settings, None))
+        self.assertTrue(daily.due(at("2026-12-14T09:00:00"), settings, None))
+        # Someone who turned it off, or chose another schedule, keeps that.
+        off = daily.write_settings(self.root, False, "07:00", "daily")
+        daily.turn_on_by_default(self.root)
+        self.assertEqual(daily.read_settings(self.root), off)
+
     def test_moving_to_another_day_does_not_count_its_past_slot_as_missed(self):
         daily.write_settings(self.root, True, "06:00")
         with patch.object(daily, "now", return_value=at("2026-11-04T09:00:00")):
