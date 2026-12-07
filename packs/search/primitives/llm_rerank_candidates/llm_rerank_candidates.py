@@ -896,7 +896,8 @@ def state_traits(state: dict[str, Any]) -> list[dict[str, str]]:
     generated = expand.get("traits") or []
     traits = []
     for t in generated:
-        if isinstance(t, dict) and t.get("value"):
+        # A hard trait is a filter every candidate already passed: nothing for the judge to score.
+        if isinstance(t, dict) and t.get("value") and t.get("hard") is not True:
             traits.append({
                 "value": t["value"],
                 "temporal": t.get("temporal", "all"),
