@@ -161,13 +161,21 @@ class CompanyCanonicalUnificationTests(unittest.TestCase):
         self.assertEqual(zurich_ascii["metro_areas"], zurich_acc["metro_areas"])
         self.assertTrue(zurich_ascii["metro_areas"])
 
+    def test_rapidapi_zero_company_id_is_no_id(self) -> None:
+        first = {"company_name": "Powertronix", "company_key": "rapidapi:0", "rapidapi_company_id": "0"}
+        second = {"company_name": "Freelance", "company_key": "rapidapi:0", "rapidapi_company_id": "0"}
+        self.assertTrue(company_canonical.canonical_company_key(first).startswith("name:"))
+        self.assertNotEqual(company_canonical.canonical_company_key(first), company_canonical.canonical_company_key(second))
+
+    def test_zero_company_id_does_not_hide_a_real_id(self) -> None:
+        exp = {"company_id": "0", "company_linkedin_url": "https://www.linkedin.com/company/1441", "company_name": "UnknownCo"}
+        self.assertNotEqual(company_canonical.canonical_company_key(exp), "name:unknownco")
+        self.assertEqual(
+            company_canonical.canonical_company_key(exp),
+            company_canonical.canonical_company_key({"company_id": "1441", "company_name": "UnknownCo"}),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
 
-
-def test_rapidapi_zero_company_id_is_no_id():
-    first = {"company_name": "Powertronix", "company_key": "rapidapi:0", "rapidapi_company_id": "0"}
-    second = {"company_name": "Freelance", "company_key": "rapidapi:0", "rapidapi_company_id": "0"}
-    assert company_canonical.canonical_company_key(first).startswith("name:")
-    assert company_canonical.canonical_company_key(second) != company_canonical.canonical_company_key(first)

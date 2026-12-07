@@ -36,7 +36,7 @@ from packs.indexing.lib.artifacts import _phrase_tokens as _stemmed_phrase_token
 from packs.indexing.lib.company_canonical import build_local_company_map, canonical_company_key
 from packs.indexing.lib.contracts import contract_attribute_names, load_search_contract
 from packs.indexing.lib.io import write_csv as _write_csv, write_jsonl as _write_jsonl
-from packs.ingestion.schemas.company_identity import extract_company_public_identifier
+from packs.ingestion.schemas.company_identity import clean_company_id, extract_company_public_identifier
 from packs.shared.csv_io import CsvIO
 
 try:  # pragma: no cover - exercised by direct script execution paths
@@ -359,14 +359,14 @@ def _ngrams(text: str, size: int = 3) -> list[str]:
 
 def _canonical_company_url(exp: dict[str, Any], company_key: str) -> str:
     url = _first(exp, ("company_linkedin_url", "linkedin_url", "company_url"))
-    if url:
+    if url and not url.rstrip("/").lower().endswith("linkedin.com/company/0"):
         return url
     if company_key.startswith("linkedin_company:"):
-        slug = company_key.split(":", 1)[1].strip()
+        slug = clean_company_id(company_key.split(":", 1)[1].strip())
         if slug:
             return f"https://www.linkedin.com/company/{slug}"
     elif company_key.startswith("rapidapi:"):
-        li_id = company_key.split(":", 1)[1].strip()
+        li_id = clean_company_id(company_key.split(":", 1)[1].strip())
         if li_id.isdigit():
             return f"https://www.linkedin.com/company/{li_id}"
     return ""

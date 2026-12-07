@@ -105,7 +105,7 @@ def extract_company_public_identifier(value: str) -> str:
     if not match:
         return ""
     slug = urllib.parse.unquote(match.group(1)).strip().strip("/").lower()
-    return slug
+    return clean_company_id(slug)
 
 
 def extract_rapidapi_company_id(exp_or_company: dict[str, Any]) -> str:
@@ -122,26 +122,32 @@ def extract_rapidapi_company_id(exp_or_company: dict[str, Any]) -> str:
         candidates.extend(company.get(field) for field in (*_RAPIDAPI_ID_FIELDS, "id"))
     for value in candidates:
         text = _clean_string(value)
-        if _is_company_id(text):
+        if clean_company_id(text):
             return text
     return ""
 
 
-def _is_company_id(text: str) -> bool:
-    # RapidAPI reports "0" for a company with no LinkedIn page: that is no id at all.
-    return bool(text) and text != "0" and not _is_harmonic_urn(text)
+def clean_company_id(value: Any) -> str:
+    """A LinkedIn company id or slug, or "" when there is none.
+
+    RapidAPI reports "0" for a company with no LinkedIn page: that is no id at all.
+    """
+    text = _clean_string(value)
+    if text.lower() in {"0", "none", "null"} or _is_harmonic_urn(text):
+        return ""
+    return text
 
 
 def _metadata_from_row(row: dict[str, Any]) -> dict[str, str]:
     rapidapi_id = ""
     for field in _LOOKUP_RAPIDAPI_ID_FIELDS:
         value = _clean_string(row.get(field))
-        if _is_company_id(value):
+        if clean_company_id(value):
             rapidapi_id = value
             break
 
     url = _first_string(row, _LINKEDIN_URL_FIELDS)
-    slug = _first_string(row, _SLUG_FIELDS).lower()
+    slug = clean_company_id(_first_string(row, _SLUG_FIELDS).lower())
     if url:
         slug = slug or extract_company_public_identifier(url)
     company_url = normalize_company_linkedin_url(url) if url else (f"https://www.linkedin.com/company/{slug}" if slug else "")
@@ -218,11 +224,11 @@ def _company_linkedin_url(exp_or_company: dict[str, Any]) -> str:
 
 
 def _company_slug(exp_or_company: dict[str, Any], company_url: str = "") -> str:
-    slug = _first_string(exp_or_company, _SLUG_FIELDS).lower()
+    slug = clean_company_id(_first_string(exp_or_company, _SLUG_FIELDS).lower())
     if slug:
         return slug
     for company in _nested_company_objects(exp_or_company):
-        slug = _first_string(company, _SLUG_FIELDS).lower()
+        slug = clean_company_id(_first_string(company, _SLUG_FIELDS).lower())
         if slug:
             return slug
     return extract_company_public_identifier(company_url)
@@ -280,11 +286,11 @@ def resolve_company_identity(
         if value and (not result.get(key) or key in {"company_name", "company_linkedin_url", "company_public_identifier"}):
             result[key] = value
 
-    slug = result.get("company_public_identifier", "")
-    rapidapi_id = result.get("rapidapi_company_id", "")
+    slug = result["company_public_identifier"] = clean_company_id(result.get("company_public_identifier"))
+    rapidapi_id = result["rapidapi_company_id"] = clean_company_id(result.get("rapidapi_company_id"))
     if slug:
         result["company_key"] = f"linkedin_company:{slug}"
-    elif rapidapi_id and not _is_harmonic_urn(rapidapi_id):
+    elif rapidapi_id:
         result["company_key"] = f"rapidapi:{rapidapi_id}"
     else:
         result["company_key"] = ""

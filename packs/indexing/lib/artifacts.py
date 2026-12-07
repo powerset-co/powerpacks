@@ -9,7 +9,7 @@ from typing import Any
 
 import snowballstemmer
 
-from packs.ingestion.schemas.company_identity import resolve_company_identity
+from packs.ingestion.schemas.company_identity import clean_company_id, resolve_company_identity
 from packs.ingestion.schemas.people_schema import parse_jsonish
 from packs.indexing.lib.identity import (
     canonical_person_key,
@@ -219,7 +219,7 @@ def _company_from_experience(exp: dict[str, Any], local_map: dict[str, str] | No
         "company_type": _first(exp, "company_type"),
         "confidence_score": _number_or_none(exp.get("confidence_score")) or 0.0,
         "allowed_operator_ids": [],
-        "rapidapi_company_id": identity.get("rapidapi_company_id") or _clean(exp.get("rapidapi_company_id")) or (((canonical_row.get("li_company_ids") or [""])[0]) if canonical_row else ""),
+        "rapidapi_company_id": identity.get("rapidapi_company_id") or clean_company_id(exp.get("rapidapi_company_id")) or (((canonical_row.get("li_company_ids") or [""])[0]) if canonical_row else ""),
         "company_public_identifier": canonical_slug or identity.get("company_public_identifier", ""),
         "company_key": canonical_key,
         "canonical_key": canonical_key,
