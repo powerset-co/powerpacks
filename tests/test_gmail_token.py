@@ -75,6 +75,17 @@ class GmailTokenTest(unittest.TestCase):
         with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("offline")):
             self.assertEqual(self.check().status, "transient_error")
 
+    def test_an_extra_projects_sign_in_is_read_from_its_own_token_folder(self):
+        folder = self.home / "tokens" / "quota" / "quota2"
+        folder.mkdir(parents=True)
+        (folder / "casey@example.com.json").write_text(json.dumps({
+            "access_token": "at", "refresh_token": "rt", "expiry": "2026-11-04T13:00:00Z",
+            "client_id": CLIENT["installed"]["client_id"]}))
+        self.assertEqual(gmail_token.check_token(self.home, "casey@example.com", quota_app="quota2", now=NOW).status,
+                         "healthy")
+        self.assertIsNone(gmail_token.check_token(self.home, "casey@example.com", quota_app="quota3", now=NOW))
+        self.assertIsNone(self.check())  # the account's own token is a different file
+
     def test_msgvault_answers_when_the_token_file_cannot(self):
         self.assertIsNone(self.check())  # no token file
         self.token(client_id="someone-else.apps.googleusercontent.com")

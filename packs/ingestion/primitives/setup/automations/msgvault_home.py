@@ -450,14 +450,15 @@ def pace_gmail_sync(home: Path) -> None:
         path.write_text(paced, encoding="utf-8")
 
 
-# Gmail counts a person's quota per Google project, so the first sync of a mailbox reads through
+# Gmail counts a person's quota per Google project, so a sync with much mail left reads through
 # extra projects, each at its own 95 messages a minute (measured 2026-11-19: 94, 187, 266 and 717 a
-# minute through 1, 2, 3 and 10 projects, no refusal). Daily syncs use the one main project.
-# A fresh Google account may own 12 projects: the main one and these 11. Setup makes them one after
-# another while the sync runs and stops when the sync ends or Google refuses another project.
+# minute through 1, 2, 3 and 10 projects, no refusal). A fresh Google account may own 12 projects:
+# the main one and these 11.
 GMAIL_QUOTA_APPS = tuple(f"quota{n}" for n in range(2, 13))
-# An extra project takes about two minutes to set up; a sync shorter than a few of those gains nothing.
-GMAIL_QUOTA_MIN_MESSAGES = 1000
+GMAIL_PROJECT_MESSAGES_A_MINUTE = 95
+# Another project is set up only while the mail left would take this long at the current pace:
+# setting one up takes about two minutes, so with less left it would barely get to work.
+GMAIL_QUOTA_WORTH_MINUTES = 10
 
 
 def msgvault_has_quota_apps() -> bool:

@@ -19,7 +19,7 @@ from unittest.mock import patch
 from packs.ingestion.primitives.accounts.accounts import SignedIn
 from packs.ingestion.primitives.discover.gmail.discover import GmailDiscovery
 from packs.ingestion.primitives.discover.linkedin.connections import LinkedInConnections
-from packs.ingestion.primitives.setup.automations import msgvault_home
+from packs.ingestion.primitives.setup.automations import gmail_token, msgvault_home
 from packs.ingestion.primitives.setup.automations.browser_flows import BrowserSetup, TestUsers
 from packs.ingestion.primitives.discover.messages.discover import MessagesDiscovery
 from packs.ingestion.primitives.discover.messages.extract_imessage import IMessageExtractor
@@ -34,7 +34,7 @@ from packs.powerset.primitives.install.status import InstallStatus
 from packs.powerset.primitives.install.steps import InstallStep
 from packs.powerset.primitives.install.tools import ImportTools
 from packs.powerset.primitives.install import workflow
-from packs.powerset.primitives.install.workflow import Source, SourceOnboarding
+from packs.powerset.primitives.install.workflow import GmailCount, Source, SourceOnboarding
 from packs.ingestion.schemas.message_contacts import CSV_HEADERS
 from packs.shared.csv_io import CsvIO
 
@@ -390,7 +390,7 @@ class SourceOnboardingTests(unittest.TestCase):
                                  gmail_emails=('casey@example.com',), sync_after=requested).run()
             init.assert_called_once_with(account_emails=['casey@example.com'], unsynced_emails=(), sync_after=requested, on_progress=ANY)
 
-    def test_a_first_gmail_sync_starts_at_once_and_names_extra_projects_a_refresh_does_not(self):
+    def test_every_gmail_sync_starts_at_once_and_names_the_extra_projects(self):
         home = self.root / 'msgvault'
         home.mkdir()
         config = msgvault_home.config_path(home)
@@ -402,54 +402,69 @@ class SourceOnboardingTests(unittest.TestCase):
 
         with patch.dict(os.environ, {'MSGVAULT_HOME': str(home)}), \
              patch.object(accounts, 'check_accounts_payload', return_value={'status': 'ok'}), \
-             patch.object(msgvault_home, 'msgvault_has_quota_apps', return_value=True), \
-             patch.object(workflow, 'count_messages', side_effect=[12000, 200]) as count, \
+             patch.object(msgvault_home, 'msgvault_has_quota_apps', side_effect=[True, True, False]), \
              patch.object(SourceOnboarding, '_gmail_quota_apps') as setup, \
              patch.object(GmailDiscovery, 'run', side_effect=discovery), \
              patch.object(GmailImport, 'run', lambda instance: setattr(instance, 'written', {'status': 'completed'})):
-            for first in (True, True, False):  # a large first sync, a small one, a refresh
+            for first, refresh in ((True, False), (False, True), (False, True)):  # a first sync, a refresh, an old msgvault
                 SourceOnboarding(self.root, sources=('gmail',), gmail_emails=('casey@example.com',),
-                                 sync_after='2023-01-01' if first else '', refresh=not first).run()
-        count.assert_called_with(home, 'casey@example.com', 'after:2023-01-01')
-        # Only the large first sync sets extra projects up, and it does not wait for them to start.
-        setup.assert_called_once()
-        self.assertIn('quota_apps = [' + ', '.join(f'"quota{n}"' for n in range(2, 13)) + ']', seen[0])
+                                 sync_after='2023-01-01' if first else '', refresh=refresh).run()
+        # The first sync and a refresh both start extra-project setup beside the sync, and the sync
+        # does not wait for it; a msgvault without quota apps names none.
+        self.assertEqual(setup.call_count, 2)
+        named = 'quota_apps = [' + ', '.join(f'"quota{n}"' for n in range(2, 13)) + ']'
+        self.assertIn(named, seen[0])
+        self.assertIn(named, seen[1])
         self.assertIn(f'[oauth.apps.quota2]\nclient_secrets = "{home / "client_secret_quota2.json"}"', seen[0])
-        self.assertIn('quota_apps = []', seen[1])
         self.assertIn('quota_apps = []', seen[2])
 
-    def test_extra_gmail_projects_are_set_up_until_the_sync_ends_or_one_does_not_finish(self):
+    def test_extra_gmail_projects_are_added_while_the_mail_left_needs_them(self):
         home = self.root / 'msgvault'
-        synced = threading.Event()
         ok = SimpleNamespace(run=Mock(return_value={'status': 'ok'}))
         onboarding = SourceOnboarding(self.root, sources=('gmail',), gmail_emails=('casey@example.com',))
+        # 2,500 messages left: one project would take 26 minutes, two 13, three 9. Ten is worth it.
+        count = GmailCount()
+        count.add('casey@example.com', 500, 3000)
 
-        def authorize(*args, **kwargs):
-            if args[2] == 'quota3':
-                synced.set()  # the sync ends while the second project is being signed in
-            return {'status': 'ok'}
+        def run(apps_working=(), ended=False):
+            # The sync is still running until setup first waits for more mail; then it ends.
+            synced = SimpleNamespace(is_set=lambda: ended, wait=lambda seconds: True)
 
-        with patch.object(BrowserSetup, 'from_args', return_value=ok) as created, \
-             patch.object(TestUsers, 'from_args', return_value=ok) as allowed, \
-             patch.object(workflow.oauth_browser, 'authorize_account', side_effect=authorize) as signed_in:
-            onboarding._gmail_quota_apps(home, synced, ['quota2', 'quota3', 'quota4'])
-        self.assertEqual([call.args[0].oauth_app for call in created.call_args_list], ['quota2', 'quota3'])
-        self.assertEqual(len({call.args[0].project for call in created.call_args_list}), 2)
-        self.assertEqual(allowed.call_count, 2)
+            def health(home, email, *, quota_app):
+                return gmail_token.TokenCheck('healthy') if quota_app in apps_working else None
+
+            with patch.object(gmail_token, 'check_token', side_effect=health) as checked, \
+                 patch.object(BrowserSetup, 'from_args', return_value=ok) as created, \
+                 patch.object(TestUsers, 'from_args', return_value=ok), \
+                 patch.object(workflow.oauth_browser, 'authorize_account', return_value={'status': 'ok'}) as signed_in:
+                onboarding._gmail_quota_apps(home, synced, count)
+            return [call.args[0].oauth_app for call in created.call_args_list], signed_in, checked.call_count
+
+        created, signed_in, _ = run()
+        self.assertEqual(created, ['quota2', 'quota3'])
         self.assertEqual([(call.args[2], call.kwargs['quota']) for call in signed_in.call_args_list],
                          [('quota2', True), ('quota3', True)])
+        # A project whose sign-in still works reads from the start, so one fewer is set up.
+        self.assertEqual(run(apps_working=('quota2',))[0], ['quota3'])
+        # A small sync, or one that has ended, sets nothing up and asks Google nothing.
+        count.add('casey@example.com', 2900, 3000)
+        self.assertEqual(run()[::2], ([], 0))
+        count.add('casey@example.com', 0, 30000)
+        self.assertEqual(run(ended=True)[0], [])
 
         # A project whose setup fails twice ends it: no later project is tried.
         failing = SimpleNamespace(run=Mock(return_value={'status': 'error'}))
-        with patch.object(BrowserSetup, 'from_args', return_value=failing) as created:
-            onboarding._gmail_quota_apps(home, threading.Event(), ['quota2', 'quota3'])
+        with patch.object(gmail_token, 'check_token', return_value=None), \
+             patch.object(BrowserSetup, 'from_args', return_value=failing) as created:
+            onboarding._gmail_quota_apps(home, threading.Event(), count)
         created.assert_called_once()
         self.assertEqual(failing.run.call_count, 2)
 
         # Google saying the account may own no more projects ends it at once, with no second try.
         full = SimpleNamespace(run=Mock(return_value={'status': 'error', 'project_limit': True}))
-        with patch.object(BrowserSetup, 'from_args', return_value=full) as created:
-            onboarding._gmail_quota_apps(home, threading.Event(), ['quota2', 'quota3'])
+        with patch.object(gmail_token, 'check_token', return_value=None), \
+             patch.object(BrowserSetup, 'from_args', return_value=full) as created:
+            onboarding._gmail_quota_apps(home, threading.Event(), count)
         created.assert_called_once()
         full.run.assert_called_once()
 
