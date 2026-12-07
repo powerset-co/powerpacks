@@ -62,10 +62,12 @@ def append_event(state_path: Path, event: dict[str, Any]) -> None:
 
 
 def intersect_ordered(left: list[str] | None, right: list[str]) -> list[str]:
-    if left is None:
-        return list(dict.fromkeys(right))
-    allowed = set(right)
-    return [pid for pid in left if pid in allowed]
+    root = str(Path(__file__).resolve().parents[4])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from packs.search.core.prefilter import intersect_candidate_ids
+
+    return intersect_candidate_ids(left, right)
 
 
 def and_filter(clauses: list[tuple]) -> tuple | None:

@@ -15,8 +15,14 @@ import re
 import sys
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Iterable, Sequence
 from uuid import UUID
+
+_ROOT = Path(__file__).resolve().parents[4]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))  # for packs.search.core
 
 K_RRF = 60
 # network-search-api's people TurboPufferHybridConfig banding values.
@@ -182,6 +188,8 @@ class LocalDuckDBSearchStore:
         self.db_path = str(db_path)
         self.read_only = read_only
         self.conn = duckdb.connect(self.db_path, read_only=read_only)
+        self._table_exists_cache: dict[str, bool] = {}
+        self._table_columns_cache: dict[str, dict[str, str]] = {}
 
     def fork(self) -> "LocalDuckDBSearchStore":
         """Return a store sharing this store's database instance via a cursor.
@@ -197,6 +205,8 @@ class LocalDuckDBSearchStore:
         clone.db_path = self.db_path
         clone.read_only = self.read_only
         clone.conn = self.conn.cursor()
+        clone._table_exists_cache = self._table_exists_cache if self.read_only else {}
+        clone._table_columns_cache = self._table_columns_cache if self.read_only else {}
         return clone
 
     def namespace(self, logical_name: str) -> LocalDuckDBNamespace:
@@ -213,11 +223,16 @@ class LocalDuckDBSearchStore:
         return table
 
     def _table_exists(self, table: str) -> bool:
+        if self.read_only and table in self._table_exists_cache:
+            return self._table_exists_cache[table]
         row = self.conn.execute(
             "select count(*) from information_schema.tables where table_schema in ('main', 'temp') and table_name = ?",
             [table],
         ).fetchone()
-        return bool(row and row[0])
+        exists = bool(row and row[0])
+        if self.read_only:
+            self._table_exists_cache[table] = exists
+        return exists
 
     def namespace_exists(self, logical_name: str) -> bool:
         table = self.NAMESPACE_TABLES.get(str(logical_name))
@@ -291,7 +306,12 @@ class LocalDuckDBSearchStore:
         return [self._normalize_row(dict(zip(columns, row))) for row in rows]
 
     def _table_columns(self, table: str) -> dict[str, str]:
-        return {str(row[1]): str(row[2]).upper() for row in self.conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if self.read_only and table in self._table_columns_cache:
+            return self._table_columns_cache[table]
+        cols = {str(row[1]): str(row[2]).upper() for row in self.conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if self.read_only and cols:
+            self._table_columns_cache[table] = cols
+        return cols
 
     def has_nonempty_vectors(self, logical_name: str, field: str = "vector") -> bool:
         table = self._table_for_namespace(logical_name)
@@ -649,8 +669,292 @@ class LocalDuckDBSearchStore:
             out["position_id"] = row.get("position_id")
         return out
 
-    def _filtered_rows(self, logical_name: str, filters: Any) -> list[dict[str, Any]]:
-        return self._filtered_rows_sql(logical_name, filters)
+    def _filtered_rows(self, logical_name: str, filters: Any, *, include_attributes: list[str] | None = None) -> list[dict[str, Any]]:
+        return self._filtered_rows_sql(logical_name, filters, include_attributes=include_attributes)
+
+    def _deep_context_signals(self) -> dict[str, dict[str, Any]]:
+        """Read optional worth/warmth/noise/deleted signals from sibling deep-context-v2.sqlite."""
+        import sqlite3
+
+        db_file = Path(self.db_path).resolve()
+        candidates = [
+            db_file.parent.parent / "deep-context" / "deep-context-v2.sqlite",
+            db_file.parent / "deep-context-v2.sqlite",
+        ]
+        dc_path = next((p for p in candidates if p.is_file()), None)
+        if dc_path is None:
+            return {}
+        signals: dict[str, dict[str, Any]] = {}
+        try:
+            conn = sqlite3.connect(f"file:{dc_path}?mode=ro", uri=True, timeout=2.0)
+        except Exception:
+            return {}
+        try:
+            cur = conn.cursor()
+            tables = {r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if "deleted_parents" in tables:
+                for (pid,) in cur.execute("SELECT parent_id FROM deleted_parents").fetchall():
+                    if pid:
+                        signals.setdefault(str(pid), {})["is_deleted"] = True
+            if "worth" in tables:
+                cols = {r[1] for r in cur.execute("PRAGMA table_info(worth)").fetchall()}
+                if {"parent_id", "verdict"} <= cols:
+                    order_col = "updated_at" if "updated_at" in cols else "rowid"
+                    for pid, verdict in cur.execute(f"SELECT parent_id, verdict FROM worth ORDER BY {order_col} ASC").fetchall():
+                        if pid and verdict:
+                            signals.setdefault(str(pid), {})["worth"] = str(verdict)
+            if "person_labels" in tables:
+                cols = {r[1] for r in cur.execute("PRAGMA table_info(person_labels)").fetchall()}
+                if {"parent_id", "labels_json"} <= cols:
+                    for pid, raw in cur.execute("SELECT parent_id, labels_json FROM person_labels").fetchall():
+                        if not pid or not raw:
+                            continue
+                        try:
+                            labels = json.loads(raw) if isinstance(raw, str) else raw
+                        except Exception:
+                            continue
+                        if not isinstance(labels, dict):
+                            continue
+                        entry = signals.setdefault(str(pid), {})
+                        for key in ("warmth", "notable", "owner_would_intro", "is_automated_sender", "is_transactional", "is_support_billing_or_landlord"):
+                            val = labels.get(key)
+                            if isinstance(val, dict):
+                                val = val.get("score", val.get("probability", val.get("value")))
+                            if val is not None:
+                                try:
+                                    entry[key] = float(val)
+                                except (TypeError, ValueError):
+                                    pass
+        except Exception:
+            return signals
+        finally:
+            conn.close()
+        return signals
+
+    def person_priors(self, person_ids: list[str] | None = None, mode: str = "balanced") -> dict[str, float]:
+        """Compute or read 100%-coverage 0..1 quality+network priors for local people."""
+        from packs.search.core.prior import compute_person_prior
+
+        target_ids = [str(pid) for pid in person_ids] if person_ids else None
+        if self._table_exists("local_person_priors"):
+            cols = self._table_columns("local_person_priors")
+            score_col = f"{mode}_prior" if f"{mode}_prior" in cols else ("prior_score" if "prior_score" in cols else None)
+            if score_col and "person_id" in cols:
+                try:
+                    if target_ids:
+                        placeholders = ", ".join("?" for _ in target_ids)
+                        rows = self.conn.execute(
+                            f"select cast(person_id as varchar), cast({self._quote_ident(score_col)} as double) "
+                            f"from local_person_priors where cast(person_id as varchar) in ({placeholders})",
+                            target_ids,
+                        ).fetchall()
+                    else:
+                        rows = self.conn.execute(
+                            f"select cast(person_id as varchar), cast({self._quote_ident(score_col)} as double) from local_person_priors"
+                        ).fetchall()
+                    return {str(r[0]): float(r[1]) for r in rows if r[0] is not None and r[1] is not None}
+                except Exception:
+                    pass
+
+        # Compute on-the-fly from local_person_profiles, local_people_positions,
+        # local_person_taste, local_company_taste, local_person_source_summary, and deep-context.
+        now = datetime.now(timezone.utc)
+        profile_map: dict[str, dict[str, Any]] = {}
+        profile_table = self._person_profile_table()
+        if profile_table:
+            pcols = self._table_columns(profile_table)
+            wanted = [c for c in [
+                "person_id", "base_id", "id", "linkedin_url", "public_profile_url",
+                "summary", "total_interactions", "last_interaction", "source_channels",
+                "linkedin_followers", "linkedin_connections", "x_twitter_followers",
+            ] if c in pcols]
+            if wanted:
+                id_col = "person_id" if "person_id" in pcols else ("base_id" if "base_id" in pcols else "id")
+                sel = ", ".join(self._quote_ident(c) for c in wanted)
+                if target_ids:
+                    placeholders = ", ".join("?" for _ in target_ids)
+                    sql = f"select {sel} from {self._quote_ident(profile_table)} where cast({self._quote_ident(id_col)} as varchar) in ({placeholders})"
+                    qrows = self.conn.execute(sql, target_ids).fetchall()
+                else:
+                    qrows = self.conn.execute(f"select {sel} from {self._quote_ident(profile_table)}").fetchall()
+                for raw in qrows:
+                    d = dict(zip(wanted, raw))
+                    pid = str(d.get("person_id") or d.get("base_id") or d.get("id") or "")
+                    if pid:
+                        profile_map[pid] = d
+
+        # Aggregate position-level career/company signals per base_id
+        pos_map: dict[str, dict[str, Any]] = {}
+        if self._table_exists("local_people_positions"):
+            rcols = self._table_columns("local_people_positions")
+            id_col = "base_id" if "base_id" in rcols else "person_id"
+            agg_parts = [f"cast({self._quote_ident(id_col)} as varchar) as pid", "count(*) as n_pos"]
+            if "total_years_experience" in rcols:
+                agg_parts.append("max(total_years_experience) as yoe")
+            if "company_funding_total" in rcols:
+                agg_parts.append("max(company_funding_total) as max_funding")
+            if "company_headcount" in rcols:
+                agg_parts.append("max(company_headcount) as max_headcount")
+            if "seniority_band" in rcols:
+                agg_parts.append("arg_max(seniority_band, case when is_current then 1 else 0 end) as seniority_band" if "is_current" in rcols else "max(seniority_band) as seniority_band")
+            if "company_stage" in rcols:
+                agg_parts.append("arg_max(company_stage, coalesce(company_funding_total, 0)) as company_stage" if "company_funding_total" in rcols else "max(company_stage) as company_stage")
+            if "company_domain" in rcols:
+                agg_parts.append("arg_max(company_domain, case when is_current then 1 else 0 end) as company_domain" if "is_current" in rcols else "max(company_domain) as company_domain")
+            sql = f"select {', '.join(agg_parts)} from local_people_positions"
+            params: list[Any] = []
+            if target_ids:
+                placeholders = ", ".join("?" for _ in target_ids)
+                sql += f" where cast({self._quote_ident(id_col)} as varchar) in ({placeholders})"
+                params = list(target_ids)
+            sql += f" group by cast({self._quote_ident(id_col)} as varchar)"
+            try:
+                qrows = self.conn.execute(sql, params).fetchall()
+                qcols = [d[0] for d in self.conn.description or []]
+                for raw in qrows:
+                    d = dict(zip(qcols, raw))
+                    if d.get("pid"):
+                        pos_map[str(d["pid"])] = d
+            except Exception:
+                pass
+
+        # Taste scores by normalized LinkedIn URL / company domain
+        person_taste: dict[str, dict[str, float]] = {}
+        if self._table_exists("local_person_taste"):
+            try:
+                for url, smode, score in self.conn.execute(
+                    "select lower(trim(linkedin_url)), lower(trim(scoring_mode)), max(score) "
+                    "from local_person_taste where linkedin_url is not null and score is not null group by 1, 2"
+                ).fetchall():
+                    if url and score is not None:
+                        person_taste.setdefault(str(url).rstrip("/"), {})[str(smode or "employee")] = float(score)
+            except Exception:
+                pass
+
+        company_taste: dict[str, float] = {}
+        if self._table_exists("local_company_taste"):
+            try:
+                for dom, overall in self.conn.execute(
+                    "select lower(trim(website_domain)), max(overall) "
+                    "from local_company_taste where website_domain is not null and overall is not null group by 1"
+                ).fetchall():
+                    if dom and overall is not None:
+                        company_taste[str(dom)] = float(overall)
+            except Exception:
+                pass
+
+        # Reciprocity from local_person_source_summary
+        recip_map: dict[str, tuple[int, int]] = {}
+        if self._table_exists("local_person_source_summary"):
+            scols = self._table_columns("local_person_source_summary")
+            if {"person_id", "total_sent", "total_received"} <= set(scols):
+                try:
+                    for pid, sent, recv in self.conn.execute(
+                        "select cast(person_id as varchar), sum(coalesce(total_sent, 0)), sum(coalesce(total_received, 0)) "
+                        "from local_person_source_summary group by 1"
+                    ).fetchall():
+                        if pid:
+                            recip_map[str(pid)] = (int(sent or 0), int(recv or 0))
+                except Exception:
+                    pass
+
+        dc_signals = self._deep_context_signals()
+        all_ids = set(target_ids) if target_ids is not None else (set(profile_map) | set(pos_map))
+        priors: dict[str, float] = {}
+        for pid in all_ids:
+            prof = profile_map.get(pid, {})
+            pos = pos_map.get(pid, {})
+            dc = dc_signals.get(pid, {})
+
+            li_url = str(prof.get("public_profile_url") or prof.get("linkedin_url") or "").strip().lower().rstrip("/")
+            t_scores = person_taste.get(li_url, {})
+            dom = str(pos.get("company_domain") or "").strip().lower()
+            comp_t = company_taste.get(dom) if dom else None
+
+            days_since: float | None = None
+            last_int = prof.get("last_interaction")
+            if last_int:
+                try:
+                    dt = datetime.fromisoformat(str(last_int).replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    days_since = max(0.0, (now - dt).total_seconds() / 86400.0)
+                except Exception:
+                    days_since = None
+
+            channels = prof.get("source_channels")
+            channel_count = len(channels) if isinstance(channels, (list, tuple, set)) else 0
+            sent, recv = recip_map.get(pid, (None, None))
+
+            res = compute_person_prior(
+                employee_taste=t_scores.get("employee"),
+                founder_taste=t_scores.get("founder"),
+                company_taste=comp_t,
+                seniority_band=pos.get("seniority_band"),
+                years_of_experience=pos.get("yoe"),
+                company_funding_total=pos.get("max_funding"),
+                company_headcount=pos.get("max_headcount"),
+                company_stage=pos.get("company_stage"),
+                linkedin_followers=prof.get("linkedin_followers"),
+                linkedin_connections=prof.get("linkedin_connections"),
+                x_twitter_followers=prof.get("x_twitter_followers"),
+                has_positions=bool(pos.get("n_pos", 0) > 0),
+                has_summary=bool(str(prof.get("summary") or "").strip()),
+                warmth=dc.get("warmth"),
+                total_interactions=prof.get("total_interactions"),
+                days_since_last_interaction=days_since,
+                channel_count=channel_count,
+                sent_count=sent,
+                received_count=recv,
+                worth=dc.get("worth"),
+                notable=dc.get("notable"),
+                owner_would_intro=dc.get("owner_would_intro"),
+                is_deleted=bool(dc.get("is_deleted", False)),
+                is_automated_sender=dc.get("is_automated_sender"),
+                is_transactional=dc.get("is_transactional"),
+                is_support_billing=dc.get("is_support_billing_or_landlord"),
+                mode=mode,
+            )
+            priors[pid] = float(res["prior_score"])
+        return priors
+
+    def filter_only_people_rows(
+        self,
+        filters: Any,
+        include_attributes: list[str],
+        max_results: int = 0,
+        mode: str = "balanced",
+    ) -> list[dict[str, Any]]:
+        """Filter-only people retrieval deduplicated at person grain, ordered by prior_score DESC."""
+        rows = self._filtered_rows_sql(
+            "people",
+            filters,
+            limit=0,
+            order_by_id=True,
+            include_attributes=list(dict.fromkeys([*include_attributes, "base_id", "person_id", "is_current"])),
+        )
+        if not rows:
+            return []
+        # Deduplicate to one representative row per person (preferring is_current=True)
+        best_by_person: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            pid = str(row.get("base_id") or row.get("person_id") or self._base_person_id(self._row_id(row)))
+            existing = best_by_person.get(pid)
+            if existing is None or (bool(row.get("is_current")) and not bool(existing.get("is_current"))):
+                best_by_person[pid] = row
+
+        person_ids = list(best_by_person.keys())
+        priors = self.person_priors(person_ids, mode=mode)
+        ordered_pids = sorted(person_ids, key=lambda pid: (-priors.get(pid, 0.25), pid))
+        if max_results and max_results > 0:
+            ordered_pids = ordered_pids[:max_results]
+        out: list[dict[str, Any]] = []
+        for pid in ordered_pids:
+            projected = self._project_dict(best_by_person[pid], include_attributes)
+            projected["score"] = float(priors.get(pid, 0.25))
+            projected["prior_score"] = float(priors.get(pid, 0.25))
+            out.append(projected)
+        return out
 
     def filter_only_rows_for_namespace(
         self,
@@ -757,11 +1061,38 @@ class LocalDuckDBSearchStore:
             return tokens
         return TOKEN_RE.findall(str(value).lower())
 
+    def _phrase_doc_tokens(self, value: Any) -> list[str]:
+        """Extract phrase tokens, auto-stemming legacy unstemmed raw strings on disk."""
+        raw_tokens = self._tokens_for_value(value)
+        if not raw_tokens:
+            return []
+        out = list(raw_tokens)
+        # Legacy local DuckDB builds stored raw title/company strings like
+        # ['director of engineering, games platform', 'netflix'] or ['engineer', 'stripe']
+        # (<= 4 items). Derive stemmed 1..4-grams on the fly so existing local indexes
+        # get phrase_tokens recall immediately without requiring a full rebuild.
+        if len(raw_tokens) <= 4:
+            extra: list[str] = []
+            for tok in raw_tokens:
+                words = TOKEN_RE.findall(tok.lower())
+                if not words:
+                    continue
+                stems = self._stem_words(words)
+                for size in range(1, min(5, len(stems) + 1)):
+                    for idx in range(len(stems) - size + 1):
+                        extra.append(" ".join(stems[idx : idx + size]))
+            if extra:
+                out = list(dict.fromkeys([*out, *extra]))
+        return out
+
     def _bm25_rank(self, rows: list[dict[str, Any]], field: str, query: Any) -> list[tuple[dict[str, Any], float]]:
         query_tokens = self._tokens_for_value(query)
         if not query_tokens or not rows:
             return []
-        docs = [self._tokens_for_value(self._field_value(row, field)) for row in rows]
+        if field == "phrase_tokens":
+            docs = [self._phrase_doc_tokens(self._field_value(row, field)) for row in rows]
+        else:
+            docs = [self._tokens_for_value(self._field_value(row, field)) for row in rows]
         avgdl = sum(len(doc) for doc in docs) / max(1, len(docs))
         df: Counter[str] = Counter()
         for doc in docs:
@@ -834,6 +1165,8 @@ class LocalDuckDBSearchStore:
         field: str,
         query_vector: Any,
         top_k: int,
+        *,
+        include_attributes: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         query = self._vector_values(query_vector)
         if not query:
@@ -852,20 +1185,27 @@ class LocalDuckDBSearchStore:
         )
         vector_column = self._quote_ident(sql_field)
         order_column = self._row_id_order_sql(columns)
+        # Never materialize the 1536-float vector column back into Python when
+        # projecting results — compute cosine in DuckDB C++ and project narrow attrs.
+        if include_attributes is not None:
+            out_projection = self._projection_sql(columns, include_attributes)
+        else:
+            non_vec_cols = [c for c in columns if c != sql_field]
+            out_projection = ", ".join(self._quote_ident(c) for c in non_vec_cols) if non_vec_cols else "*"
         sql = f"""
             with filtered as (
-                select _pp_role.*
+                select {out_projection}, {vector_column}
                 from {self._quote_ident(table)} as _pp_role
                 where {where_sql}
             ), scored as (
                 select
-                    *,
+                    {out_projection},
                     list_cosine_similarity({vector_column}, ?::DOUBLE[]) as score
                 from filtered
                 where {vector_column} is not null
                   and len({vector_column}) = ?
             )
-            select *
+            select {out_projection}, score
             from scored
             where score > 0.0
             order by score desc, {order_column}
@@ -920,7 +1260,7 @@ class LocalDuckDBSearchStore:
     def title_clusters_for_filters(self, filters: Any, *, role_ids: list[str], max_titles: int = 10000) -> list[dict[str, Any]]:
         role_filter = ("role_ids", "ContainsAny", role_ids)
         filters = ("And", [filters, role_filter]) if filters else role_filter
-        rows = self._filtered_rows_sql("people", filters, limit=max_titles)
+        rows = self._filtered_rows_sql("people", filters, limit=max_titles, include_attributes=["position_title"])
         clusters: dict[str, Counter[str]] = {}
         for row in rows:
             title = str(row.get("position_title") or "").strip()
@@ -1038,15 +1378,15 @@ class LocalDuckDBSearchStore:
             raise LocalDuckDBError("local semantic role search requires query_embedding")
         has_regex_patterns = self._uses_regex_patterns(payload)
         if not semantic_query and not payload.get("bm25_queries") and query_embedding is None and not has_regex_patterns:
-            rows = sorted(self._filtered_rows("people", filters), key=lambda row: self._row_id(row))
-            if top_k and top_k > 0:
-                rows = rows[:top_k]
-            return [self._role_output_row(row, include_attributes, 1.0, "filter_only") for row in rows]
+            rows = self.filter_only_people_rows(filters, include_attributes, max_results=top_k)
+            return [self._role_output_row(row, include_attributes, float(row.get("score") or 1.0), "filter_only") for row in rows]
 
         bm25_queries = [str(query) for query in payload.get("bm25_queries") or [] if str(query).strip()]
         result_lists: list[list[dict[str, Any]]] = []
         weights: list[float] = []
 
+        # Narrow projection: never pull 1536-float vector arrays into Python for BM25/regex!
+        search_attrs = list(dict.fromkeys([*include_attributes, "phrase_tokens", "word_tokens", "position_title"]))
         phrase_tokens: list[str] = []
         word_tokens: list[str] = []
         for query in bm25_queries:
@@ -1059,17 +1399,26 @@ class LocalDuckDBSearchStore:
         ]:
             if tokens:
                 if candidates is None:
-                    candidates = self._filtered_rows("people", filters)
+                    candidates = self._filtered_rows("people", filters, include_attributes=search_attrs)
                 result_lists.append([row for row, _score in self._bm25_rank(candidates, field, tokens)[:top_k]])
                 weights.append(weight)
 
         if query_embedding is not None:
-            result_lists.append(self._vector_rank_sql("people", filters, "vector", query_embedding, top_k))
+            result_lists.append(
+                self._vector_rank_sql(
+                    "people",
+                    filters,
+                    "vector",
+                    query_embedding,
+                    top_k,
+                    include_attributes=list(dict.fromkeys([*include_attributes, "position_title"])),
+                )
+            )
             weights.append(0.6)
 
         if has_regex_patterns:
             if candidates is None:
-                candidates = self._filtered_rows("people", filters)
+                candidates = self._filtered_rows("people", filters, include_attributes=search_attrs)
             regex_ranked = self._regex_match_rank(
                 candidates,
                 core_patterns=payload.get("role_core_patterns"),
@@ -1081,10 +1430,8 @@ class LocalDuckDBSearchStore:
                 weights.append(0.5)
 
         if not result_lists:
-            rows = sorted(self._filtered_rows("people", filters), key=lambda row: self._row_id(row))
-            if top_k and top_k > 0:
-                rows = rows[:top_k]
-            return [self._role_output_row(row, include_attributes, 1.0, "filter_only") for row in rows]
+            rows = self.filter_only_people_rows(filters, include_attributes, max_results=top_k)
+            return [self._role_output_row(row, include_attributes, float(row.get("score") or 1.0), "filter_only") for row in rows]
 
         by_id = {self._row_id(row): row for rows in result_lists for row in rows}
         fused = self._rrf(result_lists, weights) if result_lists else []
@@ -1116,28 +1463,59 @@ class LocalDuckDBSearchStore:
     ) -> list[dict[str, Any]]:
         if not self.namespace_exists("summaries"):
             return []
-        rows = self._filtered_rows("summaries", None)
+        table = self._table_for_namespace("summaries")
+        columns = self._table_columns(table)
+        id_col = "base_id" if "base_id" in columns else ("person_id" if "person_id" in columns else "id")
+
+        # Push eligibility & tech_skills filters directly into DuckDB SQL so we
+        # never pull the entire local_summaries table (or its vectors) into Python.
+        summary_filter_parts: list[Any] = []
         if people_filters is not None:
-            eligible = {
+            eligible = list(dict.fromkeys(
                 str(row.get("base_id") or row.get("person_id"))
                 for row in self._filtered_rows_sql("people", people_filters, include_attributes=["base_id", "person_id"])
                 if row.get("base_id") or row.get("person_id")
-            }
+            ))
             if not eligible:
                 return []
-            rows = [row for row in rows if str(row.get("base_id") or row.get("person_id") or row.get("id")) in eligible]
-        if payload.get("tech_skills"):
-            wanted = {str(value).lower() for value in payload.get("tech_skills") or []}
-            rows = [row for row in rows if wanted & {str(value).lower() for value in self._value_list(row.get("tech_skills"))}]
-        if not rows:
+            summary_filter_parts.append((id_col, "In", eligible))
+        if payload.get("tech_skills") and "tech_skills" in columns:
+            summary_filter_parts.append(("tech_skills", "ContainsAny", list(payload.get("tech_skills") or [])))
+
+        if not summary_filter_parts:
+            summary_filters = None
+        elif len(summary_filter_parts) == 1:
+            summary_filters = summary_filter_parts[0]
+        else:
+            summary_filters = ("And", summary_filter_parts)
+
+        bm25_field = self._best_text_field(table, ["summary_tokens", "word_tokens", "doc2query", "summary"])
+        bm25_queries = [str(query) for query in payload.get("bm25_queries") or [] if str(query).strip()]
+        # Bare raw-query fallback ONLY when explicitly enabled AND no hard filters are active
+        if (
+            not bm25_queries
+            and not payload.get("semantic_query")
+            and payload.get("allow_bare_query_summary")
+            and people_filters is None
+            and str(payload.get("query") or "").strip()
+        ):
+            bm25_queries = [str(payload["query"]).strip()]
+
+        summary_attrs = list(dict.fromkeys([
+            *include_attributes,
+            "summary",
+            "headline",
+            "doc2query_text",
+            *([bm25_field] if bm25_field else []),
+        ]))
+        need_python_rows = bool((bm25_field and bm25_queries) or self._uses_regex_patterns(payload))
+        rows = self._filtered_rows("summaries", summary_filters, include_attributes=summary_attrs) if need_python_rows else []
+        if need_python_rows and not rows and payload.get("query_embedding") is None:
             return []
 
         result_lists: list[list[dict[str, Any]]] = []
         weights: list[float] = []
-        table = self._table_for_namespace("summaries")
-        bm25_field = self._best_text_field(table, ["summary_tokens", "word_tokens", "doc2query", "summary"])
-        bm25_queries = [str(query) for query in payload.get("bm25_queries") or [] if str(query).strip()]
-        if bm25_field and bm25_queries:
+        if bm25_field and bm25_queries and rows:
             tokens: list[str] = []
             for query in bm25_queries:
                 tokens.extend(self._word_query_tokens(query))
@@ -1145,12 +1523,19 @@ class LocalDuckDBSearchStore:
             if ranked:
                 result_lists.append(ranked)
                 weights.append(1.0)
-        if payload.get("query_embedding") is not None and "vector" in self._table_columns(table):
-            ranked = [row for row, _score in self._vector_rank(rows, "vector", payload.get("query_embedding"))[:top_k]]
+        if payload.get("query_embedding") is not None and "vector" in columns:
+            ranked = self._vector_rank_sql(
+                "summaries",
+                summary_filters,
+                "vector",
+                payload.get("query_embedding"),
+                top_k,
+                include_attributes=list(dict.fromkeys([*include_attributes, "summary", "headline", "doc2query_text"])),
+            )
             if ranked:
                 result_lists.append(ranked)
                 weights.append(0.6)
-        if self._uses_regex_patterns(payload):
+        if self._uses_regex_patterns(payload) and rows:
             regex_ranked = self._regex_match_rank(
                 rows,
                 core_patterns=payload.get("role_core_patterns"),
@@ -1192,15 +1577,20 @@ class LocalDuckDBSearchStore:
     def company_signal_company_ids(self, payload: dict[str, Any], top_k: int) -> list[str]:
         if not self.namespace_exists("company_signals"):
             return []
-        rows = self._filtered_rows("company_signals", None)
-        if not rows:
-            return []
         table = self._table_for_namespace("company_signals")
         bm25_field = self._best_text_field(table, ["signal_tokens", "signals_tokens", "summary_tokens", "word_tokens", "signals_text", "summary", "doc2query_text"])
         bm25_queries = [str(query) for query in payload.get("bm25_queries") or [] if str(query).strip()]
+        sig_attrs = list(dict.fromkeys([
+            "company_id", "company_urn", "signals_text", "summary", "doc2query_text",
+            *([bm25_field] if bm25_field else []),
+        ]))
+        need_rows = bool((bm25_field and bm25_queries) or self._uses_regex_patterns(payload))
+        rows = self._filtered_rows("company_signals", None, include_attributes=sig_attrs) if need_rows else []
+        if need_rows and not rows and payload.get("query_embedding") is None:
+            return []
         result_lists: list[list[dict[str, Any]]] = []
         weights: list[float] = []
-        if bm25_field and bm25_queries:
+        if bm25_field and bm25_queries and rows:
             tokens: list[str] = []
             for query in bm25_queries:
                 tokens.extend(self._word_query_tokens(query))
@@ -1209,11 +1599,18 @@ class LocalDuckDBSearchStore:
                 result_lists.append(ranked)
                 weights.append(1.0)
         if payload.get("query_embedding") is not None and "vector" in self._table_columns(table):
-            ranked = self._vector_rank_sql("company_signals", None, "vector", payload.get("query_embedding"), top_k)
+            ranked = self._vector_rank_sql(
+                "company_signals",
+                None,
+                "vector",
+                payload.get("query_embedding"),
+                top_k,
+                include_attributes=["company_id", "company_urn"],
+            )
             if ranked:
                 result_lists.append(ranked)
                 weights.append(0.6)
-        if self._uses_regex_patterns(payload):
+        if self._uses_regex_patterns(payload) and rows:
             regex_ranked = self._regex_match_rank(
                 rows,
                 core_patterns=payload.get("role_core_patterns"),
@@ -1242,7 +1639,11 @@ class LocalDuckDBSearchStore:
         top_k: int,
         include_attributes: list[str],
     ) -> list[dict[str, Any]]:
-        candidates = self._filtered_rows("people", filters)
+        candidates = self._filtered_rows(
+            "people",
+            filters,
+            include_attributes=list(dict.fromkeys([*include_attributes, "phrase_tokens", "word_tokens", "position_title"])),
+        )
         result_lists: list[list[dict[str, Any]]] = []
         query_indexes: dict[str, list[int]] = {}
         for query_index, query in enumerate(queries):

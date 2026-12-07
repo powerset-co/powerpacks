@@ -1,5 +1,33 @@
 # Changelog
 
+## [3.72.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.71.0...powerpacks-v3.72.0) (2026-12-07)
+
+
+### Features
+
+* **indexing:** deterministic offline company canonicalization, checked-in company_canonical.jsonl, and accent-folded locations ([#1287](https://github.com/powerset-co/powerpacks/issues/1287)) ([87b21d1](https://github.com/powerset-co/powerpacks/commit/87b21d1836490aa90e789e6e2dbea6566d1f6f71))
+* sales nav search can load a full roster and filter by time in role ([#1279](https://github.com/powerset-co/powerpacks/issues/1279)) ([a24a6a3](https://github.com/powerset-co/powerpacks/commit/a24a6a35d301a4407b885449b2b740d5d9b6b7d9))
+
+
+### Bug Fixes
+
+* realize fills warmth for the cloud sync; the scheduled refresh is on by default, weekly ([#1292](https://github.com/powerset-co/powerpacks/issues/1292)) ([7672e76](https://github.com/powerset-co/powerpacks/commit/7672e760fbe7514f4e54cffbfdeba9d48d6f2859))
+
+## [3.71.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.70.0...powerpacks-v3.71.0) (2026-12-06)
+
+
+### Features
+
+* **design:** rebrand the app to the Powerset site's style ([#1284](https://github.com/powerset-co/powerpacks/issues/1284)) ([70e8a24](https://github.com/powerset-co/powerpacks/commit/70e8a242b0637a5a44f221c903320c31e5fbe61f))
+* **search:** expand shared search-core and fix local DuckDB recall, speed, and prior ordering ([#1285](https://github.com/powerset-co/powerpacks/issues/1285)) ([2d6e286](https://github.com/powerset-co/powerpacks/commit/2d6e2864e898521251b0afc744d8aa8a7ac77313))
+* **search:** shared search core package; local role search gets cloud's uncapped title fetch ([#1282](https://github.com/powerset-co/powerpacks/issues/1282)) ([c3d5665](https://github.com/powerset-co/powerpacks/commit/c3d56659ae4b7e5ba52d06c22e964282052cff02))
+* **search:** unified retrieval orchestrator (search-core 0.3.0) + local DuckDB fixes ([#1286](https://github.com/powerset-co/powerpacks/issues/1286)) ([df76175](https://github.com/powerset-co/powerpacks/commit/df76175290b27fe12ccf578962beb15d60849304))
+
+
+### Bug Fixes
+
+* **tasks:** stale Gmail sign-in block; a refresh with Messages unreadable no longer fails ([#1280](https://github.com/powerset-co/powerpacks/issues/1280)) ([903a28d](https://github.com/powerset-co/powerpacks/commit/903a28d466558767a9f29391b2e18400286e00a1))
+
 ## [3.70.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.69.2...powerpacks-v3.70.0) (2026-12-03)
 
 

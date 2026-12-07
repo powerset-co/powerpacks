@@ -18,6 +18,10 @@ export default {
         xl: ["20px", "26px"],
         "2xl": ["20px", "26px"],
       },
+      fontFamily: {
+        sans: "var(--font-sans)",
+        mono: "var(--font-mono)",
+      },
       colors: {
         background: "var(--background)",
         foreground: "var(--foreground)",
@@ -28,7 +32,7 @@ export default {
         popover: { DEFAULT: "var(--card)", foreground: "var(--foreground)" },
         primary: {
           DEFAULT: "var(--primary)",
-          foreground: "white",
+          foreground: "var(--primary-foreground)",
           action: "var(--primary-action)",
           hover: "var(--primary-hover)",
           soft: "var(--primary-soft)",
@@ -46,7 +50,12 @@ export default {
         info: { DEFAULT: "var(--info)", soft: "var(--info-soft)" },
         error: "var(--error)",
       },
+      // The Powerset site is square: every radius token is 0, pills and avatars included.
       borderRadius: {
+        DEFAULT: "var(--radius-s)",
+        xl: "var(--radius-l)",
+        "2xl": "var(--radius-l)",
+        full: "var(--radius-full)",
         sm: "var(--radius-s)",
         md: "var(--radius-m)",
         lg: "var(--radius-l)",

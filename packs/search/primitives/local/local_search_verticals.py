@@ -25,6 +25,8 @@ async def summary_search_rows(
         return []
     local_payload = dict(payload)
     semantic_query = str(payload.get("semantic_query") or "").strip()
+    if not semantic_query and filters is None and payload.get("allow_bare_query_summary"):
+        semantic_query = str(payload.get("query") or "").strip()
     if semantic_query and local_payload.get("query_embedding") is None and local_namespace_has_vectors("summaries"):
         local_payload["query_embedding"] = await embedding(semantic_query)
     return await asyncio.to_thread(

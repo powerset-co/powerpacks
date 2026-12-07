@@ -11,7 +11,7 @@ interface CompanyLogoProps {
 }
 
 const SIZE_CLASS = {
-  14: "size-[14px] rounded-[4px]",
+  14: "size-[14px] rounded-none",
   24: "size-6 rounded-md",
 } as const
 

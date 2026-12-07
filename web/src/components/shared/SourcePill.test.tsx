@@ -8,14 +8,15 @@ afterEach(cleanup)
 
 describe("SourcePill", () => {
   it.each([
-    ["gmail", "text-[#4ade80]", "Gmail"],
-    ["imessage", "text-[#34d399]", "iMessage"],
-    ["whatsapp", "text-[#25d366]", "WhatsApp"],
-    ["linkedin", "text-[#60a5fa]", "LinkedIn"],
-  ] as const)("draws %s in its colour with a titled icon", (channel, colour, title) => {
+    ["gmail", "Gmail"],
+    ["imessage", "iMessage"],
+    ["whatsapp", "WhatsApp"],
+    ["linkedin", "LinkedIn"],
+  ] as const)("draws %s as a grey titled icon with no box", (channel, title) => {
     const { container } = render(<SourcePill channel={channel} />)
     const pill = container.querySelector(`[data-c="${channel}"]`)
-    expect(pill?.className).toContain(colour)
+    expect(pill?.className).toContain("text-muted-foreground")
+    expect(pill?.className).not.toContain("border")
     expect(pill?.getAttribute("title")).toBe(title)
     expect(pill?.querySelector("svg")?.getAttribute("aria-label")).toBe(title)
   })

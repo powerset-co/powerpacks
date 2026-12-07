@@ -33,6 +33,7 @@
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  font-family: var(--font-mono);
 }
 
 /* A compact run: the People rail's hover and active fill; the keyboard highlight is a bar. */
@@ -58,7 +59,7 @@
   top: 8px;
   bottom: 8px;
   width: 2px;
-  border-radius: 2px;
+  border-radius: 0;
   background: var(--primary);
   transform: scaleY(0);
   transition: transform var(--t-fast) var(--ease-out);
