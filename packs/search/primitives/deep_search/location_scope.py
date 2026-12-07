@@ -1,9 +1,11 @@
-"""Canonical location filters and readable query labels."""
+"""Canonical location filters and readable query labels.
+
+Delegates all folding, alias resolution, state expansion, metro vocabulary, and
+region/continent lists to the single source of truth in
+``packs.search.core.location``.
+"""
 from __future__ import annotations
 
-import csv
-import json
-import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -12,94 +14,23 @@ ROOT = Path(__file__).resolve().parents[4]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from packs.indexing.lib.location_normalization import (  # noqa: E402
-    AUSTRALIA_STATE_ABBREV_TO_FULL,
-    CANADA_PROVINCE_ABBREV_TO_FULL,
-    COUNTRY_MACRO_REGION_FILE,
-    LOCATION_MAPPING_FILE,
-    US_STATE_ABBREV_TO_FULL,
+from packs.search.core.location import (  # noqa: E402
+    CANONICAL_MACRO_REGIONS,
+    STATE_MAPS_BY_COUNTRY,
+    continent_countries,
+    fold_location,
     get_macro_region,
+    latin_america_countries,
+    metro_vocabulary,
     normalize_country,
-    normalize_location_fields,
+    resolve_city_alias,
     unambiguous_metro_areas_for_city,
 )
+
 LOCATION_FILTER_FIELDS = ("cities", "states", "countries", "metro_areas", "macro_regions")
-CITY_ALIASES = {
-    "sf": "San Francisco",
-    "nyc": "New York",
-    "new york city": "New York",
-    "washington dc": "Washington",
-    "washington d.c.": "Washington",
-}
-MACRO_REGIONS = {
-    "apac": "APAC",
-    "americas": "Americas",
-    "eurasia": "Eurasia",
-    "middle east": "Middle East",
-    "south asia": "South Asia",
-    "sub saharan africa": "Sub-Saharan Africa",
-    "western europe": "Western Europe",
-}
-METRO_ALIASES = {
-    "bay area": "San Francisco Bay Area",
-    "silicon valley": "San Francisco Bay Area",
-    "dmv": "Washington D.C. Metropolitan Area",
-    "dc metro": "Washington D.C. Metropolitan Area",
-    "washington dc metropolitan area": "Washington D.C. Metropolitan Area",
-    "nyc metro": "New York Metropolitan Area",
-    "tri state area": "New York Metropolitan Area",
-}
-
-
-def _norm(value: Any) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
-
-
-def _metro_vocabulary() -> dict[str, str]:
-    """Map accepted corpus aliases to the exact metro values written by local normalization."""
-    mapping = json.loads(LOCATION_MAPPING_FILE.read_text(encoding="utf-8"))
-    aliases: dict[str, str] = {}
-    for raw in (mapping.get("metro_to_city") or {}):
-        normalized = normalize_location_fields(location_raw=raw)
-        metros = normalized.get("metro_areas") or []
-        if len(metros) == 1:
-            aliases[_norm(raw)] = metros[0]
-            aliases.setdefault(_norm(metros[0]), metros[0])
-    # Exact city-to-metro outputs are authoritative and must remain idempotent.
-    for raw_values in (mapping.get("city_to_metro") or {}).values():
-        values = raw_values if isinstance(raw_values, list) else [raw_values]
-        for value in values:
-            if isinstance(value, str) and value.strip():
-                aliases[_norm(value)] = value.strip()
-    for alias, canonical in METRO_ALIASES.items():
-        aliases[_norm(alias)] = aliases.get(_norm(canonical), canonical)
-    return aliases
-
-
-METRO_VOCABULARY = _metro_vocabulary()
-
-
-def _continent_countries() -> dict[str, list[str]]:
-    by_continent: dict[str, list[str]] = {}
-    with COUNTRY_MACRO_REGION_FILE.open(newline="", encoding="utf-8") as handle:
-        for row in csv.DictReader(handle):
-            country = normalize_country(row.get("country_name"))
-            continent = str(row.get("continent") or "").strip()
-            if not country or not continent:
-                continue
-            countries = by_continent.setdefault(continent, [])
-            if country not in countries:
-                countries.append(country)
-    return by_continent
-
-
-CONTINENT_COUNTRIES = _continent_countries()
-LATIN_AMERICA_COUNTRIES = frozenset({
-    "Argentina", "Bolivia", "Brazil", "Chile", "Colombia", "Costa Rica", "Cuba",
-    "Dominican Republic", "Ecuador", "El Salvador", "Guatemala", "Haiti", "Honduras",
-    "Mexico", "Nicaragua", "Panama", "Paraguay", "Peru", "Puerto Rico", "Uruguay",
-    "Venezuela",
-})
+METRO_VOCABULARY = metro_vocabulary()
+CONTINENT_COUNTRIES = continent_countries()
+LATIN_AMERICA_COUNTRIES = latin_america_countries()
 
 
 def _clean_filters(raw_filters: Any) -> dict[str, list[str]]:
@@ -118,20 +49,13 @@ def _clean_filters(raw_filters: Any) -> dict[str, list[str]]:
     return filters
 
 
-STATE_MAPS = {
-    "United States": US_STATE_ABBREV_TO_FULL,
-    "Canada": CANADA_PROVINCE_ABBREV_TO_FULL,
-    "Australia": AUSTRALIA_STATE_ABBREV_TO_FULL,
-}
-
-
 def _state_candidates(value: str) -> list[tuple[str, str]]:
     upper = value.upper()
-    normalized = _norm(value)
+    normalized = fold_location(value)
     candidates: list[tuple[str, str]] = []
-    for country, mapping in STATE_MAPS.items():
+    for country, mapping in STATE_MAPS_BY_COUNTRY.items():
         for abbreviation, canonical in mapping.items():
-            if upper == abbreviation or normalized == _norm(canonical):
+            if upper == abbreviation or normalized == fold_location(canonical):
                 pair = (country, canonical)
                 if pair not in candidates:
                     candidates.append(pair)
@@ -145,7 +69,7 @@ def _canonical_state(value: str, countries: list[str]) -> str:
         for candidate_country, canonical in candidates:
             if candidate_country == country:
                 return canonical
-        if candidates:
+        if candidates and country in STATE_MAPS_BY_COUNTRY:
             raise ValueError(f"state {value!r} is not valid for country {country!r}")
         return value.strip()
     if len(candidates) == 1:
@@ -157,16 +81,17 @@ def _canonical_state(value: str, countries: list[str]) -> str:
 
 def _canonical_filter_value(field: str, value: str, *, countries: list[str] | None = None) -> str:
     if field == "macro_regions":
-        canonical = MACRO_REGIONS.get(_norm(value))
+        canonical = CANONICAL_MACRO_REGIONS.get(fold_location(value))
     elif field == "countries":
         country = normalize_country(value)
         canonical = country if get_macro_region(country) else None
     elif field == "cities":
-        canonical = CITY_ALIASES.get(_norm(value), value.strip())
+        country = countries[0] if countries and len(countries) == 1 else ""
+        canonical = resolve_city_alias(value, country=country)
     elif field == "states":
         canonical = _canonical_state(value, countries or [])
     elif field == "metro_areas":
-        canonical = METRO_VOCABULARY.get(_norm(value))
+        canonical = metro_vocabulary().get(fold_location(value))
     else:
         canonical = None
     if not canonical:
@@ -231,16 +156,13 @@ def canonical_location_label(filters: dict[str, list[str]]) -> str:
         if set(filters["macro_regions"]) == {"Western Europe", "Eurasia"}:
             return "Europe"
         return " or ".join(filters["macro_regions"])
-    if set(filters) == {"metro_areas"}:
-        return " or ".join(filters["metro_areas"])
-    if set(filters) in ({"cities", "countries"}, {"states", "countries"}):
-        field = "cities" if "cities" in filters else "states"
-        return f"{' or '.join(filters[field])}, {filters['countries'][0]}"
-    return " and ".join(
-        f"{' or '.join(values)} ({field})" for field, values in filters.items()
-    )
+    for field in ("metro_areas", "cities", "states"):
+        if filters.get(field):
+            return " or ".join(filters[field])
+    return ""
 
 
-def query_location_label(filters: dict[str, list[str]]) -> str:
-    """Keep every location alternative in the recruiter query."""
-    return canonical_location_label(prefer_metro_area_filters(filters))
+def query_location_label(raw_filters: Any) -> str:
+    if not raw_filters:
+        return ""
+    return canonical_location_label(prefer_metro_area_filters(raw_filters))

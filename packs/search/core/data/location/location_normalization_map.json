@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "updated_at": "2026-06-10",
+  "version": 2,
+  "updated_at": "2026-12-07",
   "city_overrides": {
     "York|New York": "New York",
     "Angeles|California": "Los Angeles",
@@ -825,6 +825,9 @@
     "belmont|california|united states": [
       "San Francisco Bay Area"
     ],
+    "bengaluru|karnataka|india": [
+      "Bengaluru Metropolitan Area"
+    ],
     "berkeley|california|united states": [
       "San Francisco Bay Area"
     ],
@@ -870,6 +873,12 @@
     "denver|colorado|united states": [
       "Denver Metropolitan Area"
     ],
+    "detroit|michigan|united states": [
+      "Detroit Metropolitan Area"
+    ],
+    "durham|north carolina|united states": [
+      "Raleigh-Durham Metropolitan Area"
+    ],
     "el segundo|california|united states": [
       "Los Angeles Metropolitan Area"
     ],
@@ -890,6 +899,9 @@
     ],
     "lewes|delaware|united states": [
       "Philadelphia Metropolitan Area"
+    ],
+    "london|england|united kingdom": [
+      "London Metropolitan Area"
     ],
     "london|london, city of|united kingdom": [
       "London Metropolitan Area"
@@ -915,14 +927,23 @@
     "mexico city|ciudad de méxico|mexico": [
       "Mexico City Metropolitan Area"
     ],
+    "miami|florida|united states": [
+      "Miami Metropolitan Area"
+    ],
     "milan|lombardy|italy": [
       "Milan Metropolitan Area"
     ],
     "millbrae|california|united states": [
       "San Francisco Bay Area"
     ],
+    "minneapolis|minnesota|united states": [
+      "Minneapolis-Saint Paul Metropolitan Area"
+    ],
     "mountain view|california|united states": [
       "San Francisco Bay Area"
+    ],
+    "munich|bavaria|germany": [
+      "Munich Metropolitan Area"
     ],
     "new york|new york|united states": [
       "New York Metropolitan Area"
@@ -950,6 +971,9 @@
     ],
     "palo alto|california|united states": [
       "San Francisco Bay Area"
+    ],
+    "philadelphia|pennsylvania|united states": [
+      "Philadelphia Metropolitan Area"
     ],
     "phoenix|arizona|united states": [
       "Phoenix Metropolitan Area"
@@ -3248,7 +3272,6 @@
       "country": "United States"
     }
   },
-  "state_expansions": {},
   "skipped": {
     "puerto rico": true,
     "kuwait": true,
@@ -3433,5 +3456,353 @@
     "中国 贵州省": true,
     "sri lanka": true,
     "isle of man": true
+  },
+  "ambiguous_cities": {
+    "arlington": [
+      "",
+      "United States"
+    ],
+    "burlington": [
+      "",
+      "United States"
+    ],
+    "cambridge": [
+      "",
+      "United States",
+      "United Kingdom"
+    ],
+    "charleston": [
+      "",
+      "United States"
+    ],
+    "columbus": [
+      "",
+      "United States"
+    ],
+    "jacksonville": [
+      "",
+      "United States"
+    ],
+    "london": [
+      ""
+    ],
+    "newark": [
+      "",
+      "United States"
+    ],
+    "portland": [
+      "",
+      "United States"
+    ],
+    "richmond": [
+      "",
+      "United States"
+    ],
+    "san jose": [
+      ""
+    ],
+    "springfield": [
+      "",
+      "United States"
+    ],
+    "vancouver": [
+      ""
+    ],
+    "victoria": [
+      ""
+    ]
+  },
+  "city_aliases": {
+    "sf": "San Francisco",
+    "nyc": "New York",
+    "new york city": "New York",
+    "washington dc": "Washington",
+    "washington d.c.": "Washington",
+    "dc": "Washington"
+  },
+  "exonyms": [
+    {
+      "canonical": "Bengaluru",
+      "aliases": [
+        "Bangalore"
+      ],
+      "country": "India"
+    },
+    {
+      "canonical": "Mumbai",
+      "aliases": [
+        "Bombay"
+      ],
+      "country": "India"
+    },
+    {
+      "canonical": "Kolkata",
+      "aliases": [
+        "Calcutta"
+      ],
+      "country": "India"
+    },
+    {
+      "canonical": "Chennai",
+      "aliases": [
+        "Madras"
+      ],
+      "country": "India"
+    },
+    {
+      "canonical": "Munich",
+      "aliases": [
+        "München",
+        "Muenchen"
+      ],
+      "country": "Germany"
+    },
+    {
+      "canonical": "Cologne",
+      "aliases": [
+        "Köln",
+        "Koeln"
+      ],
+      "country": "Germany"
+    },
+    {
+      "canonical": "Beijing",
+      "aliases": [
+        "Peking"
+      ],
+      "country": "China"
+    },
+    {
+      "canonical": "Vienna",
+      "aliases": [
+        "Wien"
+      ],
+      "country": "Austria"
+    },
+    {
+      "canonical": "Warsaw",
+      "aliases": [
+        "Warszawa"
+      ],
+      "country": "Poland"
+    },
+    {
+      "canonical": "Prague",
+      "aliases": [
+        "Praha"
+      ],
+      "country": "Czechia"
+    },
+    {
+      "canonical": "Florence",
+      "aliases": [
+        "Firenze"
+      ],
+      "country": "Italy"
+    },
+    {
+      "canonical": "Milan",
+      "aliases": [
+        "Milano"
+      ],
+      "country": "Italy"
+    },
+    {
+      "canonical": "Rome",
+      "aliases": [
+        "Roma"
+      ],
+      "country": "Italy"
+    },
+    {
+      "canonical": "Venice",
+      "aliases": [
+        "Venezia"
+      ],
+      "country": "Italy"
+    },
+    {
+      "canonical": "Naples",
+      "aliases": [
+        "Napoli"
+      ],
+      "country": "Italy"
+    },
+    {
+      "canonical": "Turin",
+      "aliases": [
+        "Torino"
+      ],
+      "country": "Italy"
+    },
+    {
+      "canonical": "Geneva",
+      "aliases": [
+        "Genève"
+      ],
+      "country": "Switzerland"
+    },
+    {
+      "canonical": "Zurich",
+      "aliases": [
+        "Zürich"
+      ],
+      "country": "Switzerland"
+    },
+    {
+      "canonical": "Brussels",
+      "aliases": [
+        "Bruxelles",
+        "Brussel"
+      ],
+      "country": "Belgium"
+    },
+    {
+      "canonical": "Gothenburg",
+      "aliases": [
+        "Göteborg"
+      ],
+      "country": "Sweden"
+    },
+    {
+      "canonical": "Copenhagen",
+      "aliases": [
+        "København"
+      ],
+      "country": "Denmark"
+    },
+    {
+      "canonical": "Lisbon",
+      "aliases": [
+        "Lisboa"
+      ],
+      "country": "Portugal"
+    },
+    {
+      "canonical": "Moscow",
+      "aliases": [
+        "Moskva"
+      ],
+      "country": "Russia"
+    },
+    {
+      "canonical": "Kyiv",
+      "aliases": [
+        "Kiev"
+      ],
+      "country": "Ukraine"
+    }
+  ],
+  "metro_aliases": {
+    "bay area": "San Francisco Bay Area",
+    "silicon valley": "San Francisco Bay Area",
+    "sf bay area": "San Francisco Bay Area",
+    "sf bay": "San Francisco Bay Area",
+    "san francisco bay area": "San Francisco Bay Area",
+    "nyc metro": "New York Metropolitan Area",
+    "tri-state area": "New York Metropolitan Area",
+    "tristate area": "New York Metropolitan Area",
+    "new york city metropolitan area": "New York Metropolitan Area",
+    "new york metropolitan area": "New York Metropolitan Area",
+    "greater new york area": "New York Metropolitan Area",
+    "greater boston": "Boston Metropolitan Area",
+    "greater la": "Los Angeles Metropolitan Area",
+    "greater los angeles": "Los Angeles Metropolitan Area",
+    "socal": "Los Angeles Metropolitan Area",
+    "los angeles metropolitan area": "Los Angeles Metropolitan Area",
+    "greater seattle": "Seattle Metropolitan Area",
+    "greater seattle area": "Seattle Metropolitan Area",
+    "greater chicago": "Chicago Metropolitan Area",
+    "greater chicago area": "Chicago Metropolitan Area",
+    "chicagoland": "Chicago Metropolitan Area",
+    "chicago metropolitan area": "Chicago Metropolitan Area",
+    "denver metropolitan area": "Denver Metropolitan Area",
+    "dmv": "Washington D.C. Metropolitan Area",
+    "dc metro": "Washington D.C. Metropolitan Area",
+    "greater dc": "Washington D.C. Metropolitan Area",
+    "washington dc metropolitan area": "Washington D.C. Metropolitan Area",
+    "washington d.c. metro area": "Washington D.C. Metropolitan Area",
+    "washington dc-baltimore area": "Washington D.C. Metropolitan Area",
+    "research triangle": "Raleigh-Durham Metropolitan Area",
+    "triangle": "Raleigh-Durham Metropolitan Area",
+    "dfw": "Dallas-Fort Worth Metropolitan Area",
+    "dallas-fort worth metroplex": "Dallas-Fort Worth Metropolitan Area",
+    "twin cities": "Minneapolis-Saint Paul Metropolitan Area",
+    "greater minneapolis-st. paul area": "Minneapolis-Saint Paul Metropolitan Area",
+    "greater london": "London Metropolitan Area",
+    "london area": "London Metropolitan Area",
+    "greater vancouver metropolitan area": "Vancouver Metropolitan Area",
+    "greater zurich area": "Zurich Metropolitan Area",
+    "greater bengaluru area": "Bengaluru Metropolitan Area",
+    "greater munich metropolitan area": "Munich Metropolitan Area"
+  },
+  "region_aliases": {
+    "macro_regions": {
+      "EMEA": [
+        "Western Europe",
+        "Middle East",
+        "Sub-Saharan Africa",
+        "Eurasia"
+      ],
+      "Europe": [
+        "Western Europe",
+        "Eurasia"
+      ],
+      "Africa": [
+        "Sub-Saharan Africa"
+      ],
+      "Asia": [
+        "APAC",
+        "South Asia"
+      ]
+    },
+    "country_groups": {
+      "LATAM": [
+        "Argentina",
+        "Bolivia",
+        "Brazil",
+        "Chile",
+        "Colombia",
+        "Costa Rica",
+        "Cuba",
+        "Dominican Republic",
+        "Ecuador",
+        "El Salvador",
+        "Guatemala",
+        "Haiti",
+        "Honduras",
+        "Mexico",
+        "Nicaragua",
+        "Panama",
+        "Paraguay",
+        "Peru",
+        "Puerto Rico",
+        "Uruguay",
+        "Venezuela"
+      ],
+      "Latin America": [
+        "Argentina",
+        "Bolivia",
+        "Brazil",
+        "Chile",
+        "Colombia",
+        "Costa Rica",
+        "Cuba",
+        "Dominican Republic",
+        "Ecuador",
+        "El Salvador",
+        "Guatemala",
+        "Haiti",
+        "Honduras",
+        "Mexico",
+        "Nicaragua",
+        "Panama",
+        "Paraguay",
+        "Peru",
+        "Puerto Rico",
+        "Uruguay",
+        "Venezuela"
+      ]
+    }
   }
 }

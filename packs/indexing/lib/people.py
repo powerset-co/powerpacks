@@ -39,12 +39,12 @@ from packs.indexing.lib.io import write_csv as _write_csv, write_jsonl as _write
 from packs.ingestion.schemas.company_identity import clean_company_id, extract_company_public_identifier
 from packs.shared.csv_io import CsvIO
 
+from packs.search.core.location import normalize_location_fields
+
 try:  # pragma: no cover - exercised by direct script execution paths
     from .identity import canonical_person_key, position_uuid, stable_company_id, stable_person_id_from_key
-    from .location_normalization import normalize_location_fields
 except ImportError:  # pragma: no cover
     from identity import canonical_person_key, position_uuid, stable_company_id, stable_person_id_from_key  # type: ignore
-    from location_normalization import normalize_location_fields  # type: ignore
 
 from packs.ingestion.schemas.people_schema import (
     PEOPLE_SCHEMA_COLUMNS as PEOPLE_CSV_COLUMNS,

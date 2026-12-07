@@ -16,8 +16,8 @@ from packs.indexing.lib.people import (
     epoch_seconds,
     flatten_people,
 )
-from packs.indexing.lib import location_normalization
-from packs.indexing.lib.location_normalization import (
+from packs.search.core import location as location_core
+from packs.search.core.location import (
     normalize_location_fields,
     unambiguous_metro_areas_for_city,
 )
@@ -170,7 +170,7 @@ class IndexingTransformTests(unittest.TestCase):
         self.assertEqual(sf["metro_areas"], ["San Francisco Bay Area"])
 
     def test_city_to_metro_is_conservative_for_ambiguous_cities(self) -> None:
-        ln = location_normalization
+        ln = location_core
 
         # Country-scoped: Vancouver only maps inside Canada, so a US Vancouver
         # (Vancouver, WA) never inherits the Canadian metro.
@@ -192,7 +192,6 @@ class IndexingTransformTests(unittest.TestCase):
                     "springfield|massachusetts|united states": ["Greater Springfield"],
                 },
                 "location_raw_overrides": {},
-                "state_expansions": {},
             }
             ln._city_metro_cache = None
             ambiguous = normalize_location_fields(

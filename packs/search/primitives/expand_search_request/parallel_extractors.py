@@ -31,12 +31,17 @@ if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
 from openai_client import make_async_openai_client  # noqa: E402
 from packs.shared import models  # noqa: E402
+from packs.search.core.location import (  # noqa: E402
+    expand_city_variants,
+    fold_location as _normalize_location_value,
+    metro_vocabulary,
+    unambiguous_metro_areas_for_city,
+)
 from packs.search.primitives.deep_search.location_scope import (  # noqa: E402
-    METRO_VOCABULARY,
-    _norm as _normalize_location_value,
     prefer_metro_area_filters,
 )
 ROLE_TAXONOMY_PATH = ROOT / "packs/search/data/roles/canonical_role_taxonomy.json"
+METRO_VOCABULARY = metro_vocabulary()
 
 CITY_ALIASES = {
     "sf": "San Francisco",
@@ -50,98 +55,6 @@ CITY_ALIASES = {
 CITY_FILTER_ALIASES = {
     "new york city": ["New York City", "New York City, New York", "New York"],
     "new york": ["New York", "New York City"],
-}
-
-# Matches network-search-api/api_v2/search/query/location_extraction.py.
-CITY_TO_METRO_AREA = {
-    # San Francisco Bay Area
-    "san francisco": "San Francisco Bay Area",
-    "sf": "San Francisco Bay Area",
-    "oakland": "San Francisco Bay Area",
-    "berkeley": "San Francisco Bay Area",
-    "palo alto": "San Francisco Bay Area",
-    "mountain view": "San Francisco Bay Area",
-    "sunnyvale": "San Francisco Bay Area",
-    "san jose": "San Francisco Bay Area",
-    "fremont": "San Francisco Bay Area",
-    "redwood city": "San Francisco Bay Area",
-    "menlo park": "San Francisco Bay Area",
-    "cupertino": "San Francisco Bay Area",
-    "santa clara": "San Francisco Bay Area",
-    # New York Metropolitan Area
-    "new york": "New York Metropolitan Area",
-    "new york city": "New York Metropolitan Area",
-    "nyc": "New York Metropolitan Area",
-    "manhattan": "New York Metropolitan Area",
-    "brooklyn": "New York Metropolitan Area",
-    "queens": "New York Metropolitan Area",
-    "bronx": "New York Metropolitan Area",
-    "jersey city": "New York Metropolitan Area",
-    "hoboken": "New York Metropolitan Area",
-    "newark": "New York Metropolitan Area",
-    # Los Angeles Metropolitan Area
-    "los angeles": "Los Angeles Metropolitan Area",
-    "la": "Los Angeles Metropolitan Area",
-    "santa monica": "Los Angeles Metropolitan Area",
-    "pasadena": "Los Angeles Metropolitan Area",
-    "long beach": "Los Angeles Metropolitan Area",
-    "burbank": "Los Angeles Metropolitan Area",
-    "glendale": "Los Angeles Metropolitan Area",
-    "culver city": "Los Angeles Metropolitan Area",
-    # Seattle Metropolitan Area
-    "seattle": "Seattle Metropolitan Area",
-    "bellevue": "Seattle Metropolitan Area",
-    "redmond": "Seattle Metropolitan Area",
-    "kirkland": "Seattle Metropolitan Area",
-    "tacoma": "Seattle Metropolitan Area",
-    # Chicago Metropolitan Area
-    "chicago": "Chicago Metropolitan Area",
-    "evanston": "Chicago Metropolitan Area",
-    "oak park": "Chicago Metropolitan Area",
-    # Boston Metropolitan Area
-    "boston": "Boston Metropolitan Area",
-    "cambridge": "Boston Metropolitan Area",
-    "somerville": "Boston Metropolitan Area",
-    # Washington DC Metropolitan Area
-    "washington": "Washington DC Metropolitan Area",
-    "washington dc": "Washington DC Metropolitan Area",
-    "dc": "Washington DC Metropolitan Area",
-    "arlington": "Washington DC Metropolitan Area",
-    "alexandria": "Washington DC Metropolitan Area",
-    "bethesda": "Washington DC Metropolitan Area",
-    # Denver Metropolitan Area
-    "denver": "Denver Metropolitan Area",
-    "boulder": "Denver Metropolitan Area",
-    # Austin Metropolitan Area
-    "austin": "Austin Metropolitan Area",
-    # Dallas Metropolitan Area
-    "dallas": "Dallas Metropolitan Area",
-    "fort worth": "Dallas Metropolitan Area",
-    "plano": "Dallas Metropolitan Area",
-    # Miami Metropolitan Area
-    "miami": "Miami Metropolitan Area",
-    "fort lauderdale": "Miami Metropolitan Area",
-    # Atlanta Metropolitan Area
-    "atlanta": "Atlanta Metropolitan Area",
-    # Philadelphia Metropolitan Area
-    "philadelphia": "Philadelphia Metropolitan Area",
-    # San Diego Metropolitan Area
-    "san diego": "San Diego Metropolitan Area",
-    # Phoenix Metropolitan Area
-    "phoenix": "Phoenix Metropolitan Area",
-    "scottsdale": "Phoenix Metropolitan Area",
-    # Minneapolis Metropolitan Area
-    "minneapolis": "Minneapolis Metropolitan Area",
-    "st paul": "Minneapolis Metropolitan Area",
-    "saint paul": "Minneapolis Metropolitan Area",
-    # Detroit Metropolitan Area
-    "detroit": "Detroit Metropolitan Area",
-    # Portland Metropolitan Area
-    "portland": "Portland Metropolitan Area",
-    # Raleigh-Durham Metropolitan Area
-    "raleigh": "Raleigh-Durham Metropolitan Area",
-    "durham": "Raleigh-Durham Metropolitan Area",
-    "chapel hill": "Raleigh-Durham Metropolitan Area",
 }
 
 FOUNDER_BM25_QUERIES = ["founder", "co-founder", "cofounder", "founding", "CEO", "Chief Executive Officer"]
@@ -582,13 +495,19 @@ def _merge(
 
 
 def _apply_extracted_location_granularity(filters: dict[str, Any]) -> None:
-    """Keep person cities with API table metros; preserve company metro preference."""
+    """Keep person cities with shared core metros; preserve company metro preference."""
     if filters.get("cities"):
+        states = filters.get("states") or []
+        countries = filters.get("countries") or []
+        single_state = states[0] if len(states) == 1 else ""
+        single_country = countries[0] if len(countries) == 1 else ""
         for field in ("states", "countries", "macro_regions"):
             filters.pop(field, None)
         for city in filters["cities"]:
-            metro = CITY_TO_METRO_AREA.get(city.lower())
-            if metro and METRO_VOCABULARY.get(_normalize_location_value(metro)):
+            metros = unambiguous_metro_areas_for_city(
+                city, state=single_state, country=single_country
+            )
+            for metro in metros:
                 _add_unique(filters, "metro_areas", metro)
 
     company_location = {
@@ -853,7 +772,8 @@ def _expand_city_filter_aliases(cities: list[Any]) -> list[str]:
         if not name:
             continue
         aliases = CITY_FILTER_ALIASES.get(name.lower())
-        for value in aliases or [name]:
+        candidates = aliases if aliases else expand_city_variants(name)
+        for value in candidates or [name]:
             if value not in expanded:
                 expanded.append(value)
     return expanded

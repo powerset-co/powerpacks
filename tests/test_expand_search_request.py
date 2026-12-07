@@ -57,7 +57,7 @@ class ExpandSearchRequestTests(unittest.TestCase):
              {"metro_areas": ["Boston Metropolitan Area"]}),
             ("marketing managers in London", {"cities": ["London"], "states": ["England"],
              "countries": ["United Kingdom"], "macro_regions": ["Western Europe"]},
-             {"cities": ["London"]}),
+             {"cities": ["London"], "metro_areas": ["London Metropolitan Area"]}),
             ("engineers in Germany", {"countries": ["Germany"]}, {"countries": ["Germany"]}),
             ("engineers in California", {"states": ["California"], "countries": ["United States"]},
              {"states": ["California"], "countries": ["United States"]}),
@@ -73,14 +73,17 @@ class ExpandSearchRequestTests(unittest.TestCase):
                 result, _ = self._expand_with_model_answers({"location": location}, query=query)
                 self.assertEqual(result["role_search_filters"], {**expected, "has_domain_intent": False})
 
-    def test_dallas_omits_unsupported_table_metro_and_labels_for_deep_search(self):
+    def test_dallas_resolves_canonical_metro_and_labels_for_deep_search(self):
         result, _ = self._expand_with_model_answers(
             {"location": {"cities": ["Dallas"]}}, query="engineers in Dallas",
         )
         filters = dict(result["role_search_filters"])
         filters.pop("has_domain_intent")
         label = query_location_label(filters)
-        self.assertEqual(filters, {"cities": ["Dallas"]})
+        self.assertEqual(
+            filters,
+            {"cities": ["Dallas"], "metro_areas": ["Dallas-Fort Worth Metropolitan Area"]},
+        )
         self.assertIn("Dallas", label)
 
     def test_adjacency_and_interaction_model_answers_merge_without_changing_other_filters(self):
@@ -714,9 +717,24 @@ class ExpandSearchRequestTests(unittest.TestCase):
         unmapped = mod._expand_city_filter_aliases(["Austin", "  ", "Austin"])
         self.assertEqual(unmapped, ["Austin"])
 
-    def test_city_filters_add_each_fixed_table_metro(self):
+    def test_city_filters_add_each_canonical_metro(self):
         mod = load_module()
         filters = mod._merge(
+            {"semantic_query": "engineering work", "bm25_queries": ["engineer"]},
+            {},
+            {"cities": ["San Francisco", "Dallas"]},
+            {},
+            {},
+            {},
+            {},
+            "engineers in San Francisco or Dallas",
+        )
+
+        self.assertEqual(filters["cities"], ["San Francisco", "Dallas"])
+        self.assertEqual(filters["metro_areas"], ["San Francisco Bay Area", "Dallas-Fort Worth Metropolitan Area"])
+
+        # Multi-metro cities (Raleigh maps to 2 metros) stay exact-city without picking one arbitrarily
+        ambig = mod._merge(
             {"semantic_query": "engineering work", "bm25_queries": ["engineer"]},
             {},
             {"cities": ["San Francisco", "Raleigh"]},
@@ -726,9 +744,8 @@ class ExpandSearchRequestTests(unittest.TestCase):
             {},
             "engineers in San Francisco or Raleigh",
         )
-
-        self.assertEqual(filters["cities"], ["San Francisco", "Raleigh"])
-        self.assertEqual(filters["metro_areas"], ["San Francisco Bay Area", "Raleigh-Durham Metropolitan Area"])
+        self.assertEqual(ambig["cities"], ["San Francisco", "Raleigh"])
+        self.assertEqual(ambig["metro_areas"], ["San Francisco Bay Area"])
 
     def test_seniority_bands_normalize_to_canonical_index_values(self):
         mod = load_module()
