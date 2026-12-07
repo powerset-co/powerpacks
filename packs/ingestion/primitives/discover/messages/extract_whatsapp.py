@@ -18,6 +18,10 @@ Changelog:
     `name_for_jid`, `names_by_phone`, and the export loop use accessors instead of
     `.get(...)` chains over raw row dicts. `best_contact_name` became
     `ContactRow.best_name`. Exported rows and manifest values unchanged.
+  2026-12-07 (group counts): `credit_group_messages` adds each member's own messages
+    in kept groups to their count. Group-only members had a blank count, so the
+    import's 1-message floor dropped them however much they wrote. Group-only
+    members are credited only at GROUP_ONLY_MIN_MESSAGES or more.
 """
 
 from __future__ import annotations
@@ -46,6 +50,7 @@ from packs.ingestion.primitives.common.jsonio import (  # noqa: E402
 )
 from packs.ingestion.primitives.discover.common import write_csv_rows  # noqa: E402
 from packs.ingestion.primitives.common.names import source_names_can_match  # noqa: E402
+from packs.ingestion.primitives.imports.messages.util import GROUP_ONLY_MIN_MESSAGES  # noqa: E402
 from packs.ingestion.schemas.message_contacts import CSV_HEADERS, GROUP_SEPARATOR  # noqa: E402
 from packs.shared.csv_io import CsvIO  # noqa: E402
 from packs.ingestion.primitives.discover.messages.wacli import (  # noqa: E402
@@ -159,6 +164,39 @@ def add_contact(contacts: dict[str, Contact], incoming: Contact) -> None:
         existing.message_count = incoming.message_count
     if incoming.last_message and (not existing.last_message or incoming.last_message > existing.last_message):
         existing.last_message = incoming.last_message
+
+
+def credit_group_messages(
+    contacts: dict[str, Contact],
+    sender_stats: list[dict[str, Any]],
+    *,
+    kept_group_jids: set[str],
+    phone_of: Any,
+) -> None:
+    """Add each group member's own messages in kept groups to their count.
+
+    Without this a member seen only in groups had no count, and the import floor
+    dropped them at "fewer than 1 message" however much they wrote. A member with
+    no direct chat is credited only at GROUP_ONLY_MIN_MESSAGES or more, so the
+    import's group-only noise floor still holds (a WhatsApp count reads as
+    relationship evidence there)."""
+    group_counts: dict[str, tuple[int, str | None]] = {}
+    for row in sender_stats:
+        if row["group_jid"] not in kept_group_jids:
+            continue
+        phone = canonicalize_phone(phone_of(row["sender_jid"]))
+        if not phone or phone not in contacts:
+            continue
+        count, last = group_counts.get(phone, (0, None))
+        latest = max(filter(None, (last, row["last_message"])), default=None)
+        group_counts[phone] = (count + row["message_count"], latest)
+    for phone, (count, last) in group_counts.items():
+        contact = contacts[phone]
+        if contact.message_count is None and count < GROUP_ONLY_MIN_MESSAGES:
+            continue
+        contact.message_count = (contact.message_count or 0) + count
+        if last and (not contact.last_message or last > contact.last_message):
+            contact.last_message = last
 
 
 def load_lid_map(store: Path) -> dict[str, str]:
@@ -393,6 +431,7 @@ def export_contacts_from_store(
 
         for group in participant_cache.groups:
             if max_group_participants > 0 and group.participant_count > max_group_participants:
+                skipped_large_group_jids.add(group.jid)
                 diagnostics["group_participants_skipped_large"] += 1
                 diagnostics["group_participants_skipped_large_members"] += group.participant_count
                 continue
@@ -474,6 +513,12 @@ def export_contacts_from_store(
                 is_in_group_chats=True,
                 group_names={group_name},
             ))
+
+        credit_group_messages(
+            contacts, store_db.group_sender_stats(conn),
+            kept_group_jids=active_group_jids - skipped_large_group_jids,
+            phone_of=lambda jid: phone_for_jid(jid, contacts_by_jid, lid_map),
+        )
 
         conflicting_names = []
         for phone, contact in contacts.items():

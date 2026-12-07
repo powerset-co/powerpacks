@@ -235,6 +235,33 @@ def message_stats(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
     }
 
 
+def group_sender_stats(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Per (group, sender): how many messages that member sent there, and when last.
+    The owner's own messages (from_me) are not counted."""
+    columns = table_columns(conn, "messages")
+    if not {"chat_jid", "sender_jid"} <= columns:
+        return []
+    where = ["chat_jid LIKE '%@g.us'", "sender_jid IS NOT NULL", "sender_jid <> ''"]
+    for column in ("from_me", "revoked", "deleted_for_me"):
+        if column in columns:
+            where.append(f"{column} = 0")
+    last_ts = "MAX(ts)" if "ts" in columns else "NULL"
+    rows = select_rows(
+        conn,
+        f"SELECT chat_jid, sender_jid, COUNT(*) AS message_count, {last_ts} AS last_ts "
+        f"FROM messages WHERE {' AND '.join(where)} GROUP BY chat_jid, sender_jid",
+    )
+    return [
+        {
+            "group_jid": str(row["chat_jid"]),
+            "sender_jid": str(row["sender_jid"]),
+            "message_count": int(row["message_count"] or 0),
+            "last_message": whatsapp_epoch_to_iso(row["last_ts"]),
+        }
+        for row in rows
+    ]
+
+
 def group_participant_counts(conn: sqlite3.Connection) -> dict[str, int]:
     columns = table_columns(conn, "group_participants")
     if "group_jid" not in columns:

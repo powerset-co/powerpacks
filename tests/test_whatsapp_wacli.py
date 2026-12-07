@@ -573,6 +573,32 @@ class ImportWhatsAppWacliTests(unittest.TestCase):
             exported_text = csv_path.read_text(encoding="utf-8") + jsonl_path.read_text(encoding="utf-8")
             self.assertNotIn("SECRET BODY", exported_text)
 
+    def test_group_members_are_credited_with_their_own_group_messages(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            store = Path(td) / "wacli"
+            create_wacli_db(store)
+            conn = sqlite3.connect(store / "wacli.db")
+            rows = []
+            for jid, group, count, from_me in (
+                ("14155550202@s.whatsapp.net", "987654321@g.us", 12, 0),  # group-only, past the floor
+                ("14155550303@s.whatsapp.net", "987654321@g.us", 3, 0),   # group-only, below it
+                ("14155550101@s.whatsapp.net", "987654321@g.us", 2, 0),   # has a direct chat too
+                ("14155550101@s.whatsapp.net", "987654321@g.us", 5, 1),   # the owner's own, never counted
+                ("14155550404@s.whatsapp.net", "111222333@g.us", 20, 0),  # a group the owner left
+            ):
+                rows += [(group, f"{jid}-{from_me}-{i}", jid, 1735690000 + i, from_me) for i in range(count)]
+            conn.executemany("INSERT INTO messages (chat_jid, msg_id, sender_jid, ts, from_me) VALUES (?, ?, ?, ?, ?)", rows)
+            conn.commit()
+            conn.close()
+
+            contacts, _ = extract.export_contacts_from_store(store, name_fallback_csv=None)
+
+            self.assertEqual(contacts["+14155550202"].message_count, 12)
+            self.assertEqual(contacts["+14155550202"].last_message, extract.epoch_to_iso(1735690011))
+            self.assertIsNone(contacts["+14155550303"].message_count)
+            self.assertEqual(contacts["+14155550101"].message_count, 4)
+            self.assertNotIn("+14155550404", contacts)
+
     def test_store_db_is_canonical_for_extractor_metadata_reads(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             store = Path(td) / "wacli"
