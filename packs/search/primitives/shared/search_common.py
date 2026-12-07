@@ -12,6 +12,12 @@ from typing import Any
 import search_result_merge
 from powerpacks_contracts import TURBOPUFFER_FILTER_OPERATORS
 
+from packs.search.core.location import (
+    expand_city_variants,
+    expand_metro_variants,
+    expand_regions,
+)
+
 
 K_RRF = 60
 TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -355,26 +361,42 @@ def shortcut_role_id_filter(payload: dict[str, Any]) -> list[str]:
 
 
 def location_filter_from_payload(payload: dict[str, Any], mapping: list[tuple[str, str, str]]) -> tuple | None:
-    from packs.search.core.location import expand_city_variants, expand_metro_variants
-
     clauses: list[tuple] = []
     populated_families: set[str] = set()
     countries = payload.get("countries") or payload.get("company_countries") or []
     single_country = countries[0] if isinstance(countries, list) and len(countries) == 1 else ""
+
+    # Pre-expand region aliases (e.g. LATAM -> 21 countries, EMEA -> 4 macro_regions)
+    # so country_groups merge cleanly into the country clause for both person & company filters.
+    extra_countries: list[str] = []
+    expanded_macros_by_key: dict[str, list[str]] = {}
+    for payload_key, field, _op in mapping:
+        if field == "macro_region" and payload.get(payload_key):
+            macros, alias_countries, _ = expand_regions(list(payload[payload_key]))
+            expanded_macros_by_key[payload_key] = macros
+            for c in alias_countries:
+                if c not in extra_countries:
+                    extra_countries.append(c)
+
     for payload_key, field, op in mapping:
-        values = payload.get(payload_key)
-        if values:
-            expanded = list(values)
-            if field in ("metro_areas", "metro_area"):
-                expanded = list(dict.fromkeys(
-                    variant for v in values for variant in expand_metro_variants(v)
-                ))
-            elif field == "city":
-                expanded = list(dict.fromkeys(
-                    variant for v in values for variant in expand_city_variants(v, country=single_country)
-                ))
-            clauses.append(comparison(field, op, expanded))
-            populated_families.add(payload_key)
+        raw_values = list(payload.get(payload_key) or [])
+        if field == "macro_region" and payload_key in expanded_macros_by_key:
+            raw_values = expanded_macros_by_key[payload_key]
+        elif field == "country" and extra_countries:
+            raw_values = list(dict.fromkeys([*raw_values, *extra_countries]))
+        if not raw_values:
+            continue
+        expanded = raw_values
+        if field in ("metro_areas", "metro_area"):
+            expanded = list(dict.fromkeys(
+                variant for v in raw_values for variant in expand_metro_variants(v)
+            ))
+        elif field == "city":
+            expanded = list(dict.fromkeys(
+                variant for v in raw_values for variant in expand_city_variants(v, country=single_country)
+            ))
+        clauses.append(comparison(field, op, expanded))
+        populated_families.add(payload_key)
     if not clauses:
         return None
     if len(clauses) == 1:

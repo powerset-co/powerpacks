@@ -236,8 +236,32 @@ class TestLocationNormalization(unittest.TestCase):
         self.assertEqual(loc.expand_city_variants("Bangalore"), ["Bengaluru", "Bangalore"])
         self.assertEqual(loc.expand_city_variants("Bengaluru"), ["Bengaluru", "Bangalore"])
         self.assertEqual(loc.expand_city_variants("München"), ["Munich", "München", "Muenchen"])
+        # Exact-string dedup preserves accent/spelling variants for exact In filters
+        self.assertEqual(loc.expand_city_variants("Zürich"), ["Zurich", "Zürich"])
+        self.assertEqual(loc.expand_city_variants("New York City"), ["New York", "New York City"])
+        self.assertEqual(loc.expand_city_variants("SF"), ["San Francisco"])
         # Country-scoped: Bangalore in US is NOT rewritten to Bengaluru
         self.assertEqual(loc.expand_city_variants("Bangalore", country="United States"), ["Bangalore"])
+
+        # expand_metro_variants preserves non-lowercase caller spellings (never drops legacy rows)
+        self.assertEqual(
+            loc.expand_metro_variants("San Juan metropolitan area"),
+            ["San Juan Metropolitan Area", "San Juan metropolitan area"],
+        )
+        self.assertEqual(
+            loc.expand_metro_variants("Zürich Metropolitan Area"),
+            ["Zurich Metropolitan Area", "Zürich Metropolitan Area"],
+        )
+        self.assertEqual(
+            loc.expand_metro_variants("Greater Boston"),
+            ["Boston Metropolitan Area", "Greater Boston"],
+        )
+        # Delimiter-bounded metro matching rejects prefix junk like 'Waco Area Chamber'
+        self.assertEqual(loc.normalize_location_fields(location_raw="Waco Area Chamber")["metro_areas"], [])
+        self.assertEqual(
+            loc.normalize_location_fields(location_raw="Greater Oxford Area, United Kingdom")["metro_areas"],
+            ["Greater Oxford Area"],
+        )
 
     def test_folded_city_overrides_are_case_insensitive(self):
         out = loc.normalize_location_fields(city="york", state="new york", country="United States")
@@ -248,10 +272,19 @@ class TestLocationNormalization(unittest.TestCase):
         raw = json.loads(loc.read_location_data_text("location_normalization_map.json"))
         self.assertNotIn("state_expansions", raw)
 
-        # Every metro_to_city entry whose (city, state, country) is in city_to_metro
-        # must resolve to the exact same canonical metro at ingest.
+        # Every metro_to_city entry must declare an explicit canonical 'metro', and
+        # ingest + query vocabulary must agree on all 157 entries verbatim.
+        vocab = loc.metro_vocabulary()
         for mk, fix in raw["metro_to_city"].items():
+            explicit_metro = fix.get("metro", "")
+            self.assertTrue(explicit_metro, f"metro_to_city[{mk!r}] missing explicit 'metro'")
+            self.assertEqual(
+                vocab.get(loc.fold_location(mk)),
+                explicit_metro,
+                f"query vocab disagrees with metro_to_city[{mk!r}]['metro']",
+            )
             out_metro = loc.normalize_location_fields(location_raw=mk)
+            self.assertIn(explicit_metro, out_metro["metro_areas"])
             out_city = loc.normalize_location_fields(
                 city=fix.get("city", ""),
                 state=fix.get("state", ""),
@@ -263,6 +296,13 @@ class TestLocationNormalization(unittest.TestCase):
                     out_metro["metro_areas"],
                     f"metro_to_city[{mk!r}] produced {out_metro['metro_areas']}, expected {out_city['metro_areas'][0]!r}",
                 )
+
+        # No fold collisions in location_raw_overrides
+        seen_lro: dict[str, str] = {}
+        for k in raw["location_raw_overrides"]:
+            fk = loc.fold_location(k)
+            self.assertNotIn(fk, seen_lro, f"Fold collision in location_raw_overrides: {seen_lro.get(fk)!r} vs {k!r}")
+            seen_lro[fk] = k
 
         # Every legacy_metro_spellings key and value must resolve to the canonical key
         for canonical, variants in raw.get("legacy_metro_spellings", {}).items():

@@ -34,6 +34,7 @@ from packs.shared import models  # noqa: E402
 from packs.search.core.location import (  # noqa: E402
     expand_city_variants,
     fold_location as _normalize_location_value,
+    load_location_mapping,
     metro_vocabulary,
     unambiguous_metro_areas_for_city,
 )
@@ -42,12 +43,6 @@ from packs.search.primitives.deep_search.location_scope import (  # noqa: E402
 )
 ROLE_TAXONOMY_PATH = ROOT / "packs/search/data/roles/canonical_role_taxonomy.json"
 METRO_VOCABULARY = metro_vocabulary()
-
-CITY_ALIASES = {
-    "sf": "San Francisco",
-    "s.f.": "San Francisco",
-    "nyc": "New York City",
-}
 
 # Prod expand emits city alias lists (e.g. NYC -> three spellings) so the In
 # filter matches whichever variant the index stores. Mirror that for cities
@@ -788,7 +783,13 @@ def _apply_location_alias_fallback(filters: dict[str, Any], query: str) -> None:
     q = " ".join(query.lower().split())
     company_nouns = "|".join(COMPANY_LOCATION_NOUNS)
     person_prefixes = "|".join(re.escape(prefix).replace(r"\ ", r"\s+") for prefix in PERSON_LOCATION_PREFIXES)
-    for alias, city in CITY_ALIASES.items():
+    shared_aliases = load_location_mapping().get("city_aliases") or {}
+    fallback_aliases = {
+        "sf": shared_aliases.get("sf", "San Francisco"),
+        "s.f.": shared_aliases.get("sf", "San Francisco"),
+        "nyc": "New York City",
+    }
+    for alias, city in fallback_aliases.items():
         token = _alias_token_pattern(alias)
         company_prefix = rf"\b{token}\s+(?:{company_nouns})\b"
         company_suffix = rf"\b(?:{company_nouns})\s+(?:in|based\s+in|located\s+in)\s+{token}\b"

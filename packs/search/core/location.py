@@ -152,6 +152,13 @@ CANONICAL_MACRO_REGIONS: dict[str, str] = {
     "western europe": "Western Europe",
 }
 
+CITY_STATES: frozenset[str] = frozenset({
+    "Singapore",
+    "Monaco",
+    "Vatican City",
+    "Vatican",
+})
+
 _LATIN_TRANSLIT = str.maketrans({
     "ø": "o",
     "ł": "l",
@@ -523,10 +530,11 @@ def resolve_city_alias(city: Any, *, country: Any = "") -> str:
 
 
 def expand_city_variants(city: Any, *, country: Any = "") -> list[str]:
-    """Return canonical city + exonym spelling variants for query-time matching.
+    """Return canonical city + exact-cased exonym/spelling variants for query matching.
 
-    Preserves recall on already-indexed legacy rows (e.g. 'Bangalore' alongside
-    'Bengaluru') without requiring an immediate cloud reindex.
+    Deduplicates by exact string (never folded) so accent/punctuation variants
+    like 'Zürich' + 'Zurich' or 'New York City' + 'New York' are preserved for
+    exact ``In`` filters while short acronyms ('SF', 'NYC') resolve cleanly.
     """
     text = _clean(city)
     if not text:
@@ -540,13 +548,18 @@ def expand_city_variants(city: Any, *, country: Any = "") -> list[str]:
         entries = [e for e in entries if e[0] == country_key]
 
     variants: list[str] = [canonical]
-    seen = {fold_location(canonical)}
+    seen = {canonical}
     for _, _, forms in entries:
         for form in forms:
-            fk = fold_location(form)
-            if fk not in seen:
-                seen.add(fk)
-                variants.append(form)
+            cleaned = _clean(form)
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                variants.append(cleaned)
+    # Preserve exact caller spelling (e.g. 'New York City', 'Montréal', 'St. Louis')
+    # unless it is a short shorthand acronym ('SF', 'NYC', 'LA', 'DC').
+    if text not in seen and len(text) > 4:
+        seen.add(text)
+        variants.append(text)
     return variants
 
 
@@ -563,12 +576,13 @@ def resolve_metro_alias(value: Any) -> str:
 
 
 def expand_metro_variants(metro: Any) -> list[str]:
-    """Return canonical metro + exact-cased legacy indexed spellings for query matching.
+    """Return canonical metro + legacy indexed spellings + exact caller spelling.
 
     Reads ``legacy_metro_spellings`` from the single canonical map so existing
-    un-reindexed rows in cloud TurboPuffer and local DuckDB (e.g. ``London Area``,
-    ``Greater Minneapolis-St. Paul Area``, ``Greater Bengaluru Area``) match
-    immediately while new ingests write canonical names only.
+    un-reindexed rows in cloud TurboPuffer and local DuckDB match immediately
+    while new ingests write canonical names only. Preserves exact non-lowercase
+    caller spellings (e.g. ``San Juan metropolitan area``, ``Zürich Metropolitan Area``,
+    ``Greater Boston``) so legacy rows carrying that exact string are never dropped.
     """
     text = _clean(metro)
     if not text:
@@ -582,6 +596,9 @@ def expand_metro_variants(metro: Any) -> list[str]:
         if cleaned and cleaned not in seen:
             seen.add(cleaned)
             variants.append(cleaned)
+    if text not in seen and text != text.lower():
+        seen.add(text)
+        variants.append(text)
     return variants
 
 
@@ -603,40 +620,24 @@ def is_core_metro_city(city: Any, metro: Any, *, country: Any = "") -> bool:
     return any(re.search(rf"\b{re.escape(tok)}\b", metro_folded) for tok in candidates)
 
 
-def _canonical_metro_from_raw(raw_key: str, fix: dict[str, Any], source: str = "") -> str:
-    """Resolve a matched metro_to_city entry to the authoritative canonical metro name."""
-    mapping = load_location_mapping()
-    aliases = mapping.get("metro_aliases") or {}
-    for candidate in (raw_key, source):
-        fk = fold_location(candidate)
-        if fk and fk in aliases:
-            return aliases[fk]
-
-    city = _clean(fix.get("city"))
-    country = normalize_country(fix.get("country"))
-    state = expand_state(_clean(fix.get("state")), country)
-    mapped = _metros_for_city(city, state, country)
-    if mapped:
-        return mapped[0]
-
-    source_clean = _clean(source)
-    if source_clean and source_clean.lower() != source_clean:
-        return source_clean
-    return raw_key.title()
-
-
 def _resolve_metro(value: str) -> tuple[dict[str, Any], str] | None:
     folded = fold_location(value)
     if not folded:
         return None
     mapping = load_location_mapping()
     metro_map = mapping.get("metro_to_city") or {}
-    if folded in metro_map:
-        fix = metro_map[folded]
-        return fix, _canonical_metro_from_raw(folded, fix, value)
-    for key, fix in metro_map.items():
-        if key and folded.startswith(key):
-            return fix, _canonical_metro_from_raw(key, fix, value)
+    fix = metro_map.get(folded)
+    if isinstance(fix, dict) and _clean(fix.get("metro")):
+        return fix, _clean(fix["metro"])
+    # Comma-delimited LinkedIn metro strings like 'London Area, United Kingdom' or
+    # 'Greater Oxford Area, United Kingdom' match the leading metro segment only —
+    # never arbitrary prefix words like 'Waco Area Chamber'.
+    if "," in value:
+        head_folded = fold_location(value.split(",", 1)[0])
+        if head_folded:
+            fix = metro_map.get(head_folded)
+            if isinstance(fix, dict) and _clean(fix.get("metro")):
+                return fix, _clean(fix["metro"])
     # Also recognize canonical metro names or metro_aliases directly
     alias_target = (mapping.get("metro_aliases") or {}).get(folded)
     if alias_target:
@@ -743,7 +744,7 @@ def metro_vocabulary() -> dict[str, str]:
     for raw_key, fix in (mapping.get("metro_to_city") or {}).items():
         if not isinstance(fix, dict):
             continue
-        canonical = _canonical_metro_from_raw(raw_key, fix)
+        canonical = _clean(fix.get("metro"))
         if canonical:
             vocab[fold_location(raw_key)] = canonical
             vocab.setdefault(fold_location(canonical), canonical)
@@ -795,6 +796,9 @@ def normalize_location_fields(
     raw_fix = (mapping.get("location_raw_overrides") or {}).get(raw_folded)
     if isinstance(raw_fix, dict):
         city_text, state_text, country_text = _apply_fix(raw_fix, city_text, state_text, country_text)
+        metro = _resolve_metro(raw_text)
+        if metro:
+            _append_unique(metros, metro[1])
     else:
         metro = _resolve_metro(raw_text)
         if metro:
