@@ -433,22 +433,22 @@ class SourceOnboardingTests(unittest.TestCase):
             def health(home, email, *, quota_app):
                 return gmail_token.TokenCheck('healthy') if quota_app in apps_working else None
 
-            with patch.object(gmail_token, 'check_token', side_effect=health), \
+            with patch.object(gmail_token, 'check_token', side_effect=health) as checked, \
                  patch.object(BrowserSetup, 'from_args', return_value=ok) as created, \
                  patch.object(TestUsers, 'from_args', return_value=ok), \
                  patch.object(workflow.oauth_browser, 'authorize_account', return_value={'status': 'ok'}) as signed_in:
                 onboarding._gmail_quota_apps(home, synced, count)
-            return [call.args[0].oauth_app for call in created.call_args_list], signed_in
+            return [call.args[0].oauth_app for call in created.call_args_list], signed_in, checked.call_count
 
-        created, signed_in = run()
+        created, signed_in, _ = run()
         self.assertEqual(created, ['quota2', 'quota3'])
         self.assertEqual([(call.args[2], call.kwargs['quota']) for call in signed_in.call_args_list],
                          [('quota2', True), ('quota3', True)])
         # A project whose sign-in still works reads from the start, so one fewer is set up.
         self.assertEqual(run(apps_working=('quota2',))[0], ['quota3'])
-        # A small sync, or one that has ended, sets nothing up.
+        # A small sync, or one that has ended, sets nothing up and asks Google nothing.
         count.add('casey@example.com', 2900, 3000)
-        self.assertEqual(run()[0], [])
+        self.assertEqual(run()[::2], ([], 0))
         count.add('casey@example.com', 0, 30000)
         self.assertEqual(run(ended=True)[0], [])
 

@@ -301,24 +301,26 @@ class SourceOnboarding:
     def _gmail_quota_apps(self, home: Path, synced: threading.Event, count: GmailCount) -> None:
         """Add extra Google projects to the running sync while the mail it has left needs them.
 
-        Every Gmail sync, the first or a later one, starts on the main project, and extra projects
-        whose sign-in still works join it at once. Another one is set up (project, OAuth client,
-        the mailboxes as test users, a sign-in per mailbox) whenever the mail left would take
-        GMAIL_QUOTA_WORTH_MINUTES or more at the current pace; it joins within 30 seconds. So a
-        daily sync of a few hundred messages sets nothing up, and a large first sync or a long
-        backlog grows to as many projects as it needs. Setup ends when the sync does, when Google
-        says the account may own no more projects, or at a step that does not finish."""
+        Every Gmail sync, the first or a later one, starts on the main project; msgvault adds any
+        extra project whose sign-in works within 30 seconds. Whenever the mail left would take
+        GMAIL_QUOTA_WORTH_MINUTES or more at the current pace, the next extra project is counted
+        in: one that already works costs nothing, otherwise it is set up (project, OAuth client,
+        the mailboxes as test users, a sign-in per mailbox). So a daily sync of a few hundred
+        messages asks Google nothing, and a large first sync or a long backlog grows to as many
+        projects as it needs. Setup ends when the sync does, when Google says the account may own
+        no more projects, or at a step that does not finish."""
         login = self.gmail_emails[0]
-        working = [app for app in msgvault_home.GMAIL_QUOTA_APPS if all(
-            (check := gmail_token.check_token(home, email, quota_app=app)) and check.status == "healthy"
-            for email in self.gmail_emails)]
-        projects = 1 + len(working)
-        for app in [app for app in msgvault_home.GMAIL_QUOTA_APPS if app not in working]:
+        projects = 1
+        for app in msgvault_home.GMAIL_QUOTA_APPS:
             while count.left() < projects * msgvault_home.GMAIL_PROJECT_MESSAGES_A_MINUTE * msgvault_home.GMAIL_QUOTA_WORTH_MINUTES:
                 if synced.wait(_QUOTA_CHECK_SECONDS):
                     return
             if synced.is_set():
                 return
+            projects += 1
+            if all((check := gmail_token.check_token(home, email, quota_app=app)) and check.status == "healthy"
+                   for email in self.gmail_emails):
+                continue  # already reading
             base = ["--home", str(home), "--oauth-app", app,
                     "--project", msgvault_home.default_project_id(f"{login} {app}")]
             setup = BrowserSetup.from_args(msgvault_parser().parse_args(
@@ -336,7 +338,6 @@ class SourceOnboarding:
             if any(oauth_browser.authorize_account(home, email, app, force=False, quota=True)["status"] != "ok"
                    for email in self.gmail_emails):
                 return
-            projects += 1
 
     def _gmail_quota_setup(self, home: Path, synced: threading.Event, count: GmailCount) -> threading.Thread | None:
         """Start adding extra projects beside the sync; None when this msgvault can't read through them."""
