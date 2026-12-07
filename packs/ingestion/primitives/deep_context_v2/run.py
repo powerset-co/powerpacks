@@ -49,6 +49,7 @@ from packs.ingestion.primitives.deep_context_v2.openai import load_env
 from packs.ingestion.primitives.deep_context_v2.realize.realize import Realize
 from packs.ingestion.primitives.deep_context_v2.review.commit import commit_review
 from packs.ingestion.primitives.share.person_labels import PersonLabels
+from packs.ingestion.primitives.share.web.model import SharePeople
 from packs.shared.web.server import DEFAULT_PORT, start_server as start_page, stop_page
 from packs.ingestion.primitives.deep_context_v2.synthesize.synthesize import DEFAULT_LIMIT as SYNTHESIZE_LIMIT
 from packs.ingestion.primitives.deep_context_v2.synthesize.synthesize import Synthesize
@@ -176,6 +177,9 @@ def realize(data_root: Path) -> Path:
     node = Realize(conn, data_root)
     _stage("realize", node)
     _stage("labels", PersonLabels(conn, data_root))
+    # The label columns of every family (warmth, worth, relationship) are filled here, not only when the People
+    # page is opened: the cloud sync reads families.warmth right after a scheduled refresh.
+    SharePeople(conn, data_root).refresh()
     conn.close()
     print(f"people.csv: {node.people_csv()}", flush=True)
     indexed = data_root / "search-index" / "people.csv"

@@ -16,7 +16,7 @@ One run is what Accounts' "Enrich imported data" does, unattended:
 Each run is one row of `.powerpacks/refresh/runs.sqlite` (`refresh_runs`): its trigger, status,
 sources and accounts synced, people before and after, whether search was rebuilt, problems,
 errors and timing. Settings (on/off, how often, the day and the time) are
-`.powerpacks/refresh/settings.json`.
+`.powerpacks/refresh/settings.json`; an install that has none gets weekly on Monday at 9:00 AM, on.
 
 Schedule: daily, weekly (a day of the week) or monthly (a day of the month; the 29th to 31st fall
 on a shorter month's last day), at the chosen time. A run the Mac was off or asleep for runs once
@@ -30,6 +30,8 @@ The Codex and Claude scheduled tasks (tasks.py) stay for anyone who wants them; 
 longer offers or installs them.
 
 Changelog:
+  2026-12-07: the refresh is on by default: an install with no saved settings is set to weekly on
+    Monday at 9:00 AM when the server starts. Settings saved earlier, on or off, are kept.
   2026-11-18: a refresh that did not fail ends by uploading the network to the cloud, on installs
     signed in with a @powerset.co account only.
   2026-11-18: after the import, each saved Logbook gets the new messages appended (local files
@@ -431,8 +433,19 @@ def start(root: Path, trigger: Trigger) -> Run:
     return get_run(root, run_id)  # type: ignore[return-value]
 
 
+def turn_on_by_default(root: Path) -> None:
+    """An install with no saved settings gets the refresh on, weekly on Monday at 9:00 AM. It counts as
+    turned on now, so the first run is the next Monday, not at once."""
+    if not (root / SETTINGS).exists():
+        write_settings(root, True, "09:00", "weekly", weekday=0)
+
+
 def scheduler(root: Path, *, tick: float = TICK_SECONDS) -> None:
     """The server's daily clock: start a run when one is due. Never raises."""
+    try:
+        turn_on_by_default(root)
+    except Exception:  # noqa: BLE001 - the clock still starts
+        traceback.print_exc()
     while True:
         try:
             settings = read_settings(root)
