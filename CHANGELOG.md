@@ -1,5 +1,27 @@
 # Changelog
 
+## [3.73.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.72.0...powerpacks-v3.73.0) (2026-12-08)
+
+
+### Features
+
+* **accounts:** WhatsApp links by phone number first, with the QR one click away ([#1283](https://github.com/powerset-co/powerpacks/issues/1283)) ([90e7a2a](https://github.com/powerset-co/powerpacks/commit/90e7a2ac0adee226ea5b7ee3b525d7ff1f93221d))
+* **companies:** show operator attribution in CompanyView Connected column ([#1299](https://github.com/powerset-co/powerpacks/issues/1299)) ([163dfc7](https://github.com/powerset-co/powerpacks/commit/163dfc7431282a2b5e70e2edb8185b89e060083f))
+* **gmail:** every Gmail sync adds Google projects while the mail it has left needs them ([#1277](https://github.com/powerset-co/powerpacks/issues/1277)) ([9a5da78](https://github.com/powerset-co/powerpacks/commit/9a5da78ff4ddf5279ced44b165356da17171f8c3))
+* **search-core:** unify location normalization & resolution into packs.search.core.location (0.4.0) ([#1297](https://github.com/powerset-co/powerpacks/issues/1297)) ([fb04557](https://github.com/powerset-co/powerpacks/commit/fb045573a40fea1e9c89fcea9f90b9cbab7778a6))
+
+
+### Bug Fixes
+
+* **indexing:** no company id 0; a company without a LinkedIn page keys by name with no link ([#1291](https://github.com/powerset-co/powerpacks/issues/1291)) ([bc56a6c](https://github.com/powerset-co/powerpacks/commit/bc56a6c5a1e521c0a6ce0159934dccfbdfc4cda3))
+* **whatsapp:** a left group in the participants cache adds no members or counts ([#1295](https://github.com/powerset-co/powerpacks/issues/1295)) ([681ead1](https://github.com/powerset-co/powerpacks/commit/681ead19165af4bf9ccefd12f70fc68650c551c7))
+* **whatsapp:** count group members' own messages so active group-only contacts import ([#1293](https://github.com/powerset-co/powerpacks/issues/1293)) ([b428bf8](https://github.com/powerset-co/powerpacks/commit/b428bf893e47b1634df5c42e28ab5f353fc90d44))
+
+
+### Documentation
+
+* add canonical Search & Entity Product Spec and remove retired docs ([#1296](https://github.com/powerset-co/powerpacks/issues/1296)) ([efb457c](https://github.com/powerset-co/powerpacks/commit/efb457c086585492bce97169ef9b412bcd439610))
+
 ## [3.72.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.71.0...powerpacks-v3.72.0) (2026-12-07)
 
 
