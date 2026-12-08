@@ -5,6 +5,7 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest"
 import { fetchSearchScope } from "@/lib/api/searches"
 import { pick } from "@/testing/select"
 import type { Company, CompanySearchResponse } from "@/types/companies"
+import type { PersonAttribution } from "@/types/searches"
 import { CompaniesPage } from "./CompaniesPage"
 
 vi.mock("@/lib/api/searches", () => ({ fetchSearchScope: vi.fn() }))
@@ -78,10 +79,40 @@ const PEOPLE = [
   },
 ]
 
+const ADA_ATTRIBUTION: PersonAttribution = {
+  person_id: "p1",
+  sources: [
+    { channel: "gmail", total_interactions: 14, operator_count: 1 },
+    { channel: "linkedin", total_interactions: 0, operator_count: 1 },
+  ],
+  operators: [
+    {
+      operator_id: "op-1",
+      operator_name: "Jordan Bravo",
+      channels: ["gmail", "linkedin"],
+      gmail_interactions: 14,
+      message_interactions: null,
+      gmail_account_details: [],
+      warmth: 3.2,
+    },
+  ],
+  total_interactions: 14,
+  warmth: 3.2,
+}
+
 /** The page over a mocked server: a list request answers Stripe, a company request its people. */
-function setup() {
+function setup(
+  attributionResponse: () => Promise<Response> = () => Promise.resolve(json({ attribution: {} })),
+) {
   vi.mocked(fetchSearchScope).mockResolvedValue(SCOPE)
-  const fetch = vi.fn((_url: string, init?: RequestInit) => {
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    matches: true,
+    media,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }))
+  const fetch = vi.fn((url: string, init?: RequestInit) => {
+    if (url === "/api/companies/attribution") return attributionResponse()
     const people = typeof init?.body === "string" && init.body.includes('"include_people":true')
     return Promise.resolve(
       json(list([people ? { ...STRIPE, people_offset: 0, people_has_more: false, people: PEOPLE } : STRIPE])),
@@ -94,7 +125,8 @@ function setup() {
     </QueryClientProvider>,
   )
   const requests = () => fetch.mock.calls.map(([, init]) => sent(init))
-  return { fetch, requests }
+  const calls = () => fetch.mock.calls.map(([url, init]) => ({ url, body: sent(init) }))
+  return { fetch, requests, calls }
 }
 
 const listRequest = (scope: string, name: string, sort = "people", dir = "desc") => ({
@@ -154,16 +186,21 @@ it("reloads the list for a new scope", async () => {
 })
 
 it("opens a company's people with the scope its list was loaded from", async () => {
-  const { requests } = setup()
+  const { calls } = setup()
   const results = await screen.findByRole("region", { name: "Companies" })
   fireEvent.click(within(results).getByRole("button", { name: "Stripe" }))
   const people = await screen.findByRole("region", { name: "People" })
   await within(people).findByText("Ada Lovelace")
-  expect(requests().at(-1)).toEqual({
+  expect(
+    calls()
+      .filter(({ url }) => url === "/api/companies/search")
+      .at(-1)?.body,
+  ).toEqual({
     scope: "local",
     id: "c-stripe",
     name: "Stripe",
     include_people: true,
+    include_descriptions: false,
     position_type: "all",
     people_limit: 50,
     people_offset: 0,
@@ -181,4 +218,54 @@ it("opens a company's people with the scope its list was loaded from", async () 
   fireEvent.change(within(people).getByLabelText("Search people by name"), { target: { value: "tur" } })
   expect(within(people).queryByText("Ada Lovelace")).toBeNull()
   expect(within(people).getByText("Alan Turing")).toBeTruthy()
+})
+
+it("loads network attribution for the visible people in the Connected column", async () => {
+  const { calls } = setup(() => Promise.resolve(json({ attribution: { p1: ADA_ATTRIBUTION } })))
+  const results = await screen.findByRole("region", { name: "Companies" })
+  fireEvent.click(within(results).getByRole("button", { name: "Stripe" }))
+  const people = await screen.findByRole("region", { name: "People" })
+  await within(people).findByText("Ada Lovelace")
+  expect(within(people).getByRole("columnheader", { name: "Connected" })).toBeTruthy()
+
+  await waitFor(() =>
+    expect(calls()).toContainEqual({
+      url: "/api/companies/attribution",
+      body: { scope: "local", person_ids: ["p1", "p2"] },
+    }),
+  )
+
+  expect(await within(people).findByRole("button", { name: "Gmail sources for Ada Lovelace" })).toBeTruthy()
+  expect(within(people).getByRole("button", { name: "Source operators for Ada Lovelace" })).toBeTruthy()
+  expect(within(people).getByText("Connected via Jordan Bravo")).toBeTruthy()
+  expect(within(people).getByText("JB")).toBeTruthy()
+  expect(within(people).getByRole("button", { name: "Warmth with Ada Lovelace" })).toBeTruthy()
+
+  // Alan Turing has no attribution entry and renders a muted dash.
+  const rows = within(people).getAllByRole("row")
+  const alanRow = rows.find((row) => row.textContent.includes("Alan Turing"))
+  expect(alanRow).toBeTruthy()
+  const alanCells = within(alanRow ?? people).getAllByRole("cell")
+  expect(alanCells[2]?.textContent).toBe("—")
+})
+
+it("keeps the people table readable with dashes when attribution fails", async () => {
+  setup(() =>
+    Promise.resolve(
+      new Response(JSON.stringify({ error: "attribution unavailable" }), {
+        status: 503,
+        headers: { "Content-Type": "application/json" },
+      }),
+    ),
+  )
+  const results = await screen.findByRole("region", { name: "Companies" })
+  fireEvent.click(within(results).getByRole("button", { name: "Stripe" }))
+  const people = await screen.findByRole("region", { name: "People" })
+  await within(people).findByText("Ada Lovelace")
+  expect(within(people).getByText("Alan Turing")).toBeTruthy()
+
+  await waitFor(() => {
+    const rows = within(people).getAllByRole("row").slice(1)
+    expect(rows.map((row) => within(row).getAllByRole("cell")[2]?.textContent)).toEqual(["—", "—"])
+  })
 })

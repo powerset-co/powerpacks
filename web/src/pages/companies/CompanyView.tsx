@@ -5,9 +5,11 @@ import { CompanyLogo, EmptyState } from "@/components/shared"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { fetchCompanyAttribution, searchCompanies } from "@/lib/api/companies"
 import { errorText } from "@/lib/api/http"
-import { searchCompanies } from "@/lib/api/companies"
+import { sourceFamilies } from "@/lib/searches/sources"
 import { LinkedInLink } from "@/pages/searches/run/LinkedInLink"
+import { NetworkSources } from "@/pages/searches/run/NetworkSources"
 import type { Company, CompanyPerson, CompanyScope } from "@/types/companies"
 
 import { CardHead, PageTable, Pager } from "./parts"
@@ -63,6 +65,7 @@ export function CompanyView({
         id: company.id,
         name: company.name,
         include_people: true,
+        include_descriptions: false,
         position_type: allPositions ? "all" : "current",
         people_limit: PEOPLE_PAGE_SIZE,
         people_offset: page * PEOPLE_PAGE_SIZE,
@@ -79,6 +82,13 @@ export function CompanyView({
 
   const shown = loaded ?? company
   const people = loaded?.people ?? []
+  const personIds = people.map((person) => person.id)
+  const attributionQuery = useQuery({
+    queryKey: ["company-attribution", scope, personIds],
+    queryFn: ({ signal }) => fetchCompanyAttribution(scope, personIds, signal),
+    enabled: personIds.length > 0,
+    retry: false,
+  })
   const filtered = people.filter((person) => matches(person, query))
   const pages = Math.max(1, Math.ceil(shown.people_count / PEOPLE_PAGE_SIZE))
   const start = page * PEOPLE_PAGE_SIZE
@@ -133,26 +143,43 @@ export function CompanyView({
               columns={[
                 { label: "Name", className: "font-medium" },
                 { label: "Position", className: "break-words" },
+                { label: "Connected", className: WIDE_ONLY },
                 { label: "Tenure", className: `tabular-nums text-muted-foreground ${WIDE_ONLY}` },
                 { label: "Current/Past" },
               ]}
-              grid="grid-cols-[minmax(0,1.2fr)_minmax(0,1.6fr)_64px_108px] max-[680px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px]"
+              grid="grid-cols-[minmax(0,1.1fr)_minmax(0,1.3fr)_minmax(150px,1fr)_56px_104px] max-[680px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px]"
               items={filtered}
               getKey={(person) => `${person.id}:${person.position_title}`}
-              cells={(person) => [
-                <span
-                  key="name"
-                  className="break-words [&_.result-linkedin]:ml-1.5 [&_.result-linkedin]:mr-0"
-                >
-                  {person.name}
-                  <LinkedInLink row={{ name: person.name, linkedin_url: profile(person) }} />
-                </span>,
-                person.position_title || "—",
-                tenure(person.tenure_years),
-                <Badge key="status" variant={person.is_current ? "ok" : "muted"}>
-                  {person.is_current ? "Current" : "Past"}
-                </Badge>,
-              ]}
+              cells={(person) => {
+                const attr = attributionQuery.data?.attribution[person.id] ?? null
+                const connected =
+                  attr && (sourceFamilies(attr).length > 0 || attr.operators.length > 0) ? (
+                    <NetworkSources key="connected" attribution={attr} name={person.name} />
+                  ) : attributionQuery.isPending && personIds.length > 0 ? (
+                    <span key="connected" className="text-muted-foreground">
+                      …
+                    </span>
+                  ) : (
+                    <span key="connected" className="text-muted-foreground">
+                      —
+                    </span>
+                  )
+                return [
+                  <span
+                    key="name"
+                    className="break-words [&_.result-linkedin]:ml-1.5 [&_.result-linkedin]:mr-0"
+                  >
+                    {person.name}
+                    <LinkedInLink row={{ name: person.name, linkedin_url: profile(person) }} />
+                  </span>,
+                  person.position_title || "—",
+                  connected,
+                  tenure(person.tenure_years),
+                  <Badge key="status" variant={person.is_current ? "ok" : "muted"}>
+                    {person.is_current ? "Current" : "Past"}
+                  </Badge>,
+                ]
+              }}
             />
           </>
         )}
