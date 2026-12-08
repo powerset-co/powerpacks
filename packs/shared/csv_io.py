@@ -45,9 +45,13 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
+
+_FORMULA_PREFIXES = ("=", "+", "@", "\t", "\r")
+_PLAIN_NEG_NUMBER = re.compile(r"^-\d+(?:\.\d+)?$")
 
 
 class CsvIO:
@@ -81,6 +85,16 @@ class CsvIO:
         """Drop-in for ``csv.reader`` with the field-size guard applied."""
         cls.ensure_field_limit()
         return csv.reader(f, *args, **kwargs)
+
+    @classmethod
+    def safe_csv_cell(cls, value: Any) -> Any:
+        """Neutralize spreadsheet formula triggers on string cells while leaving numbers intact."""
+        if isinstance(value, str) and value:
+            if value[0] in _FORMULA_PREFIXES:
+                return "'" + value
+            if value[0] == "-" and not _PLAIN_NEG_NUMBER.match(value):
+                return "'" + value
+        return value
 
     @classmethod
     def dict_writer(cls, f: Any, *args: Any, **kwargs: Any) -> "csv.DictWriter":

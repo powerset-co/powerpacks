@@ -423,13 +423,26 @@ class SalesNavPipelineTests(unittest.TestCase):
 
     def test_sales_cloud_search_refuses_an_api_that_ignores_a_new_filter(self):
         old_api = {"leads": [], "filters_used": {"company_ids": [1]}}
-        new_api = {"leads": [], "filters_used": {"company_ids": [1], "years_in_position": "2", "any_degree": True}}
+        new_api = {"leads": [], "filters_used": {"company_ids": [1], "years_in_position": "2", "any_degree": True, "school_ids": [1792]}}
         with mock.patch.object(sales, "cloud_call", return_value=old_api):
-            with self.assertRaisesRegex(RuntimeError, "years_in_position, any_degree"):
-                sales.cloud_search({"company_ids": [1], "years_in_position": "2", "any_degree": True})
+            with self.assertRaisesRegex(RuntimeError, "years_in_position, any_degree, school_ids"):
+                sales.cloud_search({"company_ids": [1], "years_in_position": "2", "any_degree": True, "school_ids": [1792]})
             self.assertEqual(sales.cloud_search({"company_ids": [1]}), old_api)
         with mock.patch.object(sales, "cloud_call", return_value=new_api):
-            self.assertEqual(sales.cloud_search({"company_ids": [1], "years_in_position": "2", "any_degree": True}), new_api)
+            self.assertEqual(sales.cloud_search({"company_ids": [1], "years_in_position": "2", "any_degree": True, "school_ids": [1792]}), new_api)
+
+    def test_sales_resolve_schools_cloud_and_local_rejection(self):
+        cloud_answer = {"resolved_companies": {}, "resolved_titles": {}, "resolved_schools": {"Stanford": [{"school_id": 1792, "name": "Stanford University"}]}}
+        with mock.patch.object(sales, "cloud_call", return_value=cloud_answer) as cloud, mock.patch.object(sales, "emit"):
+            rc = sales.cmd_resolve(SimpleNamespace(set_id="set-1", company=None, title=None, school=["Stanford"]))
+        self.assertEqual(rc, 0)
+        cloud.assert_called_once_with("/resolve", {"set_id": "set-1", "companies": None, "titles": None, "schools": ["Stanford"]})
+        with mock.patch.object(sales, "emit") as emitted:
+            rc_local = sales.cmd_resolve(SimpleNamespace(set_id="", company=None, title=None, school=["Stanford"]))
+        self.assertEqual(rc_local, 1)
+        self.assertIn("needs a Powerset set", emitted.call_args.args[0]["error"])
+        self.assertEqual(sales.filters_description({"company_ids": [1], "company_names": {"1": "Modal"}, "school_ids": [1792], "school_names": {"1792": "Stanford"}}),
+                         "company=Modal; school=Stanford")
 
     def test_sales_run_searches_sweeps_a_marked_query_and_says_when_it_is_capped(self):
         with tempfile.TemporaryDirectory() as tmp:

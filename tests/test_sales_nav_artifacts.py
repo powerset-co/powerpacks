@@ -26,15 +26,25 @@ class CareerFactsTests(unittest.TestCase):
 
     def test_work_years_start_after_college_and_skip_internships(self) -> None:
         experiences = [
-            {"title": "Fund Controller", "start_year": 2025, "is_current": True},
-            {"title": "Senior Fund Accountant", "start_year": 2021, "end_year": 2025},
-            {"title": "Summer Analyst", "start_year": 2020, "end_year": 2020},
-            {"title": "Cashier", "start_year": 2016, "end_year": 2018},
+            {"title": "Fund Controller", "company_name": "Northwind Admin, LLC", "start_year": 2025, "is_current": True},
+            {"title": "Senior Fund Accountant", "company_name": "Northwind Admin", "start_year": 2021, "end_year": 2025},
+            {"title": "Summer Analyst", "company_name": "Big Bank", "start_year": 2020, "end_year": 2020},
+            {"title": "Cashier", "company_name": "Shop", "start_year": 2016, "end_year": 2018},
         ]
-        education = [{"degree": "High School Diploma", "end_year": 2016}, {"degree": "Bachelor of Science", "end_year": 2020},
-                     {"degree": "MBA", "end_year": 2024}]
-        self.assertEqual(self.facts("Fund Controller", experiences, education, this_year=2026),
-                         {"role_start_year": 2025, "work_years": 5})
+        education = [
+            {"school": "Lincoln High", "degree": "High School Diploma", "end_year": 2016},
+            {"school": "UC Berkeley", "degree": "Bachelor of Science", "field_of_study": "Economics", "end_year": 2020},
+            {"school": "Stanford GSB", "degree": "MBA", "end_year": 2024},
+        ]
+        self.assertEqual(
+            self.facts("Fund Controller", experiences, education, this_year=2026, company="Northwind Admin"),
+            {
+                "role_start_year": 2025,
+                "work_years": 5,
+                "prior_same_firm": True,
+                "schools": "Lincoln High (High School Diploma, 2016) | UC Berkeley (Bachelor of Science, Economics, 2020) | Stanford GSB (MBA, 2024)",
+            },
+        )
 
     def test_current_role_is_the_one_matching_the_title(self) -> None:
         experiences = [{"title": "Board Member", "start_year": 2026, "is_current": True},
@@ -42,10 +52,41 @@ class CareerFactsTests(unittest.TestCase):
         self.assertEqual(self.facts("controller", experiences, [], this_year=2026)["role_start_year"], 2023)
 
     def test_no_degree_falls_back_to_the_first_job_and_empty_profiles_stay_blank(self) -> None:
-        self.assertEqual(self.facts("Controller", [{"title": "Accountant", "start_year": 2010}], [], this_year=2026),
-                         {"role_start_year": None, "work_years": 16})
-        self.assertEqual(self.facts("Controller", [], [], this_year=2026),
-                         {"role_start_year": None, "work_years": None})
+        self.assertEqual(
+            self.facts("Controller", [{"title": "Accountant", "company_name": "Other Co", "start_year": 2010}], [], this_year=2026, company="Acme"),
+            {"role_start_year": None, "work_years": 16, "prior_same_firm": False, "schools": ""},
+        )
+        self.assertEqual(
+            self.facts("Controller", [], [], this_year=2026, company="Acme"),
+            {"role_start_year": None, "work_years": None, "prior_same_firm": None, "schools": ""},
+        )
+
+    def test_future_graduation_year_preserves_work_years_and_schools_while_blocking_future_jobs(self) -> None:
+        experiences = [
+            {"title": "Software Engineer", "company_name": "Example Labs", "start_year": 2025, "is_current": True},
+            {"title": "Future Role", "company_name": "Example Labs", "start_year": 2028, "is_current": True},
+        ]
+        education = [{"school": "Stanford University", "degree": "BS", "field_of_study": "CS", "end_year": 2027}]
+        got = self.facts("Software Engineer", experiences, education, this_year=2026, company="Example Labs")
+        self.assertEqual(got["role_start_year"], 2025)
+        self.assertEqual(got["work_years"], 1)
+        self.assertEqual(got["schools"], "Stanford University (BS, CS, 2027)")
+
+    def test_norm_firm_only_strips_trailing_legal_suffixes(self) -> None:
+        mod = load_primitive()
+        self.assertEqual(mod._norm_firm("Northwind Admin, LLC"), "northwind admin")
+        self.assertEqual(mod._norm_firm("Co-op Bank"), "co op bank")
+        self.assertEqual(mod._norm_firm("LP Analytics Inc."), "lp analytics")
+
+    def test_csv_value_neutralizes_spreadsheet_formulas_but_keeps_plain_numbers(self) -> None:
+        mod = load_primitive()
+        self.assertEqual(mod.csv_value("=cmd|' /C calc'!A0"), "'=cmd|' /C calc'!A0")
+        self.assertEqual(mod.csv_value("+SUM(A1:A2)"), "'+SUM(A1:A2)")
+        self.assertEqual(mod.csv_value("-1+1"), "'-1+1")
+        self.assertEqual(mod.csv_value("@evil"), "'@evil")
+        self.assertEqual(mod.csv_value("-5"), "-5")
+        self.assertEqual(mod.csv_value("Normal Title"), "Normal Title")
+        self.assertEqual(mod.csv_value(2025), 2025)
 
 
 class SalesNavArtifactsTests(unittest.TestCase):
@@ -265,6 +306,9 @@ class SalesNavArtifactsTests(unittest.TestCase):
             self.assertIn("real estate finance", ada["summary"])
             self.assertIn("Brookfield", ada["experiences"])
             self.assertIn("MIT", ada["education"])
+            self.assertEqual(ada["schools"], "MIT (BS, Computer Science, 2010)")
+            self.assertEqual(ada["prior_same_firm"], "False")
+            self.assertEqual(ada["mutual_names"], "Mallory Mutual; Quinn Mutual; Pat")
             self.assertIn("203", ada["mutual_member_ids"])
             mallory = next(row for row in mutual_rows if row["mutual_member_id"] == "201")
             self.assertEqual(mallory["mutual_linkedin_url"], "https://www.linkedin.com/in/mallory")

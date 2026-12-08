@@ -26,7 +26,7 @@ import math
 import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
-from urllib.parse import urlencode
+from urllib.parse import quote, unquote, urlencode
 
 import httpx
 
@@ -50,35 +50,71 @@ EVIDENCE_POLICY = (
     "For tenure merge same-company promotions, ignore internships/advisory/volunteer sidelines, "
     "do not double-count overlapping jobs or count a current short role as a completed departure.")
 _HANDLE = re.compile(r"linkedin\.com/in/([^/?#]+)", re.I)
+_BAD_HANDLE_CHARS = re.compile(r"[\s\u2018\u2019\u201c\u201d]")
 _FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$")
 
 
 def canonical_linkedin(url: Any) -> str | None:
-    """Reporting's canonical form: https://www.linkedin.com/in/<lowercase handle>."""
+    """Reporting's canonical form: https://www.linkedin.com/in/<lowercase handle>.
+
+    Unquotes before lowercasing and validating so raw and percent-encoded inputs
+    produce one idempotent canonical URL and encoded quotes/whitespace are rejected.
+    """
     match = _HANDLE.search(str(url or ""))
-    return f"https://www.linkedin.com/in/{match.group(1).lower()}" if match else None
+    if not match:
+        return None
+    handle = unquote(match.group(1)).strip().lower()
+    if not handle or _BAD_HANDLE_CHARS.search(handle):
+        return None
+    return f"https://www.linkedin.com/in/{quote(handle, safe='-._~')}"
 
 
-def taste_url(urls: Sequence[str]) -> str:
-    return f"{TASTE_HOST}/api/taste/scores?{urlencode([('linkedin_url', url) for url in urls])}"
+def taste_url(urls: Sequence[str], *, scoring_mode: str | None = None) -> str:
+    params: list[tuple[str, str]] = []
+    if scoring_mode:
+        params.append(("scoring_mode", scoring_mode))
+    params.extend(("linkedin_url", url) for url in urls)
+    return f"{TASTE_HOST}/api/taste/scores?{urlencode(params)}"
+
+
+def parse_taste_records(payload: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """Canonical URL -> {score, scored_at, status} for each result item."""
+    records: dict[str, dict[str, Any]] = {}
+    for item in payload["results"]:
+        score = item.get("score")
+        status = str(item.get("status") or "")
+        if status == "scored":
+            if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score):
+                raise ValueError("Taste score must be a finite number")
+            parsed_score: float | None = float(score)
+        else:
+            parsed_score = None
+        raw_url = item["linkedin_url"]
+        key = canonical_linkedin(raw_url) or raw_url
+        records[key] = {
+            "score": parsed_score,
+            "scored_at": item.get("scored_at"),
+            "status": status,
+        }
+    return records
 
 
 def parse_taste(payload: Mapping[str, Any]) -> dict[str, float | None]:
     """Canonical URL -> score for scored people, None for not_scored."""
-    scores: dict[str, float | None] = {}
-    for item in payload["results"]:
-        score = item.get("score")
-        if item["status"] == "scored":
-            if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score):
-                raise ValueError("Taste score must be a finite number")
-            scores[item["linkedin_url"]] = float(score)
-        else:
-            scores[item["linkedin_url"]] = None
-    return scores
+    return {url: rec["score"] for url, rec in parse_taste_records(payload).items()}
 
 
-async def fetch_taste(http: httpx.AsyncClient, urls: Sequence[str], api_key: str) -> dict[str, float | None]:
-    response = await http.get(taste_url(urls), headers={"Authorization": f"Bearer {api_key}"})
+async def fetch_taste(
+    http: httpx.AsyncClient,
+    urls: Sequence[str],
+    api_key: str,
+    *,
+    scoring_mode: str | None = None,
+) -> dict[str, float | None]:
+    response = await http.get(
+        taste_url(urls, scoring_mode=scoring_mode),
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
     response.raise_for_status()
     return parse_taste(response.json())
 

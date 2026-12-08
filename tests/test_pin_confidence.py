@@ -61,8 +61,21 @@ class PinConfidenceHelperTests(unittest.TestCase):
     def test_canonical_linkedin_matches_reporting_form(self):
         self.assertEqual(pc.canonical_linkedin("https://linkedin.com/in/Jordan-Bravo/"), "https://www.linkedin.com/in/jordan-bravo")
         self.assertEqual(pc.canonical_linkedin("http://www.linkedin.com/in/casey-c?trk=1"), "https://www.linkedin.com/in/casey-c")
+        encoded = pc.canonical_linkedin("https://www.linkedin.com/in/José-García/")
+        self.assertEqual(encoded, "https://www.linkedin.com/in/jos%C3%A9-garc%C3%ADa")
+        # Idempotent across raw, uppercase-encoded, and lowercase-encoded inputs
+        self.assertEqual(pc.canonical_linkedin(encoded), encoded)
+        self.assertEqual(pc.canonical_linkedin("https://www.linkedin.com/in/jos%c3%a9-garc%c3%ada"), encoded)
+        # Rejects raw and percent-encoded curly quotes or whitespace
+        self.assertIsNone(pc.canonical_linkedin("https://www.linkedin.com/in/o’brien"))
+        self.assertIsNone(pc.canonical_linkedin("https://www.linkedin.com/in/o%E2%80%99brien"))
+        self.assertIsNone(pc.canonical_linkedin("https://www.linkedin.com/in/jane%20doe"))
         self.assertIsNone(pc.canonical_linkedin(""))
         self.assertIsNone(pc.canonical_linkedin("https://example.com/jordan"))
+
+    def test_taste_url_includes_scoring_mode_only_when_requested(self):
+        self.assertNotIn("scoring_mode", pc.taste_url(["https://www.linkedin.com/in/a"]))
+        self.assertIn("scoring_mode=employee", pc.taste_url(["https://www.linkedin.com/in/a"], scoring_mode="employee"))
 
     def test_parse_taste_keeps_not_scored_as_none_and_rejects_bad_scores(self):
         parsed = pc.parse_taste({"results": [

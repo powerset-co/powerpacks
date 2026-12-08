@@ -372,7 +372,12 @@ Keep execution quiet except for these milestones from `run`:
 - Say `<N> found`.
 - For local results, say `found (local)`.
 - In the Powerpacks desktop app (the developer instructions say you are its assistant), stop
-  there: the results pane beside the chat shows the ranked list.
+  there for a plain search: the results pane beside the chat shows the ranked list.
+- If the user explicitly asked for a CSV export or Talent Index / email enrichment, run
+  `uv run --env-file .env --project . python packs/search/primitives/enrich_csv/enrich_csv.py`
+  (`talent-index` is free; `emails` requires confirmation via `--confirm-spend` and `--max-credits`)
+  on the run's CSV, save the final CSV in the run's `exports/` folder, and report the row count,
+  file path, and a Markdown preview table (up to 25 rows).
 - Outside the app: say `Run artifacts: <artifact-dir>` and show the top 10 ranked rows from the
   run's `csv` artifact as a Markdown table (rank, name, title/company, location, LinkedIn URL).
 

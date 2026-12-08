@@ -14,11 +14,18 @@ import argparse
 import csv
 import json
 import re
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[4]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from packs.shared.csv_io import CsvIO  # noqa: E402
 
 
 LEAD_FIELDS = [
@@ -46,6 +53,9 @@ LEAD_FIELDS = [
     "education",
     "role_start_year",
     "work_years",
+    "prior_same_firm",
+    "schools",
+    "mutual_names",
     "inferred_birth_year",
     "age",
     "result_index",
@@ -298,6 +308,7 @@ def normalize_lead(
             lead.get("title") or row.get("title"),
             lead.get("experiences") or row.get("experiences") or [],
             lead.get("education") or row.get("education") or [],
+            company=lead.get("company") or row.get("company"),
         ),
         "inferred_birth_year": lead.get("inferred_birth_year") or row.get("inferred_birth_year"),
         "result_index": row.get("result_index", page_meta.get("offset", 0) + index),
@@ -517,36 +528,93 @@ def cmd_ingest_member_urls(args: argparse.Namespace) -> None:
 INTERNSHIP = re.compile(r"\b(intern|internship|co-?op|summer (analyst|associate)|trainee|student|teaching assistant)\b", re.I)
 BACHELORS = re.compile(r"\b(bachelor|b\.?\s?[as]\.?c?|bba|b\.?com|bsba|undergraduate)\b", re.I)
 PRE_COLLEGE = re.compile(r"\b(high school|secondary|diploma|ged)\b", re.I)
+_TRAILING_FIRM_SUFFIX = re.compile(r"(?:\s+(?:inc|llc|lp|llp|ltd|corp|co|plc))+$")
 
 
-def career_facts(title: Any, experiences: list[dict[str, Any]], education: list[dict[str, Any]], this_year: int | None = None) -> dict[str, Any]:
-    """Year the current role began and years worked since college (internships out).
+def _norm_firm(value: Any) -> str:
+    cleaned = " ".join(re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).split())
+    return _TRAILING_FIRM_SUFFIX.sub("", cleaned).strip()
 
-    Both come from profile years alone and are blank when the profile lacks them. Age is not
-    worked out here: it comes from the birth-year inference the pipeline runs on request.
+
+def _format_schools(education: list[dict[str, Any]], edu_year: Any) -> str:
+    parts: list[str] = []
+    for entry in education or []:
+        if not isinstance(entry, dict):
+            continue
+        school = str(entry.get("school") or entry.get("school_name") or "").strip()
+        if not school:
+            continue
+        details = [
+            str(entry.get("degree") or "").strip(),
+            str(entry.get("field_of_study") or "").strip(),
+            str(edu_year(entry.get("end_year")) or ""),
+        ]
+        meta = ", ".join(item for item in details if item)
+        parts.append(f"{school} ({meta})" if meta else school)
+    return " | ".join(parts)
+
+
+def career_facts(
+    title: Any,
+    experiences: list[dict[str, Any]],
+    education: list[dict[str, Any]],
+    this_year: int | None = None,
+    company: Any = None,
+) -> dict[str, Any]:
+    """Current role start, work years since college, prior same-firm flag, and education summary.
+
+    Employment years and completed graduation years stay capped at ``this_year`` so current
+    students do not lose ``work_years``; ``schools`` text allows end years up to ``this_year + 6``.
+    ``prior_same_firm`` is ``None`` when experience history or current firm is missing (unknown,
+    never treated as external hire).
     """
     this_year = this_year or datetime.now(timezone.utc).year
-    def year(value: Any) -> int | None:
+
+    def job_year(value: Any) -> int | None:
         return int(value) if str(value or "").strip().isdigit() and 1940 < int(value) <= this_year else None
 
-    current = [e for e in experiences if e.get("is_current") and year(e.get("start_year"))]
+    def edu_year(value: Any) -> int | None:
+        return int(value) if str(value or "").strip().isdigit() and 1940 < int(value) <= this_year + 6 else None
+
+    current = [e for e in experiences if e.get("is_current") and job_year(e.get("start_year"))]
     same_title = [e for e in current if str(e.get("title") or "").strip().lower() == str(title or "").strip().lower()]
-    role_start = max((year(e["start_year"]) for e in same_title or current), default=None)
+    current_role = max(same_title or current, key=lambda e: job_year(e.get("start_year")) or 0, default=None)
+    role_start = job_year(current_role["start_year"]) if current_role else None
 
-    college = [e for e in education if year(e.get("end_year")) and not PRE_COLLEGE.search(str(e.get("degree") or ""))]
+    college = [e for e in education if job_year(e.get("end_year")) and not PRE_COLLEGE.search(str(e.get("degree") or ""))]
     bachelors = [e for e in college if BACHELORS.search(str(e.get("degree") or ""))]
-    graduated = min((year(e["end_year"]) for e in bachelors or college), default=None)
+    graduated = min((job_year(e["end_year"]) for e in bachelors or college), default=None)
 
-    starts = [year(e.get("start_year")) for e in experiences if not INTERNSHIP.search(str(e.get("title") or ""))]
+    starts = [job_year(e.get("start_year")) for e in experiences if not INTERNSHIP.search(str(e.get("title") or ""))]
     starts = [y for y in starts if y and (graduated is None or y >= graduated)]
     first_job = min(starts, default=None)
-    return {"role_start_year": role_start, "work_years": this_year - first_job if first_job else None}
+
+    firm_key = _norm_firm(company or (current_role.get("company_name") if current_role else ""))
+    prior_same_firm: bool | None = None
+    if experiences and firm_key:
+        prior_same_firm = any(
+            e is not current_role
+            and _norm_firm(e.get("company_name")) == firm_key
+            and (
+                not e.get("is_current")
+                or (role_start is not None and (job_year(e.get("start_year")) or role_start) < role_start)
+                or str(e.get("title") or "").strip().lower() != str((current_role or {}).get("title") or title or "").strip().lower()
+            )
+            for e in experiences
+        )
+
+    return {
+        "role_start_year": role_start,
+        "work_years": this_year - first_job if first_job else None,
+        "prior_same_firm": prior_same_firm,
+        "schools": _format_schools(education, edu_year),
+    }
 
 
 def csv_value(value: Any) -> Any:
     if isinstance(value, (dict, list)):
         return json.dumps(value, sort_keys=True)
-    return value
+    return CsvIO.safe_csv_cell(value)
 
 
 def write_csv(path: Path, rows: list[dict[str, Any]], fields: list[str]) -> None:
@@ -566,6 +634,19 @@ def cmd_export(args: argparse.Namespace) -> None:
     mutuals = read_jsonl(paths["mutuals_jsonl"])
     for row in leads + mutuals:
         row.pop("source_account_id", None)
+    mutuals_by_lead: dict[str, list[dict[str, Any]]] = {}
+    for edge in mutuals:
+        lmid = str(edge.get("lead_member_id") or "")
+        if lmid:
+            mutuals_by_lead.setdefault(lmid, []).append(edge)
+    for row in leads:
+        edges = sorted(
+            mutuals_by_lead.get(str(row.get("member_id") or ""), []),
+            key=lambda e: int_or_zero(e.get("total_interactions")),
+            reverse=True,
+        )
+        names = list(dict.fromkeys(str(e.get("mutual_name") or "").strip() for e in edges if str(e.get("mutual_name") or "").strip()))
+        row["mutual_names"] = "; ".join(names[:10])
     leads_csv = paths.get("final_leads_csv") or paths.get("leads_csv")
     mutuals_csv = paths.get("final_mutuals_csv") or paths.get("mutuals_csv")
     if not leads_csv or not mutuals_csv:
