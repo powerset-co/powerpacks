@@ -2,6 +2,8 @@
 // (network-search-app companySearchServiceV2.ts), which the local server answers in kind for the
 // local index (packs/shared/web/companies.py). Only the fields the page reads.
 
+import type { PersonAttribution } from "@/types/searches"
+
 /** "local", or a Powerset set id. */
 export type CompanyScope = string
 
@@ -15,6 +17,7 @@ export interface CompanySearchRequest {
   sort?: CompanySort
   dir?: "asc" | "desc"
   include_people?: boolean
+  include_descriptions?: boolean
   position_type: "current" | "all"
   people_limit?: number
   people_offset?: number
@@ -52,4 +55,8 @@ export interface CompanySearchResponse {
   total: number
   limit: number
   offset: number
+}
+
+export interface CompanyAttributionResponse {
+  attribution: Record<string, PersonAttribution>
 }

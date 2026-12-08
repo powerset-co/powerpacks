@@ -40,11 +40,15 @@ def local_index(tmp_path, monkeypatch):
             ('c-new', 'c', 'atlas', 'Engineer', true, 1, 1640995200, NULL, 'senior', NULL)""")
         conn.execute('''CREATE TABLE local_person_profiles (
             id VARCHAR, person_id VARCHAR, full_name VARCHAR, headline VARCHAR,
-            linkedin_url VARCHAR, public_identifier VARCHAR)''')
+            linkedin_url VARCHAR, public_identifier VARCHAR,
+            source_channels VARCHAR[], interaction_counts JSON, total_interactions BIGINT)''')
         conn.execute("""INSERT INTO local_person_profiles VALUES
-            ('a', 'a', 'Jordan Bravo', 'Builder', 'https://linkedin.com/in/jordan-bravo', 'jordan-bravo'),
-            ('b', 'b', 'Casey Example', 'Founder', 'https://linkedin.com/in/casey-example', 'casey-example'),
-            ('c', 'c', 'Sam Example', NULL, NULL, NULL)""")
+            ('a', 'a', 'Jordan Bravo', 'Builder', 'https://linkedin.com/in/jordan-bravo', 'jordan-bravo',
+             ['gmail_msgvault', 'imessage', 'linkedin_csv'], '{"gmail": 10, "imessage": 2}', 12),
+            ('b', 'b', 'Casey Example', 'Founder', 'https://linkedin.com/in/casey-example', 'casey-example',
+             [], NULL, NULL),
+            ('c', 'c', 'Sam Example', NULL, NULL, NULL,
+             ['whatsapp'], '{"whatsapp": 4}', 4)""")
     return path
 
 
@@ -232,6 +236,7 @@ def test_no_local_index_is_conflict(tmp_path, monkeypatch):
 
 def test_cloud_proxy():
     body = {'scope': 'set-example', 'set_id': 'ignored', 'name': 'Stripe', 'include_people': True,
+            'include_descriptions': False,
             'position_type': 'all', 'people_limit': 2, 'people_offset': 1,
             'people_sort': 'name', 'people_dir': 'asc', 'limit': 3, 'offset': 2}
     cloud = {'companies': [{'id': 'cloud-id', 'people_count': 9}], 'total': 1, 'limit': 3, 'offset': 2}
@@ -251,6 +256,150 @@ def test_cloud_proxy():
         status, raw = request('/api/companies/search', {'scope': 'set-example', 'limit': 3})
         assert status == HTTPStatus.SERVICE_UNAVAILABLE
         assert json.loads(raw) == {'detail': 'directory unavailable'}
+
+
+def test_local_include_descriptions_false_skips_position_description(local_index):
+    result = companies.search({
+        'scope': 'local', 'id': 'stripe', 'include_people': True,
+        'include_descriptions': False, 'position_type': 'current',
+    })
+    person = result['companies'][0]['people'][0]
+    assert person['id'] == 'a'
+    assert person['position_description'] is None
+    assert person['all_positions'][0]['position_description'] is None
+
+
+def test_local_attribution(local_index):
+    local_index.with_name('manifest.json').write_text(json.dumps({'operator_id': 'owner-1'}))
+    owner = local_index.parent.parent / 'deep-context' / 'owner.json'
+    owner.parent.mkdir(parents=True)
+    owner.write_text(json.dumps({'name': 'Alex Owner'}))
+
+    status, raw = request('/api/companies/attribution', {
+        'scope': 'local', 'person_ids': ['a', '', 'a', 'b', 'missing'],
+    })
+    assert status == HTTPStatus.OK
+    payload = json.loads(raw)
+    assert set(payload['attribution']) == {'a', 'b'}
+    assert payload['attribution']['a'] == {
+        'person_id': 'a',
+        'sources': [
+            {'channel': 'gmail', 'total_interactions': 10, 'operator_count': 1},
+            {'channel': 'imessage', 'total_interactions': 2, 'operator_count': 1},
+            {'channel': 'linkedin', 'total_interactions': 0, 'operator_count': 1},
+        ],
+        'operators': [{
+            'operator_id': 'owner-1',
+            'operator_name': 'Alex Owner',
+            'channels': ['gmail', 'imessage', 'linkedin'],
+            'gmail_interactions': 10,
+            'message_interactions': 2,
+            'gmail_account_details': [],
+            'warmth': None,
+        }],
+        'total_interactions': 12,
+        'warmth': None,
+    }
+    assert payload['attribution']['b']['sources'] == []
+    assert payload['attribution']['b']['total_interactions'] == 0
+    # Python helper returns lists (not tuples) cleanly too.
+    direct = companies.attribution({'scope': 'local', 'person_ids': ['a']})
+    assert isinstance(direct['attribution']['a']['sources'], list)
+    assert isinstance(direct['attribution']['a']['operators'], list)
+    assert isinstance(direct['attribution']['a']['operators'][0]['channels'], list)
+    assert isinstance(direct['attribution']['a']['operators'][0]['gmail_account_details'], list)
+
+
+def test_cloud_attribution():
+    cloud_rows = [
+        {
+            'person_id': 'p1',
+            'sources': [{'channel': 'gmail', 'total_interactions': 14, 'operator_count': 1}],
+            'operators': [{
+                'operator_id': 'op-1',
+                'operator_name': 'Morgan Example',
+                'channels': ['gmail'],
+                'gmail_interactions': 14,
+                'gmail_account_details': [{'email': 'morgan@example.com', 'interactions': 14}],
+                'warmth': 3.4,
+            }],
+            'total_interactions': 14,
+            'warmth': 3.4,
+        },
+        {
+            'person_id': 'p2',
+            'sources': [{'channel': 'linkedin', 'total_interactions': 0, 'operator_count': 1}],
+            'operators': [{
+                'operator_id': 'op-2',
+                'operator_name': 'Riley Example',
+                'channels': ['linkedin'],
+            }],
+            'total_interactions': 0,
+        },
+    ]
+    response = MagicMock()
+    response.__enter__.return_value.read.return_value = json.dumps(cloud_rows).encode()
+    with patch('packs.powerset.primitives.pull_runtime_keys.pull_runtime_keys.bearer_token', return_value='test-token'), \
+         patch('packs.powerset.primitives.pull_runtime_keys.pull_runtime_keys.api_base', return_value='https://api.example'), \
+         patch('urllib.request.urlopen', return_value=response) as upstream:
+        status, raw = request('/api/companies/attribution', {
+            'scope': 'set-example', 'person_ids': ['p1', '', 'p2', 'p1'],
+        })
+        assert status == HTTPStatus.OK
+        sent = upstream.call_args.args[0]
+        assert sent.full_url == 'https://api.example/v2/sets/set-example/person-attribution'
+        assert sent.get_header('Authorization') == 'Bearer test-token'
+        assert json.loads(sent.data) == {'person_ids': ['p1', 'p2']}
+        assert json.loads(raw) == {
+            'attribution': {
+                'p1': {
+                    'person_id': 'p1',
+                    'sources': [{'channel': 'gmail', 'total_interactions': 14, 'operator_count': 1}],
+                    'operators': [{
+                        'operator_id': 'op-1',
+                        'operator_name': 'Morgan Example',
+                        'channels': ['gmail'],
+                        'gmail_interactions': 14,
+                        'message_interactions': None,
+                        'gmail_account_details': [{'email': 'morgan@example.com', 'interactions': 14}],
+                        'warmth': 3.4,
+                    }],
+                    'total_interactions': 14,
+                    'warmth': 3.4,
+                },
+                'p2': {
+                    'person_id': 'p2',
+                    'sources': [{'channel': 'linkedin', 'total_interactions': 0, 'operator_count': 1}],
+                    'operators': [{
+                        'operator_id': 'op-2',
+                        'operator_name': 'Riley Example',
+                        'channels': ['linkedin'],
+                        'gmail_interactions': None,
+                        'message_interactions': None,
+                        'gmail_account_details': [],
+                        'warmth': None,
+                    }],
+                    'total_interactions': 0,
+                    'warmth': None,
+                },
+            },
+        }
+
+
+def test_attribution_empty_ids_and_missing_local_index(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with patch('urllib.request.urlopen') as upstream:
+        status, raw = request('/api/companies/attribution', {'scope': 'set-example', 'person_ids': ['', '   ']})
+        assert status == HTTPStatus.OK
+        assert json.loads(raw) == {'attribution': {}}
+        upstream.assert_not_called()
+
+    status, raw = request('/api/companies/attribution', {'scope': 'local', 'person_ids': ['a']})
+    assert status == HTTPStatus.CONFLICT
+    assert b'No local index on this Mac' in raw
+
+    status, raw = request('/api/companies/attribution', {'scope': '', 'person_ids': ['a']})
+    assert status == HTTPStatus.BAD_REQUEST
 
 
 def test_companies_page_shell():

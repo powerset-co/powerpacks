@@ -93,14 +93,16 @@ class AppRoutes:
         return True
 
     def post(self, handler: BaseHTTPRequestHandler, parsed: urllib.parse.ParseResult) -> bool:
-        if parsed.path == "/api/companies/search":
+        if parsed.path in {"/api/companies/search", "/api/companies/attribution"}:
             from packs.shared.web import companies
 
-            def search() -> dict:
+            def run() -> dict:
                 body = json.loads(handler.rfile.read(int(handler.headers.get("Content-Length", 0))))
+                if parsed.path == "/api/companies/attribution":
+                    return companies.attribution(body)
                 return companies.search(body)
 
-            _company_response(handler, search)
+            _company_response(handler, run)
             return True
         if parsed.path == "/api/linkedin/mutuals":
             body, status = _mutuals(handler)

@@ -11,6 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from packs.shared import powerset_api
+from packs.search.primitives.deep_search.person_attribution import local_network_attribution
 from packs.search.primitives.local import local_resolve_companies as resolver
 from packs.shared.web.search_scope import LOCAL_INDEX
 
@@ -32,6 +33,7 @@ class _SearchRequest(BaseModel):
     sort: Literal['people', 'headcount', 'name'] = 'people'
     dir: Literal['asc', 'desc'] = 'desc'
     include_people: bool = False
+    include_descriptions: bool = True
     position_type: Literal['current', 'all'] = 'current'
     people_limit: int = Field(default=10, ge=1, le=2000)
     people_offset: int = Field(default=0, ge=0)
@@ -39,6 +41,11 @@ class _SearchRequest(BaseModel):
     people_dir: Literal['asc', 'desc'] = 'desc'
     limit: int = Field(default=20, ge=1, le=100)
     offset: int = Field(default=0, ge=0)
+
+
+class _AttributionRequest(BaseModel):
+    scope: str = Field(min_length=1)
+    person_ids: list[str] = Field(default_factory=list, max_length=200)
 
 
 @contextmanager
@@ -63,6 +70,53 @@ def search(body: dict) -> dict:
         return _proxy('search', {**{k: v for k, v in body.items() if k != 'scope'}, 'set_id': request.scope})
     with _local_index() as store:
         return _search_local(request, store)
+
+
+def _normalize_attribution(person_id: str, raw: dict[str, Any]) -> dict[str, Any]:
+    return {
+        'person_id': str(raw.get('person_id') or person_id),
+        'sources': [
+            {
+                'channel': row['channel'],
+                'total_interactions': int(row.get('total_interactions') or 0),
+                'operator_count': int(row.get('operator_count') or 0),
+            }
+            for row in raw.get('sources') or []
+        ],
+        'operators': [
+            {
+                'operator_id': str(row['operator_id']),
+                'operator_name': str(row['operator_name']),
+                'channels': list(row.get('channels') or []),
+                'gmail_interactions': row.get('gmail_interactions'),
+                'message_interactions': row.get('message_interactions'),
+                'gmail_account_details': [
+                    {'email': account['email'], 'interactions': int(account['interactions'])}
+                    for account in row.get('gmail_account_details') or []
+                ],
+                'warmth': row.get('warmth'),
+            }
+            for row in raw.get('operators') or []
+        ],
+        'total_interactions': int(raw.get('total_interactions') or 0),
+        'warmth': raw.get('warmth'),
+    }
+
+
+def attribution(body: dict[str, Any]) -> dict[str, Any]:
+    request = _AttributionRequest.model_validate(body)
+    ids = list(dict.fromkeys(pid.strip() for pid in request.person_ids if pid.strip()))
+    if not ids:
+        return {'attribution': {}}
+    if request.scope == 'local':
+        path = Path.cwd() / LOCAL_INDEX
+        if not path.is_file():
+            raise FileNotFoundError('No local index on this Mac')
+        raw = local_network_attribution(path, ids)
+    else:
+        raw = powerset_api.person_attribution(Path.cwd() / '.env', request.scope, ids)
+    return {'attribution': {str(person_id): _normalize_attribution(str(person_id), row)
+                            for person_id, row in raw.items()}}
 
 
 def _date(epoch: int | None) -> str | None:
@@ -133,7 +187,9 @@ def _search_local(request: _SearchRequest, store: resolver.LocalDuckDBSearchStor
         filters = ('company_id', 'In', company_ids)
         if request.position_type == 'current':
             filters = ('And', [filters, ('is_current', 'Eq', True)])
-        positions = store.filter_only_rows_for_namespace('people', filters, _POSITION_ATTRIBUTES)
+        position_attributes = (_POSITION_ATTRIBUTES if request.include_descriptions
+                               else [attr for attr in _POSITION_ATTRIBUTES if attr != 'description'])
+        positions = store.filter_only_rows_for_namespace('people', filters, position_attributes)
         for row in positions:
             groups[row['company_id']][row['person_id']].append(row)
         if request.include_people and positions:
