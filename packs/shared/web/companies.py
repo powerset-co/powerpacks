@@ -11,14 +11,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from packs.shared import powerset_api
+from packs.search.core.company import people_sort_key
 from packs.search.primitives.deep_search.person_attribution import local_network_attribution
 from packs.search.primitives.local import local_resolve_companies as resolver
 from packs.shared.web.search_scope import LOCAL_INDEX
 
-_SENIORITY_ORDER = {
-    'founder': 1, 'c_suite': 2, 'c-suite': 2, 'vp': 3, 'vice-president': 3,
-    'partner': 3, 'owner': 3, 'director': 4, 'senior': 5, 'manager': 6,
-}
 _POSITION_ATTRIBUTES = [
     'person_id', 'company_id', 'position_title', 'seniority_band', 'is_current',
     'start_date_epoch', 'end_date_epoch', 'tenure_years', 'description',
@@ -153,15 +150,10 @@ def _person(positions: list[dict], profile: dict) -> dict:
 
 
 def _people_sort_key(person: dict, request: _SearchRequest) -> tuple:
-    name = ' '.join((person['name'] or '').lower().split())
-    if request.people_sort == 'name':
-        return name, person['id']
-    if request.people_sort == 'tenure':
-        return person['tenure_years'] or 0, name, person['id']
-    return (
-        0 if bool(person['is_current']) == (request.people_dir != 'asc') else 1,
-        _SENIORITY_ORDER.get(person['seniority_band'], 7),
-        -(person['tenure_years'] or 0), name, person['id'],
+    return people_sort_key(
+        person,
+        people_sort=request.people_sort,
+        people_dir=request.people_dir,
     )
 
 
