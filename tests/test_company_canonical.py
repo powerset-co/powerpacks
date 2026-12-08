@@ -7,7 +7,7 @@ import unittest
 from packs.indexing.lib import company_canonical
 from packs.indexing.lib.artifacts import build_company_corpus, company_canonical_key
 from packs.indexing.lib.identity import company_uuid
-from packs.indexing.lib.location_normalization import _norm_key
+from packs.search.core.location import fold_location
 from packs.indexing.lib.people import build_roles, build_unified_profiles
 
 
@@ -125,9 +125,9 @@ class CompanyCanonicalUnificationTests(unittest.TestCase):
         self.assertEqual(len(companies), 5)
 
     def test_location_norm_key_strips_diacritics(self) -> None:
-        self.assertEqual(_norm_key("São Paulo"), _norm_key("Sao Paulo"))
-        self.assertEqual(_norm_key("Zürich"), _norm_key("Zurich"))
-        self.assertEqual(_norm_key("Montréal"), _norm_key("Montreal"))
+        self.assertEqual(fold_location("São Paulo"), fold_location("Sao Paulo"))
+        self.assertEqual(fold_location("Zürich"), fold_location("Zurich"))
+        self.assertEqual(fold_location("Montréal"), fold_location("Montreal"))
 
     def test_top_level_rapidapi_company_id_and_non_latin_names(self) -> None:
         # Identical top-level rapidapi_company_id with different display names unify
@@ -154,7 +154,7 @@ class CompanyCanonicalUnificationTests(unittest.TestCase):
         self.assertEqual(len(companies), 5)
 
     def test_accented_location_mapping_keys_match_ascii_and_accented(self) -> None:
-        from packs.indexing.lib.location_normalization import normalize_location_fields
+        from packs.search.core.location import normalize_location_fields
 
         zurich_ascii = normalize_location_fields(city="Zurich", state="Zurich", country="Switzerland")
         zurich_acc = normalize_location_fields(city="Zürich", state="Zürich", country="Switzerland")

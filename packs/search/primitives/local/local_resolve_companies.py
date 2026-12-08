@@ -28,6 +28,7 @@ import local_search_backend as local_backend  # noqa: E402
 from local_duckdb_store import LocalDuckDBSearchStore  # noqa: E402
 from search_common import (  # noqa: E402
     comparison,
+    location_filter_from_payload,
     load_env_file,
     reciprocal_rank_fusion,
     role_payload_from_state,
@@ -186,20 +187,13 @@ def expanded_company_names(names: list[str]) -> list[str]:
 
 
 def company_location_filter(payload: dict[str, Any]) -> tuple | None:
-    clauses: list[tuple] = []
-    for payload_key, field, op in [
+    return location_filter_from_payload(payload, [
         ("company_cities", "city", "In"),
         ("company_states", "state", "In"),
         ("company_countries", "country", "In"),
         ("company_metro_areas", "metro_area", "In"),
         ("company_macro_regions", "macro_region", "In"),
-    ]:
-        values = payload.get(payload_key)
-        if values:
-            clauses.append(comparison(field, op, values))
-    if not clauses:
-        return None
-    return clauses[0] if len(clauses) == 1 else ("Or", clauses)
+    ])
 
 
 def company_attribute_filters(payload: dict[str, Any], *, include_soft: bool = True, only_soft: bool = False) -> tuple | None:

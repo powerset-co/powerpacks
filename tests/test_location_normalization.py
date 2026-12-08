@@ -1,7 +1,17 @@
+import ast
+import csv
+import io
 import json
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
+from packs.search.core import location as loc
 from packs.search.primitives.deep_search import location_scope as ls
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class TestLocationNormalization(unittest.TestCase):
@@ -31,13 +41,21 @@ class TestLocationNormalization(unittest.TestCase):
              {"metro_areas": ["New York Metropolitan Area"]}),
             ({"metro_areas": ["London Metropolitan Area"]},
              {"metro_areas": ["London Metropolitan Area"]}),
+            ({"metro_areas": ["London Area"]},
+             {"metro_areas": ["London Metropolitan Area"]}),
+            ({"metro_areas": ["tri state area"]},
+             {"metro_areas": ["New York Metropolitan Area"]}),
+            ({"metro_areas": ["tri-state area"]},
+             {"metro_areas": ["New York Metropolitan Area"]}),
+            ({"metro_areas": ["Dallas\u2013Fort Worth Metroplex"]},
+             {"metro_areas": ["Dallas-Fort Worth Metropolitan Area"]}),
         )
         for raw, expected in cases:
             with self.subTest(raw=raw):
                 self.assertEqual(ls.canonicalize_location_filters(raw), expected)
 
     def test_every_local_canonical_metro_is_idempotent(self):
-        mapping = json.loads(ls.LOCATION_MAPPING_FILE.read_text(encoding="utf-8"))
+        mapping = loc.load_location_mapping()
         metros = {
             value
             for values in mapping["city_to_metro"].values()
@@ -80,6 +98,305 @@ class TestLocationNormalization(unittest.TestCase):
             "Europe",
         )
         self.assertEqual(ls.query_location_label({}), "")
+
+    # ------------------------------------------------------------------
+    # Single-source-of-truth & Bug #1-#4 regression tests
+    # ------------------------------------------------------------------
+
+    def test_london_ingest_and_query_agree_on_london_metropolitan_area(self):
+        for kwargs in (
+            {"city": "London", "state": "England", "country": "United Kingdom"},
+            {"city": "London", "state": "London, City of", "country": "United Kingdom"},
+            {"location_raw": "London Area"},
+            {"city": "London", "state": "England", "country": "UK", "metro_areas": ["London Area, United Kingdom"]},
+        ):
+            with self.subTest(kwargs=kwargs):
+                out = loc.normalize_location_fields(**kwargs)
+                self.assertEqual(out["city"], "London")
+                self.assertEqual(out["country"], "United Kingdom")
+                self.assertEqual(out["metro_areas"], ["London Metropolitan Area"])
+        self.assertEqual(
+            ls.prefer_metro_area_filters({"cities": ["London"], "countries": ["UK"]}),
+            {"metro_areas": ["London Metropolitan Area"]},
+        )
+
+    def test_australia_and_non_us_state_expansion_is_country_scoped(self):
+        perth = loc.normalize_location_fields(city="Perth", state="WA", country="Australia")
+        self.assertEqual(perth["state"], "Western Australia")
+        self.assertEqual(perth["country"], "Australia")
+
+        darwin = loc.normalize_location_fields(city="Darwin", state="NT", country="Australia")
+        self.assertEqual(darwin["state"], "Northern Territory")
+
+        yellowknife = loc.normalize_location_fields(city="Yellowknife", state="NT", country="Canada")
+        self.assertEqual(yellowknife["state"], "Northwest Territories")
+
+        seattle = loc.normalize_location_fields(city="Seattle", state="WA", country="United States")
+        self.assertEqual(seattle["state"], "Washington")
+
+        # Ambiguous state codes without country must NOT guess
+        self.assertEqual(loc.expand_state("WA", ""), "WA")
+        self.assertEqual(loc.expand_state("NT", ""), "NT")
+
+        # Non-US/CA/AU countries must NEVER expand 2-letter codes into US states
+        for state, country in (("SC", "Brazil"), ("PA", "Brazil"), ("MA", "Brazil"), ("AL", "Brazil"), ("GA", "India")):
+            with self.subTest(state=state, country=country):
+                self.assertEqual(loc.expand_state(state, country), state)
+
+        # Dirty LinkedIn metro suffixes on US states are cleaned
+        dirty_or = loc.normalize_location_fields(city="Portland", state="Oregon Metropolitan Area", country="US")
+        self.assertEqual(dirty_or["state"], "Oregon")
+        self.assertEqual(dirty_or["metro_areas"], ["Portland Metropolitan Area"])
+
+        dirty_me = loc.normalize_location_fields(city="Portland", state="Maine Metropolitan Area", country="US")
+        self.assertEqual(dirty_me["state"], "Maine")
+        self.assertEqual(dirty_me["metro_areas"], [])
+
+    def test_homonym_cities_never_collapse_to_wrong_metro(self):
+        # Bare ambiguous cities stay exact-city (no guessing)
+        for bare in ("Portland", "Cambridge", "London", "San Jose", "Vancouver"):
+            with self.subTest(bare=bare):
+                self.assertEqual(loc.unambiguous_metro_areas_for_city(bare), [])
+
+        # US multi-state homonym needs state, not just country
+        self.assertEqual(loc.unambiguous_metro_areas_for_city("Portland", country="United States"), [])
+        self.assertEqual(
+            loc.unambiguous_metro_areas_for_city("Portland", state="Oregon", country="United States"),
+            ["Portland Metropolitan Area"],
+        )
+        self.assertEqual(
+            loc.unambiguous_metro_areas_for_city("Portland", state="Maine", country="United States"),
+            [],
+        )
+
+        # Cross-country homonyms disambiguate cleanly by country
+        self.assertEqual(
+            loc.unambiguous_metro_areas_for_city("London", country="United Kingdom"),
+            ["London Metropolitan Area"],
+        )
+        self.assertEqual(loc.unambiguous_metro_areas_for_city("London", country="Canada"), [])
+        self.assertEqual(loc.unambiguous_metro_areas_for_city("Cambridge", country="United Kingdom"), [])
+        self.assertEqual(loc.unambiguous_metro_areas_for_city("San José", country="Costa Rica"), [])
+
+        # Ingest preserves Portland ME, Cambridge UK, London ON, San José CR without wrong metros
+        p_me = loc.normalize_location_fields(city="Portland", state="Maine", country="United States")
+        self.assertEqual(p_me["metro_areas"], [])
+        c_uk = loc.normalize_location_fields(city="Cambridge", state="England", country="United Kingdom")
+        self.assertEqual(c_uk["metro_areas"], [])
+        l_on = loc.normalize_location_fields(city="London", state="Ontario", country="Canada")
+        self.assertEqual(l_on["metro_areas"], [])
+        sj_cr = loc.normalize_location_fields(city="San José", state="San José", country="Costa Rica")
+        self.assertEqual(sj_cr["metro_areas"], [])
+
+    def test_fold_location_handles_dots_dashes_saint_and_non_nfkd_latin(self):
+        self.assertEqual(
+            loc.fold_location("Washington D.C. Metropolitan Area"),
+            loc.fold_location("Washington DC Metropolitan Area"),
+        )
+        self.assertEqual(loc.fold_location("Washington, D.C."), loc.fold_location("Washington DC"))
+        self.assertEqual(loc.resolve_city_alias("Washington, D.C."), "Washington")
+        self.assertEqual(loc.fold_location("St. Louis"), loc.fold_location("St Louis"))
+        self.assertEqual(loc.fold_location("St. Louis"), loc.fold_location("Saint Louis"))
+        self.assertEqual(loc.fold_location("Dallas\u2013Fort Worth"), loc.fold_location("Dallas-Fort Worth"))
+        self.assertEqual(loc.fold_location("tri-state area"), loc.fold_location("tri state area"))
+        self.assertEqual(loc.fold_location("København"), loc.fold_location("Kobenhavn"))
+        self.assertEqual(loc.fold_location("Łódź"), loc.fold_location("Lodz"))
+        self.assertEqual(loc.fold_location("Straße"), loc.fold_location("Strasse"))
+
+    def test_expand_metro_variants_and_core_city_detection(self):
+        london_variants = loc.expand_metro_variants("London Metropolitan Area")
+        self.assertEqual(london_variants[0], "London Metropolitan Area")
+        self.assertIn("London Area", london_variants)
+        self.assertIn("London Area, United Kingdom", london_variants)
+        self.assertIn(
+            "Greater Minneapolis-St. Paul Area",
+            loc.expand_metro_variants("Minneapolis-Saint Paul Metropolitan Area"),
+        )
+        self.assertIn(
+            "Greater Bengaluru Area",
+            loc.expand_metro_variants("Bengaluru Metropolitan Area"),
+        )
+        self.assertTrue(loc.is_core_metro_city("SF", "San Francisco Bay Area"))
+        self.assertTrue(loc.is_core_metro_city("New York City", "New York Metropolitan Area"))
+        self.assertTrue(loc.is_core_metro_city("Washington, D.C.", "Washington D.C. Metropolitan Area"))
+        self.assertFalse(loc.is_core_metro_city("Palo Alto", "San Francisco Bay Area"))
+        self.assertTrue(loc.is_ambiguous_city("Portland"))
+        self.assertFalse(loc.is_ambiguous_city("Dallas"))
+
+    def test_exonyms_canonicalize_at_ingest_and_expand_at_query(self):
+        blr = loc.normalize_location_fields(city="Bangalore", state="Karnataka", country="India")
+        self.assertEqual(blr["city"], "Bengaluru")
+        self.assertEqual(blr["metro_areas"], ["Bengaluru Metropolitan Area"])
+
+        muc = loc.normalize_location_fields(city="München", state="Bavaria", country="Germany")
+        self.assertEqual(muc["city"], "Munich")
+        self.assertEqual(muc["metro_areas"], ["Munich Metropolitan Area"])
+
+        # Query-time equivalence group keeps both spellings so legacy cloud rows still match
+        self.assertEqual(loc.expand_city_variants("Bangalore"), ["Bengaluru", "Bangalore"])
+        self.assertEqual(loc.expand_city_variants("Bengaluru"), ["Bengaluru", "Bangalore"])
+        self.assertEqual(loc.expand_city_variants("München"), ["Munich", "München", "Muenchen"])
+        # Exact-string dedup preserves accent/spelling variants for exact In filters
+        self.assertEqual(loc.expand_city_variants("Zürich"), ["Zurich", "Zürich"])
+        self.assertEqual(loc.expand_city_variants("New York City"), ["New York", "New York City"])
+        self.assertEqual(loc.expand_city_variants("SF"), ["San Francisco"])
+        # Country-scoped: Bangalore in US is NOT rewritten to Bengaluru
+        self.assertEqual(loc.expand_city_variants("Bangalore", country="United States"), ["Bangalore"])
+
+        # expand_metro_variants preserves non-lowercase caller spellings (never drops legacy rows)
+        self.assertEqual(
+            loc.expand_metro_variants("San Juan metropolitan area"),
+            ["San Juan Metropolitan Area", "San Juan metropolitan area"],
+        )
+        self.assertEqual(
+            loc.expand_metro_variants("Zürich Metropolitan Area"),
+            ["Zurich Metropolitan Area", "Zürich Metropolitan Area"],
+        )
+        self.assertEqual(
+            loc.expand_metro_variants("Greater Boston"),
+            ["Boston Metropolitan Area", "Greater Boston"],
+        )
+        # Delimiter-bounded metro matching rejects prefix junk like 'Waco Area Chamber'
+        self.assertEqual(loc.normalize_location_fields(location_raw="Waco Area Chamber")["metro_areas"], [])
+        self.assertEqual(
+            loc.normalize_location_fields(location_raw="Greater Oxford Area, United Kingdom")["metro_areas"],
+            ["Greater Oxford Area"],
+        )
+
+    def test_city_plus_latam_stays_or_in_search_common(self):
+        sys.path.insert(0, str(ROOT / "packs/search/primitives/lib"))
+        sys.path.insert(0, str(ROOT / "packs/search/primitives/shared"))
+        import search_common  # type: ignore[import-not-found]
+
+        flt = search_common.filters_from_role_payload({
+            "cities": ["Miami"],
+            "macro_regions": ["LATAM"],
+        })
+        self.assertIsNotNone(flt)
+        assert flt is not None
+        self.assertEqual(flt[0], "Or")
+        clause_fields = {c[0] for c in flt[1]}
+        self.assertEqual(clause_fields, {"city", "country"})
+
+    def test_folded_city_overrides_are_case_insensitive(self):
+        out = loc.normalize_location_fields(city="york", state="new york", country="United States")
+        self.assertEqual(out["city"], "New York")
+        self.assertEqual(out["metro_areas"], ["New York Metropolitan Area"])
+
+    def test_mapping_self_consistency_and_csv_validation(self):
+        raw = json.loads(loc.read_location_data_text("location_normalization_map.json"))
+        self.assertNotIn("state_expansions", raw)
+
+        # Every metro_to_city entry must declare an explicit canonical 'metro', and
+        # ingest + query vocabulary must agree on all 157 entries verbatim.
+        vocab = loc.metro_vocabulary()
+        for mk, fix in raw["metro_to_city"].items():
+            explicit_metro = fix.get("metro", "")
+            self.assertTrue(explicit_metro, f"metro_to_city[{mk!r}] missing explicit 'metro'")
+            self.assertEqual(
+                vocab.get(loc.fold_location(mk)),
+                explicit_metro,
+                f"query vocab disagrees with metro_to_city[{mk!r}]['metro']",
+            )
+            out_metro = loc.normalize_location_fields(location_raw=mk)
+            self.assertIn(explicit_metro, out_metro["metro_areas"])
+            out_city = loc.normalize_location_fields(
+                city=fix.get("city", ""),
+                state=fix.get("state", ""),
+                country=fix.get("country", ""),
+            )
+            if out_city["metro_areas"]:
+                self.assertIn(
+                    out_city["metro_areas"][0],
+                    out_metro["metro_areas"],
+                    f"metro_to_city[{mk!r}] produced {out_metro['metro_areas']}, expected {out_city['metro_areas'][0]!r}",
+                )
+
+        # No fold collisions in location_raw_overrides
+        seen_lro: dict[str, str] = {}
+        for k in raw["location_raw_overrides"]:
+            fk = loc.fold_location(k)
+            self.assertNotIn(fk, seen_lro, f"Fold collision in location_raw_overrides: {seen_lro.get(fk)!r} vs {k!r}")
+            seen_lro[fk] = k
+
+        # Every legacy_metro_spellings key and value must resolve to the canonical key
+        for canonical, variants in raw.get("legacy_metro_spellings", {}).items():
+            self.assertEqual(loc.resolve_metro_alias(canonical), canonical)
+            for variant in variants:
+                self.assertEqual(
+                    loc.resolve_metro_alias(variant),
+                    canonical,
+                    f"legacy_metro_spellings[{canonical!r}] variant {variant!r} resolved to {loc.resolve_metro_alias(variant)!r}",
+                )
+
+        # Every region_aliases country must exist in country_macro_region.csv
+        csv_countries = {
+            row["country_name"].strip()
+            for row in csv.DictReader(io.StringIO(loc.read_location_data_text("country_macro_region.csv")))
+            if row.get("country_name")
+        }
+        latam = raw["region_aliases"]["country_groups"]["LATAM"]
+        self.assertEqual(len(latam), 21)
+        for country in latam:
+            self.assertIn(country, csv_countries, f"LATAM country {country!r} missing from CSV")
+
+    def test_core_location_module_is_stdlib_only(self):
+        src = (ROOT / "packs/search/core/location.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        stdlib = set(sys.stdlib_module_names)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = alias.name.split(".")[0]
+                    self.assertIn(top, stdlib, f"Non-stdlib import in core/location.py: {top}")
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                top = node.module.split(".")[0]
+                self.assertIn(top, stdlib, f"Non-stdlib import in core/location.py: {top}")
+
+    def test_search_core_wheel_installs_isolated_and_loads_location_data(self):
+        """Build powerpacks-search-core wheel, install into isolated dir, and load both data files."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            wheel_dir = tmp_path / "dist"
+            install_dir = tmp_path / "site"
+            wheel_dir.mkdir()
+            install_dir.mkdir()
+            build = subprocess.run(
+                ["uv", "build", "--wheel", "--out-dir", str(wheel_dir), str(ROOT / "packages/search-core")],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(build.returncode, 0, f"uv build failed: {build.stderr}")
+            wheels = list(wheel_dir.glob("powerpacks_search_core-*.whl"))
+            self.assertEqual(len(wheels), 1, f"Expected 1 wheel, got {wheels}")
+
+            # Extract wheel directly into isolated site dir and run python -I (isolated mode)
+            import zipfile
+            with zipfile.ZipFile(wheels[0]) as zf:
+                zf.extractall(install_dir)
+
+            probe = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    (
+                        f"import sys; sys.path.insert(0, {str(install_dir)!r}); "
+                        "from packs.search.core.location import normalize_location_fields, expand_region_alias, expand_city_variants; "
+                        "r = normalize_location_fields(city='London', state='England', country='UK'); "
+                        "assert r['metro_areas'] == ['London Metropolitan Area'], r; "
+                        "assert r['macro_region'] == 'Western Europe', r; "
+                        "assert len(expand_region_alias('LATAM')[1]) == 21; "
+                        "assert expand_city_variants('Bangalore') == ['Bengaluru', 'Bangalore']; "
+                        "print('WHEEL_OK')"
+                    ),
+                ],
+                cwd=tmp,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(probe.returncode, 0, f"Isolated wheel probe failed: {probe.stderr}")
+            self.assertIn("WHEEL_OK", probe.stdout)
 
 
 if __name__ == "__main__":

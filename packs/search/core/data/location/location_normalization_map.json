@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "updated_at": "2026-06-10",
+  "version": 2,
+  "updated_at": "2026-12-07",
   "city_overrides": {
     "York|New York": "New York",
     "Angeles|California": "Los Angeles",
@@ -17,787 +17,944 @@
     "san francisco bay area": {
       "city": "San Francisco",
       "state": "California",
-      "country": "United States"
+      "country": "United States",
+      "metro": "San Francisco Bay Area"
     },
     "bay area": {
       "city": "San Francisco",
       "state": "California",
-      "country": "United States"
+      "country": "United States",
+      "metro": "San Francisco Bay Area"
     },
     "los angeles metropolitan area": {
       "city": "Los Angeles",
       "state": "California",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Los Angeles Metropolitan Area"
     },
     "new york city metropolitan area": {
       "city": "New York",
       "state": "New York",
-      "country": "United States"
+      "country": "United States",
+      "metro": "New York Metropolitan Area"
     },
     "new york metropolitan area": {
       "city": "New York",
       "state": "New York",
-      "country": "United States"
+      "country": "United States",
+      "metro": "New York Metropolitan Area"
     },
     "zürich metropolitan area": {
       "city": "Zürich",
       "state": "Zürich",
-      "country": "Switzerland"
+      "country": "Switzerland",
+      "metro": "Zurich Metropolitan Area"
     },
     "washington dc-baltimore area": {
       "city": "Washington",
       "state": "District of Columbia",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Washington D.C. Metropolitan Area"
     },
     "washington d.c. metro area": {
       "city": "Washington",
       "state": "District of Columbia",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Washington D.C. Metropolitan Area"
     },
     "greater oxford area": {
       "city": "Oxford",
       "state": "Oxfordshire",
-      "country": "United Kingdom"
+      "country": "United Kingdom",
+      "metro": "Greater Oxford Area"
     },
     "greater reno area": {
       "city": "Reno",
       "state": "Nevada",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Reno Area"
     },
     "greater chicago area": {
       "city": "Chicago",
       "state": "Illinois",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Chicago Metropolitan Area"
     },
     "chicago metropolitan area": {
       "city": "Chicago",
       "state": "Illinois",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Chicago Metropolitan Area"
     },
     "greater st. louis": {
       "city": "St. Louis",
       "state": "Missouri",
-      "country": "United States"
+      "country": "United States",
+      "metro": "St. Louis Metropolitan Area"
     },
     "greater seattle area": {
       "city": "Seattle",
       "state": "Washington",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Seattle Metropolitan Area"
     },
     "greater nice metropolitan area": {
       "city": "Nice",
       "state": "Provence-Alpes-Côte d'Azur",
-      "country": "France"
+      "country": "France",
+      "metro": "Greater Nice Metropolitan Area"
     },
     "boise metropolitan area": {
       "city": "Boise",
       "state": "Idaho",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Boise Metropolitan Area"
     },
     "greater boston": {
       "city": "Boston",
       "state": "Massachusetts",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Boston Metropolitan Area"
     },
     "greater cambridge area": {
       "city": "Cambridge",
       "state": "Cambridgeshire",
-      "country": "United Kingdom"
+      "country": "United Kingdom",
+      "metro": "Greater Cambridge Area"
     },
     "honolulu metropolitan area": {
       "city": "Honolulu",
       "state": "Hawaii",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Honolulu Metropolitan Area"
     },
     "greater hartford": {
       "city": "Hartford",
       "state": "Connecticut",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Hartford"
     },
     "lausanne metropolitan area": {
       "city": "Lausanne",
       "state": "Vaud",
-      "country": "Switzerland"
+      "country": "Switzerland",
+      "metro": "Lausanne Metropolitan Area"
     },
     "greater duluth area": {
       "city": "Duluth",
       "state": "Minnesota",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Duluth Area"
     },
     "cracow metropolitan area": {
       "city": "Kraków",
       "state": "Lesser Poland",
-      "country": "Poland"
+      "country": "Poland",
+      "metro": "Cracow Metropolitan Area"
     },
     "mumbai metropolitan region": {
       "city": "Mumbai",
       "state": "Maharashtra",
-      "country": "India"
+      "country": "India",
+      "metro": "Mumbai Metropolitan Region"
     },
     "atlanta metropolitan area": {
       "city": "Atlanta",
       "state": "Georgia",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Atlanta Metropolitan Area"
     },
     "basel metropolitan area": {
       "city": "Basel",
       "state": "Basel-Stadt",
-      "country": "Switzerland"
+      "country": "Switzerland",
+      "metro": "Basel Metropolitan Area"
     },
     "greater philadelphia": {
       "city": "Philadelphia",
       "state": "Pennsylvania",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Philadelphia Metropolitan Area"
     },
     "charlotte metro": {
       "city": "Charlotte",
       "state": "North Carolina",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Charlotte Metro"
     },
     "kuwait city metropolitan area": {
       "city": "Kuwait City",
       "state": "",
-      "country": "Kuwait"
+      "country": "Kuwait",
+      "metro": "Kuwait City Metropolitan Area"
     },
     "greater paris metropolitan region": {
       "city": "Paris",
       "state": "Île-de-France",
-      "country": "France"
+      "country": "France",
+      "metro": "Greater Paris Metropolitan Region"
     },
     "bellingham metropolitan area": {
       "city": "Bellingham",
       "state": "Washington",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Bellingham Metropolitan Area"
     },
     "dallas-fort worth metroplex": {
       "city": "Dallas",
       "state": "Texas",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Dallas-Fort Worth Metropolitan Area"
     },
     "wroclaw metropolitan area": {
       "city": "Wrocław",
       "state": "Lower Silesian",
-      "country": "Poland"
+      "country": "Poland",
+      "metro": "Wroclaw Metropolitan Area"
     },
     "miami-fort lauderdale area": {
       "city": "Miami",
       "state": "Florida",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Miami Metropolitan Area"
     },
     "cork metropolitan area": {
       "city": "Cork",
       "state": "Munster",
-      "country": "Ireland"
+      "country": "Ireland",
+      "metro": "Cork Metropolitan Area"
     },
     "greater tampa bay area": {
       "city": "Tampa",
       "state": "Florida",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Tampa Bay Area"
     },
     "geneva metropolitan area": {
       "city": "Geneva",
       "state": "Geneva",
-      "country": "Switzerland"
+      "country": "Switzerland",
+      "metro": "Geneva Metropolitan Area"
     },
     "greater minneapolis-st. paul area": {
       "city": "Minneapolis",
       "state": "Minnesota",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Minneapolis-Saint Paul Metropolitan Area"
     },
     "tallinn metropolitan area": {
       "city": "Tallinn",
       "state": "Harju",
-      "country": "Estonia"
+      "country": "Estonia",
+      "metro": "Tallinn Metropolitan Area"
     },
     "greater tucson area": {
       "city": "Tucson",
       "state": "Arizona",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Tucson Area"
     },
     "salt lake city metropolitan area": {
       "city": "Salt Lake City",
       "state": "Utah",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Salt Lake City Metropolitan Area"
     },
     "albuquerque-santa fe metropolitan area": {
       "city": "Albuquerque",
       "state": "New Mexico",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Albuquerque-Santa Fe Metropolitan Area"
     },
     "greater bordeaux metropolitan area": {
       "city": "Bordeaux",
       "state": "Nouvelle-Aquitaine",
-      "country": "France"
+      "country": "France",
+      "metro": "Greater Bordeaux Metropolitan Area"
     },
     "greater palma de mallorca metropolitan area": {
       "city": "Palma",
       "state": "Balearic Islands",
-      "country": "Spain"
+      "country": "Spain",
+      "metro": "Greater Palma de Mallorca Metropolitan Area"
     },
     "san diego metropolitan area": {
       "city": "San Diego",
       "state": "California",
-      "country": "United States"
+      "country": "United States",
+      "metro": "San Diego Metropolitan Area"
     },
     "pensacola metropolitan area": {
       "city": "Pensacola",
       "state": "Florida",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Pensacola Metropolitan Area"
     },
     "omaha metropolitan area": {
       "city": "Omaha",
       "state": "Nebraska",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Omaha Metropolitan Area"
     },
     "bangkok metropolitan area": {
       "city": "Bangkok",
       "state": "",
-      "country": "Thailand"
+      "country": "Thailand",
+      "metro": "Bangkok Metropolitan Area"
     },
     "bangkok metropolitan region": {
       "city": "Bangkok",
       "state": "",
-      "country": "Thailand"
+      "country": "Thailand",
+      "metro": "Bangkok Metropolitan Region"
     },
     "greater bengaluru area": {
       "city": "Bengaluru",
       "state": "Karnataka",
-      "country": "India"
+      "country": "India",
+      "metro": "Bengaluru Metropolitan Area"
     },
     "greater fort wayne": {
       "city": "Fort Wayne",
       "state": "Indiana",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Fort Wayne"
     },
     "beaumont-port arthur area": {
       "city": "Beaumont",
       "state": "Texas",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Beaumont-Port Arthur Area"
     },
     "lisbon metropolitan area": {
       "city": "Lisbon",
       "state": "Lisboa",
-      "country": "Portugal"
+      "country": "Portugal",
+      "metro": "Lisbon Metropolitan Area"
     },
     "greater madison area": {
       "city": "Madison",
       "state": "Wisconsin",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Madison Area"
     },
     "antwerp metropolitan area": {
       "city": "Antwerp",
       "state": "Flanders",
-      "country": "Belgium"
+      "country": "Belgium",
+      "metro": "Antwerp Metropolitan Area"
     },
     "greater wilmington area": {
       "city": "Wilmington",
       "state": "Delaware",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Wilmington Area"
     },
     "greater bend area": {
       "city": "Bend",
       "state": "Oregon",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Bend Area"
     },
     "greater munich metropolitan area": {
       "city": "Munich",
       "state": "Bavaria",
-      "country": "Germany"
+      "country": "Germany",
+      "metro": "Munich Metropolitan Area"
     },
     "greater trieste metropolitan area": {
       "city": "Trieste",
       "state": "Friuli Venezia Giulia",
-      "country": "Italy"
+      "country": "Italy",
+      "metro": "Greater Trieste Metropolitan Area"
     },
     "london area": {
       "city": "London",
       "state": "England",
-      "country": "United Kingdom"
+      "country": "United Kingdom",
+      "metro": "London Metropolitan Area"
     },
     "huntsville-decatur-albertville area": {
       "city": "Huntsville",
       "state": "Alabama",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Huntsville-Decatur-Albertville Area"
     },
     "frankfurt rhine-main metropolitan area": {
       "city": "Frankfurt",
       "state": "Hesse",
-      "country": "Germany"
+      "country": "Germany",
+      "metro": "Frankfurt Rhine-Main Metropolitan Area"
     },
     "greater málaga metropolitan area": {
       "city": "Málaga",
       "state": "Andalusia",
-      "country": "Spain"
+      "country": "Spain",
+      "metro": "Greater Málaga Metropolitan Area"
     },
     "greater lexington area": {
       "city": "Lexington",
       "state": "Kentucky",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Lexington Area"
     },
     "greater savannah area": {
       "city": "Savannah",
       "state": "Georgia",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Savannah Area"
     },
     "denver metropolitan area": {
       "city": "Denver",
       "state": "Colorado",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Denver Metropolitan Area"
     },
     "greater turin metropolitan area": {
       "city": "Turin",
       "state": "Piedmont",
-      "country": "Italy"
+      "country": "Italy",
+      "metro": "Greater Turin Metropolitan Area"
     },
     "greater vancouver metropolitan area": {
       "city": "Vancouver",
       "state": "British Columbia",
-      "country": "Canada"
+      "country": "Canada",
+      "metro": "Vancouver Metropolitan Area"
     },
     "greater toronto area": {
       "city": "Toronto",
       "state": "Ontario",
-      "country": "Canada"
+      "country": "Canada",
+      "metro": "Toronto Metropolitan Area"
     },
     "greater uppsala metropolitan area": {
       "city": "Uppsala",
       "state": "Uppsala",
-      "country": "Sweden"
+      "country": "Sweden",
+      "metro": "Greater Uppsala Metropolitan Area"
     },
     "breda-tilburg area": {
       "city": "Breda",
       "state": "North Brabant",
-      "country": "Netherlands"
+      "country": "Netherlands",
+      "metro": "Breda-Tilburg Area"
     },
     "greater angers area": {
       "city": "Angers",
       "state": "Pays de la Loire",
-      "country": "France"
+      "country": "France",
+      "metro": "Greater Angers Area"
     },
     "greater cardiff area": {
       "city": "Cardiff",
       "state": "Wales",
-      "country": "United Kingdom"
+      "country": "United Kingdom",
+      "metro": "Greater Cardiff Area"
     },
     "منطقة مدينة الكويت الحضرية": {
       "city": "Kuwait City",
       "state": "",
-      "country": "Kuwait"
+      "country": "Kuwait",
+      "metro": "منطقة مدينة الكويت الحضرية"
     },
     "the randstad, netherlands": {
       "city": "Amsterdam",
       "state": "",
-      "country": "Netherlands"
+      "country": "Netherlands",
+      "metro": "Amsterdam Metropolitan Area"
     },
     "waco area": {
       "city": "Waco",
       "state": "Texas",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Waco Area"
     },
     "greater logan area": {
       "city": "Logan",
       "state": "Utah",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Logan Area"
     },
     "greater augusta area": {
       "city": "Augusta",
       "state": "Georgia",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Augusta Area"
     },
     "harrisonburg-staunton-waynesboro area": {
       "city": "Harrisonburg",
       "state": "Virginia",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Harrisonburg-Staunton-Waynesboro Area"
     },
     "greater exeter area": {
       "city": "Exeter",
       "state": "Devon",
-      "country": "United Kingdom"
+      "country": "United Kingdom",
+      "metro": "Greater Exeter Area"
     },
     "greater new orleans region": {
       "city": "New Orleans",
       "state": "Louisiana",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater New Orleans Region"
     },
     "wrocław i okolice": {
       "city": "Wroclaw",
       "state": "Lower Silesian Voivodeship",
-      "country": "Poland"
+      "country": "Poland",
+      "metro": "Wrocław i Okolice"
     },
     "des moines metropolitan area": {
       "city": "Des Moines",
       "state": "Iowa",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Des Moines Metropolitan Area"
     },
     "greater asheville": {
       "city": "Asheville",
       "state": "",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Asheville"
     },
     "wollongong area": {
       "city": "Wollongong",
       "state": "",
-      "country": "Australia"
+      "country": "Australia",
+      "metro": "Wollongong Area"
     },
     "north port-sarasota area": {
       "city": "North Port",
       "state": "Florida",
-      "country": "United States"
+      "country": "United States",
+      "metro": "North Port-Sarasota Area"
     },
     "porto e região": {
       "city": "Porto",
       "state": "",
-      "country": "Portugal"
+      "country": "Portugal",
+      "metro": "Porto e Região"
     },
     "taipei–keelung metropolitan area": {
       "city": "Taipei",
       "state": "",
-      "country": "Taiwan"
+      "country": "Taiwan",
+      "metro": "Taipei–Keelung Metropolitan Area"
     },
     "frankfurt/rhein-main": {
       "city": "Frankfurt",
       "state": "Hesse",
-      "country": "Germany"
+      "country": "Germany",
+      "metro": "Frankfurt Rhine-Main Metropolitan Area"
     },
     "greater malmö metropolitan area": {
       "city": "Malmö",
       "state": "",
-      "country": "Sweden"
+      "country": "Sweden",
+      "metro": "Greater Malmö Metropolitan Area"
     },
     "randstad": {
       "city": "Amsterdam",
       "state": "",
-      "country": "Netherlands"
+      "country": "Netherlands",
+      "metro": "Amsterdam Metropolitan Area"
     },
     "greater glasgow area": {
       "city": "Glasgow",
       "state": "",
-      "country": "United Kingdom"
+      "country": "United Kingdom",
+      "metro": "Greater Glasgow Area"
     },
     "paris et périphérie": {
       "city": "Paris",
       "state": "Île-de-France",
-      "country": "France"
+      "country": "France",
+      "metro": "Paris et Périphérie"
     },
     "metropolitan fresno": {
       "city": "Fresno",
       "state": "California",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Metropolitan Fresno"
     },
     "greater bilbao metropolitan area": {
       "city": "Bilbao",
       "state": "",
-      "country": "Spain"
+      "country": "Spain",
+      "metro": "Greater Bilbao Metropolitan Area"
     },
     "greater anchorage area": {
       "city": "Anchorage",
       "state": "Alaska",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Anchorage Area"
     },
     "área metropolitana de ciudad de méxico": {
       "city": "Mexico City",
       "state": "Ciudad de México",
-      "country": "Mexico"
+      "country": "Mexico",
+      "metro": "Mexico City Metropolitan Area"
     },
     "metro cebu": {
       "city": "Cebu",
       "state": "Cebu",
-      "country": "Philippines"
+      "country": "Philippines",
+      "metro": "Metro Cebu"
     },
     "greater chattanooga": {
       "city": "Chattanooga",
       "state": "",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Chattanooga"
     },
     "metropolregion basel": {
       "city": "Basel",
       "state": "",
-      "country": "Switzerland"
+      "country": "Switzerland",
+      "metro": "Metropolregion Basel"
     },
     "mobile metropolitan area": {
       "city": "Mobile",
       "state": "Alabama",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Mobile Metropolitan Area"
     },
     "greater harrisburg area": {
       "city": "Harrisburg",
       "state": "Pennsylvania",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Harrisburg Area"
     },
     "منطقة كازابلانكا الحضرية": {
       "city": "Casablanca",
       "state": "",
-      "country": "Morocco"
+      "country": "Morocco",
+      "metro": "منطقة كازابلانكا الحضرية"
     },
     "агломерация екатеринбурга": {
       "city": "Yekaterinburg",
       "state": "Sverdlovsk Oblast",
-      "country": "Russia"
+      "country": "Russia",
+      "metro": "Агломерация Екатеринбурга"
     },
     "knoxville metropolitan area": {
       "city": "Knoxville",
       "state": "Tennessee",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Knoxville Metropolitan Area"
     },
     "greater st. george area": {
       "city": "St. George",
       "state": "Utah",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater St. George Area"
     },
     "spokane-coeur d'alene area": {
       "city": "Spokane",
       "state": "Washington",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Spokane-Coeur d'Alene Area"
     },
     "greater fort collins area": {
       "city": "Fort Collins",
       "state": "Colorado",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Fort Collins Area"
     },
     "craiova metropolitan area": {
       "city": "Craiova",
       "state": "",
-      "country": ""
+      "country": "",
+      "metro": "Craiova Metropolitan Area"
     },
     "killeen-temple area": {
       "city": "Killeen",
       "state": "Texas",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Killeen-Temple Area"
     },
     "metropolregion genf": {
       "city": "Geneva",
       "state": "",
-      "country": "Switzerland"
+      "country": "Switzerland",
+      "metro": "Metropolregion Genf"
     },
     "urbana-champaign area": {
       "city": "Champaign",
       "state": "Illinois",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Urbana-Champaign Area"
     },
     "서울 인천 지역": {
       "city": "Seoul",
       "state": "Seoul",
-      "country": "South Korea"
+      "country": "South Korea",
+      "metro": "서울 인천 지역"
     },
     "metropolregion lugano": {
       "city": "Lugano",
       "state": "",
-      "country": "Switzerland"
+      "country": "Switzerland",
+      "metro": "Metropolregion Lugano"
     },
     "lugano metropolitan area": {
       "city": "Lugano",
       "state": "",
-      "country": "Switzerland"
+      "country": "Switzerland",
+      "metro": "Lugano Metropolitan Area"
     },
     "greater leipzig area": {
       "city": "Leipzig",
       "state": "Saxony",
-      "country": "Germany"
+      "country": "Germany",
+      "metro": "Greater Leipzig Area"
     },
     "greater syracuse-auburn area": {
       "city": "Syracuse",
       "state": "New York",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Syracuse-Auburn Area"
     },
     "little rock metropolitan area": {
       "city": "Little Rock",
       "state": "Arkansas",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Little Rock Metropolitan Area"
     },
     "cape coral metropolitan area": {
       "city": "Cape Coral",
       "state": "Florida",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Cape Coral Metropolitan Area"
     },
     "greater treviso metropolitan area": {
       "city": "Treviso",
       "state": "Veneto",
-      "country": "Italy"
+      "country": "Italy",
+      "metro": "Greater Treviso Metropolitan Area"
     },
     "greater kalamazoo area": {
       "city": "Kalamazoo",
       "state": "Michigan",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Kalamazoo Area"
     },
     "medford-grants pass area": {
       "city": "Medford",
       "state": "Oregon",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Medford-Grants Pass Area"
     },
     "greater oviedo metropolitan area": {
       "city": "Oviedo",
       "state": "Asturias",
-      "country": "Spain"
+      "country": "Spain",
+      "metro": "Greater Oviedo Metropolitan Area"
     },
     "เขตปริมณฑลกรุงเทพมหานคร": {
       "city": "Bangkok",
       "state": "Bangkok",
-      "country": "Thailand"
+      "country": "Thailand",
+      "metro": "เขตปริมณฑลกรุงเทพมหานคร"
     },
     "metropolregion rhein-neckar": {
       "city": "Mannheim",
       "state": "Baden-Württemberg",
-      "country": "Germany"
+      "country": "Germany",
+      "metro": "Metropolregion Rhein-Neckar"
     },
     "la crosse-onalaska area": {
       "city": "La Crosse",
       "state": "Wisconsin",
-      "country": "United States"
+      "country": "United States",
+      "metro": "La Crosse-Onalaska Area"
     },
     "greensboro--winston-salem--high point area": {
       "city": "Greensboro",
       "state": "North Carolina",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greensboro--Winston-Salem--High Point Area"
     },
     "dallas–fort worth metroplex, texas, united states of america": {
       "city": "Dallas",
       "state": "Texas",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Dallas-Fort Worth Metropolitan Area"
     },
     "santa barbara-santa maria area": {
       "city": "Santa Barbara",
       "state": "California",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Santa Barbara-Santa Maria Area"
     },
     "namur metropolitan area": {
       "city": "Namur",
       "state": "Wallonia",
-      "country": "Belgium"
+      "country": "Belgium",
+      "metro": "Namur Metropolitan Area"
     },
     "lisboa e região": {
       "city": "Lisbon",
       "state": "Lisbon",
-      "country": "Portugal"
+      "country": "Portugal",
+      "metro": "Lisboa e Região"
     },
     "college station-bryan area": {
       "city": "College Station",
       "state": "Texas",
-      "country": "United States"
+      "country": "United States",
+      "metro": "College Station-Bryan Area"
     },
     "baton rouge metropolitan area": {
       "city": "Baton Rouge",
       "state": "Louisiana",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Baton Rouge Metropolitan Area"
     },
     "galway metropolitan area": {
       "city": "Galway",
       "state": "Galway",
-      "country": "Ireland"
+      "country": "Ireland",
+      "metro": "Galway Metropolitan Area"
     },
     "crestview-fort walton beach-destin area": {
       "city": "Crestview",
       "state": "Florida",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Crestview-Fort Walton Beach-Destin Area"
     },
     "san josé metropolitan area": {
       "city": "San José",
       "state": "San José",
-      "country": "Costa Rica"
+      "country": "Costa Rica",
+      "metro": "San José Metropolitan Area"
     },
     "appleton-oshkosh-neenah area": {
       "city": "Appleton",
       "state": "Wisconsin",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Appleton-Oshkosh-Neenah Area"
     },
     "greater poitiers area": {
       "city": "Poitiers",
       "state": "Nouvelle-Aquitaine",
-      "country": "France"
+      "country": "France",
+      "metro": "Greater Poitiers Area"
     },
     "dayton metropolitan area": {
       "city": "Dayton",
       "state": "Ohio",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Dayton Metropolitan Area"
     },
     "metropolregion münchen": {
       "city": "Munich",
       "state": "Bavaria",
-      "country": "Germany"
+      "country": "Germany",
+      "metro": "Munich Metropolitan Area"
     },
     "peoria metropolitan area": {
       "city": "Peoria",
       "state": "",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Peoria Metropolitan Area"
     },
     "bruges metropolitan area": {
       "city": "Bruges",
       "state": "",
-      "country": "Belgium"
+      "country": "Belgium",
+      "metro": "Bruges Metropolitan Area"
     },
     "greater leeds area": {
       "city": "Leeds",
       "state": "",
-      "country": "United Kingdom"
+      "country": "United Kingdom",
+      "metro": "Greater Leeds Area"
     },
     "greater reading area": {
       "city": "Reading",
       "state": "",
-      "country": "United Kingdom"
+      "country": "United Kingdom",
+      "metro": "Greater Reading Area"
     },
     "greater zurich area": {
       "city": "Zurich",
       "state": "Zürich",
-      "country": "Switzerland"
+      "country": "Switzerland",
+      "metro": "Zurich Metropolitan Area"
     },
     "greater melbourne area": {
       "city": "Melbourne",
       "state": "",
-      "country": "Australia"
+      "country": "Australia",
+      "metro": "Greater Melbourne Area"
     },
     "greater milan metropolitan area": {
       "city": "Milan",
       "state": "",
-      "country": "Italy"
+      "country": "Italy",
+      "metro": "Milan Metropolitan Area"
     },
     "marseille et périphérie": {
       "city": "Marseille",
       "state": "",
-      "country": "France"
+      "country": "France",
+      "metro": "Marseille et Périphérie"
     },
     "greater rivne area": {
       "city": "Rivne",
       "state": "",
-      "country": "Ukraine"
+      "country": "Ukraine",
+      "metro": "Greater Rivne Area"
     },
     "greater leicester area": {
       "city": "Leicester",
       "state": "",
-      "country": "United Kingdom"
+      "country": "United Kingdom",
+      "metro": "Greater Leicester Area"
     },
     "prague metropolitan area": {
       "city": "Prague",
       "state": "",
-      "country": "Czechia"
+      "country": "Czechia",
+      "metro": "Prague Metropolitan Area"
     },
     "gdansk metropolitan area": {
       "city": "Gdansk",
       "state": "",
-      "country": "Poland"
+      "country": "Poland",
+      "metro": "Gdansk Metropolitan Area"
     },
     "greater swansea area": {
       "city": "Swansea",
       "state": "",
-      "country": "United Kingdom"
+      "country": "United Kingdom",
+      "metro": "Greater Swansea Area"
     },
     "área metropolitana de bogotá d.c.": {
       "city": "Bogotá",
       "state": "",
-      "country": "Colombia"
+      "country": "Colombia",
+      "metro": "Área Metropolitana de Bogotá D.C."
     },
     "greater albacete metropolitan area": {
       "city": "Albacete",
       "state": "",
-      "country": "Spain"
+      "country": "Spain",
+      "metro": "Greater Albacete Metropolitan Area"
     },
     "greater amarillo area": {
       "city": "Amarillo",
       "state": "Texas",
-      "country": "United States"
+      "country": "United States",
+      "metro": "Greater Amarillo Area"
     },
     "mexico city metropolitan area": {
       "city": "Mexico City",
       "state": "Ciudad de México",
-      "country": "Mexico"
+      "country": "Mexico",
+      "metro": "Mexico City Metropolitan Area"
     }
   },
   "city_to_metro": {
@@ -824,6 +981,9 @@
     ],
     "belmont|california|united states": [
       "San Francisco Bay Area"
+    ],
+    "bengaluru|karnataka|india": [
+      "Bengaluru Metropolitan Area"
     ],
     "berkeley|california|united states": [
       "San Francisco Bay Area"
@@ -870,6 +1030,12 @@
     "denver|colorado|united states": [
       "Denver Metropolitan Area"
     ],
+    "detroit|michigan|united states": [
+      "Detroit Metropolitan Area"
+    ],
+    "durham|north carolina|united states": [
+      "Raleigh-Durham Metropolitan Area"
+    ],
     "el segundo|california|united states": [
       "Los Angeles Metropolitan Area"
     ],
@@ -890,6 +1056,9 @@
     ],
     "lewes|delaware|united states": [
       "Philadelphia Metropolitan Area"
+    ],
+    "london|england|united kingdom": [
+      "London Metropolitan Area"
     ],
     "london|london, city of|united kingdom": [
       "London Metropolitan Area"
@@ -915,14 +1084,23 @@
     "mexico city|ciudad de méxico|mexico": [
       "Mexico City Metropolitan Area"
     ],
+    "miami|florida|united states": [
+      "Miami Metropolitan Area"
+    ],
     "milan|lombardy|italy": [
       "Milan Metropolitan Area"
     ],
     "millbrae|california|united states": [
       "San Francisco Bay Area"
     ],
+    "minneapolis|minnesota|united states": [
+      "Minneapolis-Saint Paul Metropolitan Area"
+    ],
     "mountain view|california|united states": [
       "San Francisco Bay Area"
+    ],
+    "munich|bavaria|germany": [
+      "Munich Metropolitan Area"
     ],
     "new york|new york|united states": [
       "New York Metropolitan Area"
@@ -950,6 +1128,9 @@
     ],
     "palo alto|california|united states": [
       "San Francisco Bay Area"
+    ],
+    "philadelphia|pennsylvania|united states": [
+      "Philadelphia Metropolitan Area"
     ],
     "phoenix|arizona|united states": [
       "Phoenix Metropolitan Area"
@@ -1017,6 +1198,9 @@
     ],
     "tustin|california|united states": [
       "Los Angeles Metropolitan Area"
+    ],
+    "saint louis|missouri|united states": [
+      "St. Louis Metropolitan Area"
     ],
     "vancouver|british columbia|canada": [
       "Vancouver Metropolitan Area"
@@ -1106,11 +1290,6 @@
       "city": "Vancouver",
       "state": "British Columbia",
       "country": "Canada"
-    },
-    "i̇stanbul, türkiye": {
-      "city": "Istanbul",
-      "state": "",
-      "country": "Turkey"
     },
     "أبو ظبي الإمارات العربية المتحدة": {
       "city": "Abu Dhabi",
@@ -1611,11 +1790,6 @@
       "city": "Roquebrune-Cap-Martin",
       "state": "Provence-Alpes-Côte d’Azur",
       "country": "France"
-    },
-    "i̇stanbul, i̇stanbul, türkiye": {
-      "city": "Istanbul",
-      "state": "",
-      "country": "Turkey"
     },
     "billund, region syddanmark, danmark": {
       "city": "Billund",
@@ -3248,7 +3422,6 @@
       "country": "United States"
     }
   },
-  "state_expansions": {},
   "skipped": {
     "puerto rico": true,
     "kuwait": true,
@@ -3433,5 +3606,425 @@
     "中国 贵州省": true,
     "sri lanka": true,
     "isle of man": true
+  },
+  "ambiguous_cities": {
+    "arlington": [
+      "",
+      "United States"
+    ],
+    "burlington": [
+      "",
+      "United States"
+    ],
+    "cambridge": [
+      "",
+      "United States",
+      "United Kingdom"
+    ],
+    "charleston": [
+      "",
+      "United States"
+    ],
+    "columbus": [
+      "",
+      "United States"
+    ],
+    "jacksonville": [
+      "",
+      "United States"
+    ],
+    "london": [
+      ""
+    ],
+    "newark": [
+      "",
+      "United States"
+    ],
+    "portland": [
+      "",
+      "United States"
+    ],
+    "richmond": [
+      "",
+      "United States"
+    ],
+    "san jose": [
+      ""
+    ],
+    "springfield": [
+      "",
+      "United States"
+    ],
+    "vancouver": [
+      ""
+    ],
+    "victoria": [
+      ""
+    ]
+  },
+  "city_aliases": {
+    "sf": "San Francisco",
+    "nyc": "New York",
+    "new york city": "New York",
+    "washington dc": "Washington",
+    "washington d.c.": "Washington",
+    "dc": "Washington"
+  },
+  "exonyms": [
+    {
+      "canonical": "Bengaluru",
+      "aliases": [
+        "Bangalore"
+      ],
+      "country": "India"
+    },
+    {
+      "canonical": "Mumbai",
+      "aliases": [
+        "Bombay"
+      ],
+      "country": "India"
+    },
+    {
+      "canonical": "Kolkata",
+      "aliases": [
+        "Calcutta"
+      ],
+      "country": "India"
+    },
+    {
+      "canonical": "Chennai",
+      "aliases": [
+        "Madras"
+      ],
+      "country": "India"
+    },
+    {
+      "canonical": "Munich",
+      "aliases": [
+        "München",
+        "Muenchen"
+      ],
+      "country": "Germany"
+    },
+    {
+      "canonical": "Cologne",
+      "aliases": [
+        "Köln",
+        "Koeln"
+      ],
+      "country": "Germany"
+    },
+    {
+      "canonical": "Beijing",
+      "aliases": [
+        "Peking"
+      ],
+      "country": "China"
+    },
+    {
+      "canonical": "Vienna",
+      "aliases": [
+        "Wien"
+      ],
+      "country": "Austria"
+    },
+    {
+      "canonical": "Warsaw",
+      "aliases": [
+        "Warszawa"
+      ],
+      "country": "Poland"
+    },
+    {
+      "canonical": "Prague",
+      "aliases": [
+        "Praha"
+      ],
+      "country": "Czechia"
+    },
+    {
+      "canonical": "Florence",
+      "aliases": [
+        "Firenze"
+      ],
+      "country": "Italy"
+    },
+    {
+      "canonical": "Milan",
+      "aliases": [
+        "Milano"
+      ],
+      "country": "Italy"
+    },
+    {
+      "canonical": "Rome",
+      "aliases": [
+        "Roma"
+      ],
+      "country": "Italy"
+    },
+    {
+      "canonical": "Venice",
+      "aliases": [
+        "Venezia"
+      ],
+      "country": "Italy"
+    },
+    {
+      "canonical": "Naples",
+      "aliases": [
+        "Napoli"
+      ],
+      "country": "Italy"
+    },
+    {
+      "canonical": "Turin",
+      "aliases": [
+        "Torino"
+      ],
+      "country": "Italy"
+    },
+    {
+      "canonical": "Geneva",
+      "aliases": [
+        "Genève"
+      ],
+      "country": "Switzerland"
+    },
+    {
+      "canonical": "Zurich",
+      "aliases": [
+        "Zürich"
+      ],
+      "country": "Switzerland"
+    },
+    {
+      "canonical": "Brussels",
+      "aliases": [
+        "Bruxelles",
+        "Brussel"
+      ],
+      "country": "Belgium"
+    },
+    {
+      "canonical": "Gothenburg",
+      "aliases": [
+        "Göteborg"
+      ],
+      "country": "Sweden"
+    },
+    {
+      "canonical": "Copenhagen",
+      "aliases": [
+        "København"
+      ],
+      "country": "Denmark"
+    },
+    {
+      "canonical": "Lisbon",
+      "aliases": [
+        "Lisboa"
+      ],
+      "country": "Portugal"
+    },
+    {
+      "canonical": "Moscow",
+      "aliases": [
+        "Moskva"
+      ],
+      "country": "Russia"
+    },
+    {
+      "canonical": "Kyiv",
+      "aliases": [
+        "Kiev"
+      ],
+      "country": "Ukraine"
+    }
+  ],
+  "metro_aliases": {
+    "bay area": "San Francisco Bay Area",
+    "silicon valley": "San Francisco Bay Area",
+    "sf bay area": "San Francisco Bay Area",
+    "sf bay": "San Francisco Bay Area",
+    "san francisco bay area": "San Francisco Bay Area",
+    "nyc metro": "New York Metropolitan Area",
+    "tri-state area": "New York Metropolitan Area",
+    "tristate area": "New York Metropolitan Area",
+    "new york city metropolitan area": "New York Metropolitan Area",
+    "new york metropolitan area": "New York Metropolitan Area",
+    "greater new york area": "New York Metropolitan Area",
+    "greater boston": "Boston Metropolitan Area",
+    "greater la": "Los Angeles Metropolitan Area",
+    "greater los angeles": "Los Angeles Metropolitan Area",
+    "socal": "Los Angeles Metropolitan Area",
+    "los angeles metropolitan area": "Los Angeles Metropolitan Area",
+    "greater seattle": "Seattle Metropolitan Area",
+    "greater seattle area": "Seattle Metropolitan Area",
+    "greater chicago": "Chicago Metropolitan Area",
+    "greater chicago area": "Chicago Metropolitan Area",
+    "chicagoland": "Chicago Metropolitan Area",
+    "chicago metropolitan area": "Chicago Metropolitan Area",
+    "denver metropolitan area": "Denver Metropolitan Area",
+    "dmv": "Washington D.C. Metropolitan Area",
+    "dc metro": "Washington D.C. Metropolitan Area",
+    "greater dc": "Washington D.C. Metropolitan Area",
+    "washington dc metropolitan area": "Washington D.C. Metropolitan Area",
+    "washington d.c. metro area": "Washington D.C. Metropolitan Area",
+    "washington dc-baltimore area": "Washington D.C. Metropolitan Area",
+    "research triangle": "Raleigh-Durham Metropolitan Area",
+    "triangle": "Raleigh-Durham Metropolitan Area",
+    "dfw": "Dallas-Fort Worth Metropolitan Area",
+    "dallas-fort worth metroplex": "Dallas-Fort Worth Metropolitan Area",
+    "twin cities": "Minneapolis-Saint Paul Metropolitan Area",
+    "greater minneapolis-st. paul area": "Minneapolis-Saint Paul Metropolitan Area",
+    "greater london": "London Metropolitan Area",
+    "london area": "London Metropolitan Area",
+    "london area, united kingdom": "London Metropolitan Area",
+    "greater st. louis": "St. Louis Metropolitan Area",
+    "st. louis metropolitan area": "St. Louis Metropolitan Area",
+    "greater toronto area, canada": "Toronto Metropolitan Area",
+    "greater toronto area": "Toronto Metropolitan Area",
+    "toronto metropolitan area": "Toronto Metropolitan Area",
+    "berlin metropolitan area": "Berlin Metropolitan Area",
+    "dublin metropolitan area": "Dublin Metropolitan Area",
+    "houston metropolitan area": "Houston Metropolitan Area",
+    "melbourne metropolitan area": "Melbourne Metropolitan Area",
+    "sydney metropolitan area": "Sydney Metropolitan Area",
+    "the randstad, netherlands": "Amsterdam Metropolitan Area",
+    "miami-fort lauderdale area": "Miami Metropolitan Area",
+    "greater milan metropolitan area": "Milan Metropolitan Area",
+    "greater philadelphia": "Philadelphia Metropolitan Area",
+    "área metropolitana de ciudad de méxico": "Mexico City Metropolitan Area",
+    "greater vancouver metropolitan area": "Vancouver Metropolitan Area",
+    "greater zurich area": "Zurich Metropolitan Area",
+    "greater bengaluru area": "Bengaluru Metropolitan Area",
+    "greater munich metropolitan area": "Munich Metropolitan Area",
+    "frankfurt/rhein-main": "Frankfurt Rhine-Main Metropolitan Area"
+  },
+  "legacy_metro_spellings": {
+    "Amsterdam Metropolitan Area": [
+      "The Randstad, Netherlands"
+    ],
+    "Bengaluru Metropolitan Area": [
+      "Greater Bengaluru Area"
+    ],
+    "Dallas-Fort Worth Metropolitan Area": [
+      "Dallas-Fort Worth Metroplex"
+    ],
+    "Frankfurt Rhine-Main Metropolitan Area": [
+      "Frankfurt/Rhein-Main"
+    ],
+    "London Metropolitan Area": [
+      "London Area",
+      "London Area, United Kingdom"
+    ],
+    "Mexico City Metropolitan Area": [
+      "Área Metropolitana De Ciudad De México"
+    ],
+    "Miami Metropolitan Area": [
+      "Miami-Fort Lauderdale Area"
+    ],
+    "Milan Metropolitan Area": [
+      "Greater Milan Metropolitan Area"
+    ],
+    "Minneapolis-Saint Paul Metropolitan Area": [
+      "Greater Minneapolis-St. Paul Area"
+    ],
+    "Munich Metropolitan Area": [
+      "Greater Munich Metropolitan Area"
+    ],
+    "New York Metropolitan Area": [
+      "New York City Metropolitan Area"
+    ],
+    "Philadelphia Metropolitan Area": [
+      "Greater Philadelphia"
+    ],
+    "San Juan Metropolitan Area": [
+      "San Juan metropolitan area"
+    ],
+    "St. Louis Metropolitan Area": [
+      "Greater St. Louis"
+    ],
+    "Toronto Metropolitan Area": [
+      "Greater Toronto Area, Canada"
+    ],
+    "Vancouver Metropolitan Area": [
+      "Greater Vancouver Metropolitan Area"
+    ],
+    "Washington D.C. Metropolitan Area": [
+      "Washington Dc-Baltimore Area",
+      "Washington DC-Baltimore Area"
+    ]
+  },
+  "region_aliases": {
+    "macro_regions": {
+      "EMEA": [
+        "Western Europe",
+        "Middle East",
+        "Sub-Saharan Africa",
+        "Eurasia"
+      ],
+      "Europe": [
+        "Western Europe",
+        "Eurasia"
+      ],
+      "Africa": [
+        "Sub-Saharan Africa"
+      ],
+      "Asia": [
+        "APAC",
+        "South Asia"
+      ]
+    },
+    "country_groups": {
+      "LATAM": [
+        "Argentina",
+        "Bolivia",
+        "Brazil",
+        "Chile",
+        "Colombia",
+        "Costa Rica",
+        "Cuba",
+        "Dominican Republic",
+        "Ecuador",
+        "El Salvador",
+        "Guatemala",
+        "Haiti",
+        "Honduras",
+        "Mexico",
+        "Nicaragua",
+        "Panama",
+        "Paraguay",
+        "Peru",
+        "Puerto Rico",
+        "Uruguay",
+        "Venezuela"
+      ],
+      "Latin America": [
+        "Argentina",
+        "Bolivia",
+        "Brazil",
+        "Chile",
+        "Colombia",
+        "Costa Rica",
+        "Cuba",
+        "Dominican Republic",
+        "Ecuador",
+        "El Salvador",
+        "Guatemala",
+        "Haiti",
+        "Honduras",
+        "Mexico",
+        "Nicaragua",
+        "Panama",
+        "Paraguay",
+        "Peru",
+        "Puerto Rico",
+        "Uruguay",
+        "Venezuela"
+      ]
+    }
   }
 }

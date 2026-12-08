@@ -19,7 +19,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Iterable
 
-from packs.indexing.lib.location_normalization import get_macro_region, normalize_location_fields
+from packs.search.core.location import get_macro_region, normalize_location_fields
 from packs.indexing.primitives.enrich_companies_checkpointed.rapidapi_company import (
     extract_company_context,
     load_cached_company_details,
