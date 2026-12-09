@@ -754,18 +754,37 @@ def cmd_filter(args: argparse.Namespace) -> None:
     retrieval_query = state.get("query") or ""
     evaluation_query = args.evaluation_query or retrieval_query
     evaluation_traits = parse_evaluation_traits(args.evaluation_traits_json)
-    effective_trait_specs = evaluation_traits or state_traits_list(state)
+    cli_traits = (
+        [
+            {"value": line.lstrip("-•* ").strip(), "temporal": "all", "meaning": "general"}
+            for line in str(args.traits).splitlines()
+            if line.lstrip("-•* ").strip()
+        ]
+        if args.traits
+        else []
+    )
+    effective_trait_specs = evaluation_traits or cli_traits or state_traits_list(state)
     traits = (format_evaluation_traits(evaluation_traits) if evaluation_traits
               else args.traits or trait_lines(state))
     system_prompt, system_sha256 = load_system_prompt(args.system_file)
     filter_mode = resolve_filter_mode(args)
     if filter_mode == "decisions" and args.model == models.SEARCH_FILTER:
         args.model = models.SEARCH_DECISIONS
+    effective_threshold = (
+        DEFAULT_FILTER_THRESHOLD
+        if filter_mode == "decisions" and args.threshold == DEFAULT_THRESHOLD
+        else args.threshold
+    )
 
-    # Layer 0 deterministic role-track/title exclusion (0.00% false-drop verified)
+    # Layer 0 deterministic role-track/title exclusion: active in Decisions regular-search mode
+    # (or when explicitly enabled via --enable-layer0), leaving legacy chat/Terra JD paths untouched.
     layer0_excluded: dict[str, str] = {}
     layer0_target_family: str | None = None
-    if not getattr(args, "disable_layer0", False):
+    layer0_active = (
+        (filter_mode == "decisions" or getattr(args, "enable_layer0", False))
+        and not getattr(args, "disable_layer0", False)
+    )
+    if layer0_active:
         role_filters = role_filters_from_state(state)
         filter_ids, layer0_excluded, layer0_target_family = filter_candidates_layer0(
             filter_ids,
@@ -787,16 +806,16 @@ def cmd_filter(args: argparse.Namespace) -> None:
             "layer0_target_family": layer0_target_family,
             "filter_mode": filter_mode,
             "missing_hydration_count": len(missing),
-            "batch_count": len(batch_ids),
-            "batch_size": args.batch_size,
+            "batch_count": len(filter_ids) if filter_mode == "decisions" else len(batch_ids),
+            "batch_size": 1 if filter_mode == "decisions" else args.batch_size,
             "model": args.model,
-            "reasoning_effort": args.reasoning_effort,
+            "reasoning_effort": None if filter_mode == "decisions" else args.reasoning_effort,
             "retrieval_query": retrieval_query,
             "evaluation_query": evaluation_query,
-            "evaluation_traits": evaluation_traits,
+            "evaluation_traits": evaluation_traits or effective_trait_specs,
             "system_prompt_sha256": system_sha256,
-            "threshold": args.threshold,
-            "concurrency": args.concurrency,
+            "threshold": effective_threshold,
+            "concurrency": min(args.concurrency, 400) if filter_mode == "decisions" else args.concurrency,
             "profile_scope": "current" if compact_profiles else "all",
             "would_write_state": args.write_state,
         }, indent=2, sort_keys=True))
@@ -854,10 +873,6 @@ def cmd_filter(args: argparse.Namespace) -> None:
     # Missing model outputs pass through. The filter must be conservative.
     for pid in filter_ids:
         scores.setdefault(pid, {"person_id": pid, "score": 1.0, "reason": "Missing model output; passed conservatively"})
-
-    effective_threshold = args.threshold
-    if filter_mode == "decisions" and args.threshold == DEFAULT_THRESHOLD:
-        effective_threshold = DEFAULT_FILTER_THRESHOLD
 
     passed = [pid for pid in ids if pid not in scores or scores[pid]["score"] >= effective_threshold]
     filtered = [pid for pid in ids if pid in scores and scores[pid]["score"] < effective_threshold]
@@ -966,6 +981,7 @@ def main() -> None:
     parser.add_argument("--mode", choices=["auto", "decisions", "chat"], default="auto",
                         help="Scoring backend: decisions (HTTP/2 prompt-cached /decisions), chat, or auto")
     parser.add_argument("--max-keep", type=int, help="Cap passing candidates kept for reranking (ranked by score)")
+    parser.add_argument("--enable-layer0", action="store_true", help="Enable deterministic Layer 0 role-track exclusion even in chat mode")
     parser.add_argument("--disable-layer0", action="store_true", help="Disable deterministic Layer 0 role-track exclusion")
     parser.add_argument("--on-error", choices=["pass_all", "fail"], default="pass_all")
     args = parser.parse_args()

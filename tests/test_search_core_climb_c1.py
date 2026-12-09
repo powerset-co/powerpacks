@@ -56,6 +56,10 @@ class RoleExclusionTests(unittest.TestCase):
         self.assertIsNone(infer_target_family("sales engineers in nyc"))
         self.assertIsNone(infer_target_family("product engineers at stripe"))
         self.assertIsNone(infer_target_family("software engineers or product managers"))
+        # Structured role_function MUST NOT override multi-role or negated queries!
+        self.assertIsNone(infer_target_family("software engineers or product managers", role_function="engineer"))
+        self.assertIsNone(infer_target_family("people who are not engineers"))
+        self.assertIsNone(infer_target_family("people who are not engineers", role_function="engineer"))
         # Negation clauses must NEVER trigger the negated role family
         self.assertIsNone(infer_target_family("NYC startup operators and not an engineer"))
         self.assertEqual(
@@ -192,12 +196,33 @@ class DecisionsRerankCoreTests(unittest.TestCase):
     def test_quantize_trait_score_safe_prevents_bad_trait_cliff(self) -> None:
         self.assertEqual(quantize_trait_score_safe(0.0), 0.0)
         self.assertEqual(quantize_trait_score_safe(-0.1), 0.0)
-        # Positive micro-scores MUST NOT collapse to 0.00!
+        # Positive micro-scores MUST NOT collapse to 0.00 (even through parse_rerank_decision)!
         self.assertEqual(quantize_trait_score_safe(0.001), 0.05)
         self.assertEqual(quantize_trait_score_safe(0.024), 0.05)
         self.assertEqual(quantize_trait_score_safe(0.05), 0.05)
         self.assertEqual(quantize_trait_score_safe(0.52), 0.5)
         self.assertEqual(quantize_trait_score_safe(0.98), 1.0)
+
+        tiny_resp = {
+            "answers": [
+                {
+                    "name": "fit",
+                    "type": "choice",
+                    "choice": "1",
+                    "probabilities": [
+                        {"value": "1", "probability": 0.99},
+                        {"value": "2", "probability": 0.01},
+                        {"value": "3", "probability": 0.0},
+                        {"value": "4", "probability": 0.0},
+                        {"value": "5", "probability": 0.0},
+                    ],
+                },
+                {"name": "t_0", "type": "predicate", "probability": 0.00001},
+            ]
+        }
+        tiny_dec = parse_rerank_decision(tiny_resp, ["Distributed systems"])
+        self.assertGreater(tiny_dec.trait_scores["Distributed systems"]["score"], 0.0)
+        self.assertEqual(quantize_trait_score_safe(tiny_dec.trait_scores["Distributed systems"]["score"]), 0.05)
 
     def test_render_profile_xml_and_compact_xml(self) -> None:
         profile = {

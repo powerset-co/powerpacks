@@ -737,7 +737,9 @@ def parse_rerank_decision(
     trait_vals: list[float] = []
     for idx, t in enumerate(specs):
         ans = by_name.get(f"t_{idx}") if idx < MAX_PREDICATE_TRAITS else None
-        p_t = round(_extract_predicate_prob(ans, fallback=norm_ord), 4)
+        raw_p = _extract_predicate_prob(ans, fallback=norm_ord)
+        # Preserve strict positivity so tiny >0 probabilities (e.g. 1e-5) never collapse to 0.0
+        p_t = max(1e-4, round(raw_p, 4)) if raw_p > 0.0 else 0.0
         trait_vals.append(p_t)
         trait_scores[t["value"]] = {
             "score": p_t,

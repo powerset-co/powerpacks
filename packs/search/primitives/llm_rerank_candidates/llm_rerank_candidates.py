@@ -985,6 +985,7 @@ async def rerank_all_decisions(
                         include_prompt=False,
                     )
                     if ex_res.error is None:
+                        res.prompt_tokens_estimate += int(ex_res.prompt_tokens_estimate or 0)
                         if ex_res.reason:
                             res.reason = ex_res.reason
                         for t_name, t_data in ex_res.trait_scores.items():
@@ -1494,6 +1495,22 @@ def main() -> int:
 
     estimate_seconds = estimate_rerank_seconds(len(items), args.concurrency)
     ce_result = None
+    rerank_mode = resolve_rerank_mode(args)
+    if rerank_mode == "decisions" and args.model == models.SEARCH_RERANK:
+        args.model = models.SEARCH_DECISIONS
+    role_filters = (
+        (step_output(state, "expand_search_request").get("role_search_filters") or {})
+        if isinstance(state, dict)
+        else {}
+    )
+    disable_recency = bool(
+        role_filters.get("position_after_date")
+        or role_filters.get("position_before_date")
+        or (
+            role_filters.get("is_current_role") is not True
+            and role_filters.get("is_current_company") is not True
+        )
+    )
 
     if args.dry_run:
         if args.jd_file:
@@ -1503,18 +1520,37 @@ def main() -> int:
             sys.stderr.write(
                 f"--- structured JD request ---\n{json.dumps(request, ensure_ascii=False)}\n\n")
             sys.stderr.write("Capability prompts are built from the cached structured output.\n")
+        elif rerank_mode == "decisions":
+            shared_prefix = build_rerank_prefix(
+                query=evaluation_query,
+                traits=args.traits,
+                disable_recency_penalty=disable_recency,
+            )
+            for item in items:
+                profile_xml = (
+                    render_profile_xml(item.payload, max_positions=10, disable_recency_penalty=disable_recency)
+                    if _is_hydrated_person_payload(item.payload)
+                    else json.dumps(item.payload, sort_keys=True)
+                )
+                req = build_rerank_decision_request(
+                    model=args.model,
+                    shared_prefix=shared_prefix,
+                    profile_xml=profile_xml,
+                    traits=args.traits,
+                )
+                sys.stderr.write(f"--- {item.id} (decisions) ---\n{json.dumps(req, ensure_ascii=False)}\n\n")
         else:
             for item in items:
                 prompt = build_user_prompt(evaluation_query, args.traits, item)
                 sys.stderr.write(f"--- {item.id} ---\n{prompt}\n\n")
         sys.stderr.write(
-            f"rerank: dry-run items={len(items)} concurrency={args.concurrency} "
-            f"estimated={estimate_seconds}s profile_scope=full\n"
+            f"rerank: dry-run items={len(items)} "
+            f"concurrency={min(args.concurrency, 400) if rerank_mode == 'decisions' else args.concurrency} "
+            f"estimated={estimate_seconds}s profile_scope=full mode={rerank_mode} model={args.model}\n"
         )
         return 0
 
     started = time.monotonic()
-    rerank_mode = resolve_rerank_mode(args)
     decisions_usage: dict[str, int] | None = None
     if items and args.jd_file:
         if not args.api_key:
@@ -1539,21 +1575,6 @@ def main() -> int:
         if not args.api_key:
             print("error: --api-key or OPENAI_API_KEY required", file=sys.stderr)
             return 2
-        if args.model == models.SEARCH_RERANK:
-            args.model = models.SEARCH_DECISIONS
-        role_filters = (
-            (step_output(state, "expand_search_request").get("role_search_filters") or {})
-            if isinstance(state, dict)
-            else {}
-        )
-        disable_recency = bool(
-            role_filters.get("position_after_date")
-            or role_filters.get("position_before_date")
-            or (
-                role_filters.get("is_current_role") is not True
-                and role_filters.get("is_current_company") is not True
-            )
-        )
         sys.stderr.write(
             f"rerank: starting decisions items={len(items)} concurrency={min(args.concurrency, 400)} "
             f"model={args.model} explain_top_k={args.explain_top_k}\n"

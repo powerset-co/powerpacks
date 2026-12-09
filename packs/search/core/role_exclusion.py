@@ -173,7 +173,7 @@ _MULTI_ROLE_GUARD = re.compile(
 )
 
 _NEGATION_CLAUSE_RE = re.compile(
-    r"\b(?:exclude|excluding|except|without|not\s+(?:an?|any|current|currently)|"
+    r"\b(?:exclude|excluding|except|without|not|aren'?t|isn'?t|"
     r"no\s+(?:current\s+)?|non-|avoid)\b[^,.;\n]*",
     re.IGNORECASE,
 )
@@ -188,62 +188,67 @@ _ZONE2_UNCERTAIN_TITLE_RE = re.compile(
 )
 
 
+def _detect_query_families(q: str) -> set[str]:
+    hits: set[str] = set()
+    if re.search(r"\b(engineers?|developers?|swes?|sdes?|devops|sres?|architects?|programmers?|coders?)\b", q):
+        hits.add("engineering")
+    if re.search(r"\b(data\s+scient\w*|ml\b|machine\s+learning|ai\s+research\w*|research\s+scient\w*)\b", q):
+        hits.add("data_ml")
+    if re.search(r"\b(product\s+manag\w*|pms?\b|product\s+leads?)\b", q):
+        hits.add("product")
+    if re.search(r"\b(design\w*|ux\b|ui\b)\b", q):
+        hits.add("design")
+    if re.search(r"\b(sales\w*|account\s+exec\w*|gtm|business\s+dev\w*|bdrs?|sdrs?)\b", q):
+        hits.add("sales_gtm")
+    if re.search(r"\b(marketing|marketers?|cmos?|brand|demand\s+gen|communications|\bpr\b)\b", q):
+        hits.add("marketing")
+    if re.search(r"\b(finance|cfos?|accountants?|controllers?|investment\s+bank\w*)\b", q):
+        hits.add("finance")
+    if re.search(r"\b(recruit\w*|talent|people\s+ops|human\s+resources|\bhr\b)\b", q):
+        hits.add("recruiting_hr")
+    if re.search(r"\b(legal|counsel|attorneys?|lawyers?)\b", q):
+        hits.add("legal")
+    if re.search(r"\b(founders?|co-?founders?|founding|ceos?)\b", q):
+        hits.add("founder")
+    if re.search(r"\b(investors?|vcs?\b|venture\s+capital|angels?)\b", q):
+        hits.add("investing")
+    return hits
+
+
 def infer_target_family(
     query: str = "",
     role_function: Optional[str] = None,
 ) -> Optional[str]:
     """Return a single unambiguous target role family, or None if broad/hybrid/multi-function."""
-    # Prefer structured role_function when provided (avoids query negation traps)
+    raw_q = (query or "").strip().lower()
+    # Strip negation clauses FIRST so "not engineers" / "exclude founders" never trigger or skew target inference
+    q = " ".join(_NEGATION_CLAUSE_RE.sub(" ", raw_q).split())
+
+    # Always guard hybrid and multi-function queries BEFORE trusting a single-bucket role_function
+    if q:
+        if _MULTI_ROLE_GUARD.search(q):
+            if re.search(r"\b(technical|engineering)\s+recruit", q):
+                return "recruiting_hr"
+            return None
+        if re.search(r"\b(or|and)\b", q) and len(_detect_query_families(q)) > 1:
+            return None
+
+    # Prefer structured role_function when provided, unless the query explicitly negated it
     if role_function:
         rf = role_function.strip().lower()
         if rf in ("anyone", "leader", "none", "operations", ""):
             return None
         mapped = ROLE_FUNCTION_TO_FAMILY.get(rf)
         if mapped:
-            # Guard hybrid queries even when role_function was mapped to a single bucket
-            if query and _MULTI_ROLE_GUARD.search(query):
-                if re.search(r"\b(technical|engineering)\s+recruit", query, re.IGNORECASE):
-                    return "recruiting_hr"
-                return None
+            # If the raw query contained a negation clause that removed the mapped family, do not exclude!
+            if raw_q and raw_q != q:
+                negated_chunks = " ".join(_NEGATION_CLAUSE_RE.findall(raw_q))
+                if mapped in _detect_query_families(negated_chunks) and mapped not in _detect_query_families(q):
+                    return None
             return mapped
 
-    q = _NEGATION_CLAUSE_RE.sub(" ", (query or "").strip().lower())
-    q = " ".join(q.split())
     if not q:
         return None
-
-    if _MULTI_ROLE_GUARD.search(q):
-        if re.search(r"\b(technical|engineering)\s+recruit", q):
-            return "recruiting_hr"
-        return None
-
-    # Explicit multi-function queries ("engineers or PMs", "founders and investors")
-    if re.search(r"\b(or|and)\b", q):
-        hits = set()
-        if re.search(r"\b(engineers?|developers?|swes?|sdes?|devops|sres?|architects?|programmers?|coders?)\b", q):
-            hits.add("engineering")
-        if re.search(r"\b(data\s+scient\w*|ml\b|machine\s+learning|ai\s+research\w*|research\s+scient\w*)\b", q):
-            hits.add("data_ml")
-        if re.search(r"\b(product\s+manag\w*|pms?\b|product\s+leads?)\b", q):
-            hits.add("product")
-        if re.search(r"\b(design\w*|ux\b|ui\b)\b", q):
-            hits.add("design")
-        if re.search(r"\b(sales\w*|account\s+exec\w*|gtm|business\s+dev\w*|bdrs?|sdrs?)\b", q):
-            hits.add("sales_gtm")
-        if re.search(r"\b(marketing|marketers?|cmos?|brand|demand\s+gen|communications|\bpr\b)\b", q):
-            hits.add("marketing")
-        if re.search(r"\b(finance|cfos?|accountants?|controllers?|investment\s+bank\w*)\b", q):
-            hits.add("finance")
-        if re.search(r"\b(recruit\w*|talent|people\s+ops|human\s+resources|\bhr\b)\b", q):
-            hits.add("recruiting_hr")
-        if re.search(r"\b(legal|counsel|attorneys?|lawyers?)\b", q):
-            hits.add("legal")
-        if re.search(r"\b(founders?|co-?founders?|founding|ceos?)\b", q):
-            hits.add("founder")
-        if re.search(r"\b(investors?|vcs?\b|venture\s+capital|angels?)\b", q):
-            hits.add("investing")
-        if len(hits) > 1:
-            return None
 
     if re.search(r"\b(founders?|co-?founders?|founding\s+(?:team|member|ceo|cto))\b", q):
         return "founder"
