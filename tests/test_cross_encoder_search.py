@@ -171,7 +171,9 @@ class PlainSearchPipelineTests(unittest.TestCase):
                 raise RuntimeError("Ranking unavailable")
             return [reranker.RerankResult(id=item.id, score=index / len(items), verdict="pass",
                     reason="Relevant work", model="synthetic", elapsed_ms=0, input=item.payload)
-                    for index, item in enumerate(items)]
+                    for index, item in enumerate(items)], {
+                "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "errors": 0, "refusals": 0,
+            }
 
         def child(command, **kwargs):
             stage = Path(command[1]).stem
@@ -195,8 +197,13 @@ class PlainSearchPipelineTests(unittest.TestCase):
                 mock.patch.object(pipeline, "DEEP_SEARCH_ROOT", catalog_root), \
                 mock.patch.object(pipeline, "configure_local_backend_mode"), \
                 mock.patch.object(pipeline, "run", side_effect=child), \
-                mock.patch.object(screening, "score_batches", new_callable=mock.AsyncMock, return_value=([], scores)) as filtered, \
-                mock.patch.object(reranker, "rerank_all", side_effect=rank) as ranked, \
+                mock.patch.object(
+                    screening,
+                    "score_decisions",
+                    new_callable=mock.AsyncMock,
+                    return_value=([], scores, {"input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "errors": 0, "refusals": 0}),
+                ) as filtered, \
+                mock.patch.object(reranker, "rerank_all_decisions", side_effect=rank) as ranked, \
                 mock.patch.object(httpx.Client, "send", side_effect=AssertionError("No network")) as sync_send, \
                 mock.patch.object(httpx.AsyncClient, "send", side_effect=AssertionError("No network")) as async_send, \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
