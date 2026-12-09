@@ -229,9 +229,10 @@ def build_shared_prefix(
     traits: Sequence[Any],
     definitions_context: str = "",
     stage_note: str = "",
+    policy_override: str = "",
 ) -> str:
     """Build the explicit-cacheable query+rubric prefix (always >= 1,024 tokens)."""
-    parts = [RUBRIC_V2_POLICY]
+    parts = [policy_override.strip() if policy_override and policy_override.strip() else RUBRIC_V2_POLICY]
     if stage_note:
         parts.append(stage_note.strip())
     if definitions_context and definitions_context.strip():
@@ -255,6 +256,7 @@ def build_filter_prefix(
     *,
     definitions_context: str = "",
     is_current_only: bool = False,
+    policy_override: str = "",
 ) -> str:
     note = (
         "Stage: High-recall Layer 1 screening (filter out clear 1-2 mismatches while passing "
@@ -267,6 +269,7 @@ def build_filter_prefix(
         traits=traits,
         definitions_context=definitions_context,
         stage_note=note,
+        policy_override=policy_override,
     )
 
 
@@ -276,6 +279,7 @@ def build_rerank_prefix(
     *,
     definitions_context: str = "",
     disable_recency_penalty: bool = False,
+    policy_override: str = "",
 ) -> str:
     note = (
         "Stage: Full Layer 2 candidate ranking and per-trait scoring. Differentiate candidates "
@@ -288,6 +292,7 @@ def build_rerank_prefix(
         traits=traits,
         definitions_context=definitions_context,
         stage_note=note,
+        policy_override=policy_override,
     )
 
 
@@ -471,6 +476,41 @@ def render_profile_xml(
             parts.append("    </company>")
         parts.append("  </work>")
 
+    # Social & interaction stats (matches PersonContext.to_xml() so social/interaction searches keep evidence)
+    social_lines = []
+    if profile.get("linkedin_followers"):
+        try:
+            social_lines.append(f"    <linkedin_followers>{int(profile['linkedin_followers']):,}</linkedin_followers>")
+        except (TypeError, ValueError):
+            social_lines.append(f"    <linkedin_followers>{escape(str(profile['linkedin_followers']))}</linkedin_followers>")
+    if profile.get("linkedin_connections"):
+        try:
+            social_lines.append(f"    <linkedin_connections>{int(profile['linkedin_connections']):,}</linkedin_connections>")
+        except (TypeError, ValueError):
+            social_lines.append(f"    <linkedin_connections>{escape(str(profile['linkedin_connections']))}</linkedin_connections>")
+    if profile.get("x_twitter_handle"):
+        handle = str(profile["x_twitter_handle"]).lstrip("@")
+        social_lines.append(f"    <x_twitter_handle>@{escape(handle)}</x_twitter_handle>")
+    if profile.get("x_twitter_followers"):
+        try:
+            social_lines.append(f"    <x_twitter_followers>{int(profile['x_twitter_followers']):,}</x_twitter_followers>")
+        except (TypeError, ValueError):
+            social_lines.append(f"    <x_twitter_followers>{escape(str(profile['x_twitter_followers']))}</x_twitter_followers>")
+    if profile.get("instagram_handle"):
+        handle = str(profile["instagram_handle"]).lstrip("@")
+        social_lines.append(f"    <instagram_handle>@{escape(handle)}</instagram_handle>")
+    if profile.get("instagram_followers"):
+        try:
+            social_lines.append(f"    <instagram_followers>{int(profile['instagram_followers']):,}</instagram_followers>")
+        except (TypeError, ValueError):
+            social_lines.append(f"    <instagram_followers>{escape(str(profile['instagram_followers']))}</instagram_followers>")
+    if profile.get("total_interactions") is not None:
+        social_lines.append(f"    <messages>{escape(str(profile['total_interactions']))}</messages>")
+    if social_lines:
+        parts.append("  <social>")
+        parts.extend(social_lines)
+        parts.append("  </social>")
+
     education = profile.get("education") or []
     if isinstance(education, list) and education:
         edu_lines = []
@@ -492,6 +532,20 @@ def render_profile_xml(
             parts.append("  <education>")
             parts.extend(edu_lines)
             parts.append("  </education>")
+
+    trait_scores_meta = profile.get("trait_scores")
+    if isinstance(trait_scores_meta, Mapping) and trait_scores_meta:
+        t_parts = []
+        for t_name, t_val in trait_scores_meta.items():
+            sc = t_val.get("score", t_val) if isinstance(t_val, Mapping) else t_val
+            if isinstance(sc, (int, float)):
+                t_parts.append(f"{t_name}={float(sc):.2f}")
+        if t_parts:
+            parts.append(f"  <search_trait_scores>{escape(', '.join(t_parts))}</search_trait_scores>")
+
+    vertical_sources = profile.get("vertical_sources")
+    if isinstance(vertical_sources, list) and vertical_sources:
+        parts.append(f"  <search_match_sources>{escape(', '.join(str(v) for v in vertical_sources if v))}</search_match_sources>")
 
     tech_skills = profile.get("tech_skills") or []
     if isinstance(tech_skills, list) and tech_skills:
@@ -517,7 +571,7 @@ def compact_xml_for_filter(
     if not xml_text:
         return ""
     lines = []
-    for tag_name in ("name", "location", "headline", "inferred_age", "years_of_experience"):
+    for tag_name in ("name", "today", "location", "headline", "inferred_age", "years_of_experience"):
         m = re.search(rf"<{tag_name}>(.*?)</{tag_name}>", xml_text, re.DOTALL)
         if m and m.group(1).strip():
             lines.append(f"  <{tag_name}>{m.group(1).strip()[:200]}</{tag_name}>")
@@ -548,6 +602,10 @@ def compact_xml_for_filter(
             w_parts.append(f"    <company_description>{val}</company_description>")
         w_parts.append("  </work>")
         lines.append("\n".join(w_parts))
+
+    social_m = re.search(r"<social>.*?</social>", xml_text, re.DOTALL)
+    if social_m:
+        lines.append("  " + social_m.group(0).strip())
 
     edu_m = re.search(r"<education>.*?</education>", xml_text, re.DOTALL)
     if edu_m:

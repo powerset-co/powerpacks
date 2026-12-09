@@ -30,6 +30,7 @@ from powerpacks_contracts import validate_hydrated_profile  # noqa: E402
 from token_accounting import count_chat_prompt_tokens, summarize_token_counts  # noqa: E402
 from packs.shared import models  # noqa: E402
 from packs.search.core.decisions_rerank import (  # noqa: E402
+    DEFAULT_FILTER_MAX_KEEP,
     DEFAULT_FILTER_THRESHOLD,
     build_filter_decision_request,
     build_filter_prefix,
@@ -284,9 +285,6 @@ def state_traits_list(state: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def trait_lines(state: dict[str, Any]) -> str:
-    generated = state_traits_list(state)
-    if generated:
-        return format_evaluation_traits(generated)
     expand = role_filters_from_state(state)
     lines: list[str] = []
     role_query = expand.get("role_semantic_query")
@@ -309,7 +307,12 @@ def trait_lines(state: dict[str, Any]) -> str:
         value = expand.get(key)
         if value not in (None, [], ""):
             lines.append(f"- {key}: {value}")
-    return "\n".join(lines) if lines else "Based on the query"
+    if lines:
+        return "\n".join(lines)
+    generated = state_traits_list(state)
+    if generated:
+        return format_evaluation_traits(generated)
+    return "Based on the query"
 
 
 def tag(name: str, value: Any, indent: str = "  ") -> str | None:
@@ -587,10 +590,27 @@ async def score_batches(
     return prompt_rows, scores
 
 
-def resolve_filter_mode(args: argparse.Namespace) -> str:
+def is_jd_state(state: dict[str, Any]) -> bool:
+    """True when task state belongs to a Track C2 JD/capability search (must stay isolated from C1)."""
+    if not isinstance(state, dict):
+        return False
+    if state.get("jd_file") or state.get("capability_judge"):
+        return True
+    if step_output(state, "clean_job_description"):
+        return True
+    expand = step_output(state, "expand_search_request")
+    if isinstance(expand, dict) and (expand.get("jd_file") or expand.get("is_jd_search")):
+        return True
+    return False
+
+
+def resolve_filter_mode(args: argparse.Namespace, state: dict[str, Any] | None = None) -> str:
     mode = getattr(args, "mode", "auto") or "auto"
     if mode in ("decisions", "chat"):
         return mode
+    # Track C2 isolation: never auto-switch JD/capability searches or explicit custom chat prompts to C1 Decisions
+    if state is not None and is_jd_state(state):
+        return "chat"
     if args.model == models.SEARCH_DECISIONS:
         return "decisions"
     if os.environ.get("POWERPACKS_SEARCH_DECISIONS", "").strip().lower() in ("1", "true", "yes", "on"):
@@ -605,17 +625,16 @@ async def score_decisions(
     compact_profiles: bool,
     query: str,
     traits: list[dict[str, str]],
+    shared_prefix: str,
     args: argparse.Namespace,
     worker_count: int,
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], dict[str, int]]:
     """Score candidates via HTTP/2 prompt-cached OpenAI /decisions (Climb C1 Layer 1)."""
+    usage_totals = {"input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "errors": 0, "refusals": 0}
+    if not candidate_ids:
+        return [], {}, usage_totals
     if not args.api_key:
         raise RuntimeError("OPENAI_API_KEY is required unless --dry-run is used")
-    shared_prefix = build_filter_prefix(
-        query=query,
-        traits=traits,
-        is_current_only=compact_profiles,
-    )
     use_http2 = not (args.api_base and args.api_base.startswith("http://127.0.0.1"))
     client = make_async_openai_client(
         args.api_key,
@@ -626,7 +645,6 @@ async def score_decisions(
         max_connections=max(worker_count, 64),
     )
     semaphore = asyncio.Semaphore(worker_count)
-    usage_totals = {"input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "errors": 0, "refusals": 0}
     scores: dict[str, dict[str, Any]] = {}
     prompt_rows: list[dict[str, Any]] = []
 
@@ -684,6 +702,7 @@ async def score_decisions(
                     "score": dec.p_pass,
                     "expected_ordinal": dec.expected_ordinal,
                     "norm_score": dec.norm_score,
+                    "is_fallback": dec.refused,
                     "reason": dec.reason[:240],
                 }
             except Exception as exc:
@@ -693,6 +712,7 @@ async def score_decisions(
                 scores[pid] = {
                     "person_id": pid,
                     "score": 1.0,
+                    "is_fallback": True,
                     "reason": f"Decisions error ({type(exc).__name__}); passed conservatively",
                 }
 
@@ -767,22 +787,35 @@ def cmd_filter(args: argparse.Namespace) -> None:
     traits = (format_evaluation_traits(evaluation_traits) if evaluation_traits
               else args.traits or trait_lines(state))
     system_prompt, system_sha256 = load_system_prompt(args.system_file)
-    filter_mode = resolve_filter_mode(args)
+    filter_mode = resolve_filter_mode(args, state)
     if filter_mode == "decisions" and args.model == models.SEARCH_FILTER:
         args.model = models.SEARCH_DECISIONS
+    decisions_prefix = (
+        build_filter_prefix(
+            query=evaluation_query,
+            traits=effective_trait_specs,
+            is_current_only=compact_profiles,
+            policy_override=system_prompt if args.system_file else "",
+        )
+        if filter_mode == "decisions"
+        else ""
+    )
+    saved_prompt_text = decisions_prefix if filter_mode == "decisions" else system_prompt
+    saved_prompt_sha256 = hashlib.sha256(saved_prompt_text.encode("utf-8")).hexdigest()
     effective_threshold = (
         DEFAULT_FILTER_THRESHOLD
         if filter_mode == "decisions" and args.threshold == DEFAULT_THRESHOLD
         else args.threshold
     )
 
-    # Layer 0 deterministic role-track/title exclusion: active in Decisions regular-search mode
-    # (or when explicitly enabled via --enable-layer0), leaving legacy chat/Terra JD paths untouched.
+    # Layer 0 deterministic role-track/title exclusion: active in Decisions regular-search mode,
+    # leaving legacy chat & Track C2 JD paths untouched.
     layer0_excluded: dict[str, str] = {}
     layer0_target_family: str | None = None
     layer0_active = (
-        (filter_mode == "decisions" or getattr(args, "enable_layer0", False))
+        filter_mode == "decisions"
         and not getattr(args, "disable_layer0", False)
+        and not is_jd_state(state)
     )
     if layer0_active:
         role_filters = role_filters_from_state(state)
@@ -813,7 +846,7 @@ def cmd_filter(args: argparse.Namespace) -> None:
             "retrieval_query": retrieval_query,
             "evaluation_query": evaluation_query,
             "evaluation_traits": evaluation_traits or effective_trait_specs,
-            "system_prompt_sha256": system_sha256,
+            "system_prompt_sha256": saved_prompt_sha256,
             "threshold": effective_threshold,
             "concurrency": min(args.concurrency, 400) if filter_mode == "decisions" else args.concurrency,
             "profile_scope": "current" if compact_profiles else "all",
@@ -838,6 +871,7 @@ def cmd_filter(args: argparse.Namespace) -> None:
                 compact_profiles=compact_profiles,
                 query=evaluation_query,
                 traits=effective_trait_specs,
+                shared_prefix=decisions_prefix,
                 args=args,
                 worker_count=worker_count,
             )
@@ -877,14 +911,16 @@ def cmd_filter(args: argparse.Namespace) -> None:
     passed = [pid for pid in ids if pid not in scores or scores[pid]["score"] >= effective_threshold]
     filtered = [pid for pid in ids if pid in scores and scores[pid]["score"] < effective_threshold]
 
-    # Optional Layer 1 -> Layer 2 cap (e.g. 5,000 -> 1,500 ranked by Decisions score)
-    max_keep = getattr(args, "max_keep", None)
-    if max_keep and len(passed) > max_keep:
+    # Optional Layer 1 -> Layer 2 cap (default 1,500 in Decisions mode; fail-open errors sort AFTER scored passes)
+    raw_max_keep = getattr(args, "max_keep", None)
+    max_keep = DEFAULT_FILTER_MAX_KEEP if (raw_max_keep is None and filter_mode == "decisions") else raw_max_keep
+    if max_keep and max_keep > 0 and len(passed) > max_keep:
         passed_ranked = sorted(
             passed,
             key=lambda pid: (
-                scores.get(pid, {}).get("score", 1.0),
-                scores.get(pid, {}).get("norm_score", 0.5),
+                not bool(scores.get(pid, {}).get("is_fallback")),
+                scores.get(pid, {}).get("score", 0.5) if pid in scores else 0.0,
+                scores.get(pid, {}).get("norm_score", 0.5) if pid in scores else 0.0,
             ),
             reverse=True,
         )
@@ -901,9 +937,9 @@ def cmd_filter(args: argparse.Namespace) -> None:
         elapsed_ms=elapsed_ms,
     )
 
-    prompt_path = out_dir / f"system_prompt.{system_sha256[:12]}.txt"
+    prompt_path = out_dir / f"system_prompt.{saved_prompt_sha256[:12]}.txt"
     prompt_path.parent.mkdir(parents=True, exist_ok=True)
-    prompt_path.write_text(system_prompt, encoding="utf-8")
+    prompt_path.write_text(saved_prompt_text, encoding="utf-8")
     artifacts: dict[str, Any] = {"system_prompt": str(prompt_path)}
     if args.dump_debug:
         all_scores_path = out_dir / "scores.jsonl"
@@ -921,13 +957,13 @@ def cmd_filter(args: argparse.Namespace) -> None:
     output = {
         "model": args.model,
         "filter_mode": filter_mode,
-        "reasoning_effort": args.reasoning_effort,
+        "reasoning_effort": None if filter_mode == "decisions" else args.reasoning_effort,
         "retrieval_query": retrieval_query,
         "evaluation_query": evaluation_query,
         "evaluation_traits": evaluation_traits,
-        "system_prompt_sha256": system_sha256,
+        "system_prompt_sha256": saved_prompt_sha256,
         "threshold": effective_threshold,
-        "batch_size": args.batch_size,
+        "batch_size": 1 if filter_mode == "decisions" else args.batch_size,
         "concurrency": worker_count,
         "batch_count": total_batches,
         "profile_scope": "current" if compact_profiles else "all",
@@ -980,8 +1016,7 @@ def main() -> None:
     parser.add_argument("--dump-debug", action="store_true", help="Write filter scores/prompts artifacts for debugging")
     parser.add_argument("--mode", choices=["auto", "decisions", "chat"], default="auto",
                         help="Scoring backend: decisions (HTTP/2 prompt-cached /decisions), chat, or auto")
-    parser.add_argument("--max-keep", type=int, help="Cap passing candidates kept for reranking (ranked by score)")
-    parser.add_argument("--enable-layer0", action="store_true", help="Enable deterministic Layer 0 role-track exclusion even in chat mode")
+    parser.add_argument("--max-keep", type=int, help="Cap passing candidates kept for reranking (default 1500 in decisions mode; 0 disables)")
     parser.add_argument("--disable-layer0", action="store_true", help="Disable deterministic Layer 0 role-track exclusion")
     parser.add_argument("--on-error", choices=["pass_all", "fail"], default="pass_all")
     args = parser.parse_args()

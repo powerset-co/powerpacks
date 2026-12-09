@@ -1,7 +1,10 @@
 """Unit & local-mock integration tests for Climb C1 shared core + local search parity."""
 from __future__ import annotations
 
+import argparse
+import asyncio
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -10,6 +13,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from packs.search.core.decisions_rerank import (
     MAX_PREDICATE_TRAITS,
@@ -31,6 +35,8 @@ from packs.search.core.role_exclusion import (
 )
 from packs.search.primitives.llm_filter_candidates import llm_filter_candidates as lfc
 from packs.search.primitives.llm_rerank_candidates import llm_rerank_candidates as lrc
+from packs.search.primitives.search_network_pipeline import search_network_pipeline as snp
+from packs.search.primitives.shared.openai_client import make_async_openai_client
 from packs.shared import models
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,6 +72,15 @@ class RoleExclusionTests(unittest.TestCase):
             infer_target_family("Staff backend engineers. Exclude current founders and managers."),
             "engineering",
         )
+        # Multi-role with '/', ',', '&', or 'or' (including technical recruiters + engineers) MUST bypass Layer 0
+        self.assertIsNone(infer_target_family("software engineers / product managers"))
+        self.assertIsNone(infer_target_family("software engineers, product managers"))
+        self.assertIsNone(infer_target_family("software engineers & designers"))
+        self.assertIsNone(infer_target_family("technical recruiters or software engineers"))
+        # Company/audience mentions with multiple role words MUST NOT pick the wrong family and drop real matches
+        self.assertIsNone(infer_target_family("software engineers at HR tech companies"))
+        self.assertIsNone(infer_target_family("engineers at founder-led startups"))
+        self.assertIsNone(infer_target_family("salespeople who sell to developers"))
 
     def test_zero_false_drop_invariants(self) -> None:
         # 1. Ex-Twitter SWE who is currently a VC investor (4th position is SWE) -> KEPT when not current-only
@@ -232,6 +247,10 @@ class DecisionsRerankCoreTests(unittest.TestCase):
             "headline": "Staff Backend Engineer at Stripe",
             "inferred_age": 31,
             "years_of_experience": 9.5,
+            "x_twitter_handle": "@adalovelace",
+            "x_twitter_followers": 50000,
+            "linkedin_followers": 12000,
+            "total_interactions": 14,
             "matched_position_indexes": [0],
             "positions": [
                 {
@@ -251,14 +270,19 @@ class DecisionsRerankCoreTests(unittest.TestCase):
         self.assertIn("<company_investors>Sequoia Capital</company_investors>", xml)
         self.assertIn("<inferred_age>31</inferred_age>", xml)
         self.assertIn("<years_of_experience>9.5</years_of_experience>", xml)
+        self.assertIn("<x_twitter_followers>50,000</x_twitter_followers>", xml)
+        self.assertIn("<linkedin_followers>12,000</linkedin_followers>", xml)
+        self.assertIn("<messages>14</messages>", xml)
         compact = compact_xml_for_filter(xml)
+        self.assertIn("<today>", compact)
+        self.assertIn("<x_twitter_followers>50,000</x_twitter_followers>", compact)
         self.assertIn("<title>Staff Software Engineer (current, matched)</title>", compact)
         self.assertIn("<company_investors>Sequoia Capital</company_investors>", compact)
 
 
 class LocalParityMockTests(unittest.TestCase):
-    def test_filter_trait_lines_reads_expand_traits(self) -> None:
-        state = {
+    def test_filter_state_traits_list_and_chat_trait_lines(self) -> None:
+        state_with_filters = {
             "query": "backend engineers in sf",
             "steps": [
                 {
@@ -268,31 +292,199 @@ class LocalParityMockTests(unittest.TestCase):
                             {"value": "Backend software engineer", "temporal": "current", "meaning": "role"},
                             {"value": "San Francisco Bay Area", "temporal": "current", "meaning": "location"},
                         ],
-                        "role_search_filters": {"cities": ["San Francisco"]},
+                        "role_search_filters": {"role_semantic_query": "backend engineer", "cities": ["San Francisco"]},
                     },
                 }
             ],
         }
-        rendered = lfc.trait_lines(state)
-        self.assertIn("Backend software engineer", rendered)
-        self.assertIn("San Francisco Bay Area", rendered)
+        # Decisions path reads structured expand.traits
+        structured = lfc.state_traits_list(state_with_filters)
+        self.assertEqual([t["value"] for t in structured], ["Backend software engineer", "San Francisco Bay Area"])
+        # Legacy chat trait_lines preserves role_semantic_query when filters exist, falls back to expand.traits otherwise
+        self.assertIn("Role search: backend engineer", lfc.trait_lines(state_with_filters))
+        state_traits_only = {
+            "query": "backend engineers",
+            "steps": [{"id": "expand_search_request", "output": {"traits": [{"value": "Backend engineer"}]}}],
+        }
+        self.assertIn("Backend engineer", lfc.trait_lines(state_traits_only))
 
-    def test_rerank_build_user_prompt_renders_xml_for_hydrated_profiles(self) -> None:
+    def test_rerank_build_user_prompt_defaults_json_and_supports_xml_recency(self) -> None:
         item = lrc.RerankItem(
             position=0,
             payload={
                 "person_id": "p1",
                 "name": "Ada",
-                "positions": [{"position_title": "Backend Engineer", "company_name": "Google", "is_current": True}],
+                "positions": [
+                    {
+                        "position_title": "Backend Engineer",
+                        "company_name": "Google",
+                        "start_date": "2010-01-01",
+                        "end_date": "2012-01-01",
+                        "is_current": False,
+                    }
+                ],
             },
         )
-        prompt = lrc.build_user_prompt(
+        # Default chat mode stays JSON (zero unbenchmarked drift)
+        default_prompt = lrc.build_user_prompt(
             "backend engineers",
-            [{"value": "Backend engineer", "temporal": "current", "meaning": "role"}],
+            [{"value": "Backend engineer", "temporal": "all", "meaning": "role"}],
             item,
         )
-        self.assertIn("Candidate (XML):", prompt)
-        self.assertIn("<recency_weight>1.00</recency_weight>", prompt)
+        self.assertIn("Candidate (JSON):", default_prompt)
+        # Explicit XML format (used by Layer 3 explain) respects disable_recency_penalty
+        xml_recency_on = lrc.build_user_prompt(
+            "backend engineers",
+            [{"value": "Backend engineer", "temporal": "all", "meaning": "role"}],
+            item,
+            profile_format="xml",
+            disable_recency_penalty=False,
+        )
+        xml_recency_off = lrc.build_user_prompt(
+            "backend engineers",
+            [{"value": "Backend engineer", "temporal": "all", "meaning": "role"}],
+            item,
+            profile_format="xml",
+            disable_recency_penalty=True,
+        )
+        self.assertIn("Candidate (XML):", xml_recency_on)
+        self.assertIn("<recency_weight>0.20</recency_weight>", xml_recency_on)
+        self.assertIn("<recency_weight>1.00</recency_weight>", xml_recency_off)
+
+    def test_c2_jd_isolation_and_pipeline_mode_wiring(self) -> None:
+        jd_state = {"query": "engineers", "jd_file": "/tmp/jd.txt", "steps": []}
+        self.assertTrue(lfc.is_jd_state(jd_state))
+        args = argparse.Namespace(mode="auto", model=models.SEARCH_FILTER)
+        with mock.patch.dict(os.environ, {"POWERPACKS_SEARCH_DECISIONS": "1"}):
+            self.assertEqual(lfc.resolve_filter_mode(args, jd_state), "chat")
+            self.assertEqual(lfc.resolve_filter_mode(args, {"query": "engineers", "steps": []}), "decisions")
+
+        # Pipeline wiring: regular local -> decisions; JD -> chat; env rollback=0 -> chat
+        reg_args = argparse.Namespace(
+            jd_file=None,
+            filter_system_file=None,
+            rerank_system_file=None,
+            filter_model=models.SEARCH_FILTER,
+            model=models.SEARCH_RERANK,
+        )
+        jd_args = argparse.Namespace(
+            jd_file="/tmp/jd.txt",
+            filter_system_file=None,
+            rerank_system_file=None,
+            filter_model=models.SEARCH_FILTER,
+            model=models.SEARCH_RERANK,
+        )
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("POWERPACKS_SEARCH_DECISIONS", None)
+            self.assertEqual(snp._c1_decisions_mode_args(reg_args, is_filter=True), ["--mode", "decisions"])
+            self.assertEqual(snp._c1_decisions_mode_args(reg_args, is_filter=False), ["--mode", "decisions"])
+            self.assertEqual(snp._c1_decisions_mode_args(jd_args, is_filter=True), ["--mode", "chat"])
+            self.assertEqual(snp._c1_decisions_mode_args(jd_args, is_filter=False), [])
+        with mock.patch.dict(os.environ, {"POWERPACKS_SEARCH_DECISIONS": "0"}):
+            self.assertEqual(snp._c1_decisions_mode_args(reg_args, is_filter=True), ["--mode", "chat"])
+            self.assertEqual(snp._c1_decisions_mode_args(reg_args, is_filter=False), ["--mode", "chat"])
+
+    def test_http2_client_constructs_and_empty_candidates_short_circuit(self) -> None:
+        async def _check() -> None:
+            client = make_async_openai_client("synthetic-key", timeout=5, max_retries=0, http2=True, max_connections=16)
+            try:
+                self.assertIsNotNone(client)
+            finally:
+                await client.close()
+
+            args = argparse.Namespace(api_key=None, api_base=None, timeout=5, model=models.SEARCH_DECISIONS, on_error="pass_all")
+            rows, scores, usage = await lfc.score_decisions(
+                candidate_ids=[],
+                profiles={},
+                compact_profiles=False,
+                query="engineers",
+                traits=[],
+                shared_prefix="prefix",
+                args=args,
+                worker_count=1,
+            )
+            self.assertEqual((rows, scores, usage["errors"]), ([], {}, 0))
+
+        asyncio.run(_check())
+
+    def test_decisions_filter_fail_open_loses_max_keep_to_real_passes(self) -> None:
+        class MockPartialError(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A003
+                return
+
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode())
+                prof = body["input"][0]["content"][1]["text"]
+                if "ErrPerson" in prof:
+                    self.send_response(500)
+                    self.end_headers()
+                    return
+                payload = json.dumps({
+                    "answers": [
+                        {
+                            "name": "fit",
+                            "type": "choice",
+                            "choice": "4",
+                            "probabilities": [
+                                {"value": "1", "probability": 0.0}, {"value": "2", "probability": 0.1},
+                                {"value": "3", "probability": 0.2}, {"value": "4", "probability": 0.5},
+                                {"value": "5", "probability": 0.2},
+                            ],
+                        }
+                    ],
+                    "usage": {"input_tokens": 1800, "input_tokens_details": {"cached_tokens": 1500}},
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), MockPartialError)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}"
+            with tempfile.TemporaryDirectory() as td:
+                profiles_path = Path(td) / "profiles.jsonl"
+                profiles = [
+                    {"person_id": "p_err", "name": "ErrPerson", "positions": [{"position_title": "Engineer"}], "education": []},
+                    {"person_id": "p_real", "name": "RealPerson", "positions": [{"position_title": "Engineer"}], "education": []},
+                ]
+                profiles_path.write_text("\n".join(json.dumps(p) for p in profiles) + "\n")
+                state = {
+                    "task_id": "c1-max-keep-test",
+                    "query": "software engineers",
+                    "steps": [
+                        {"id": "hydrate_people", "output": {"profile_ids": ["p_err", "p_real"], "profiles_path": str(profiles_path)}},
+                    ],
+                }
+                state_path = Path(td) / "state.json"
+                state_path.write_text(json.dumps(state))
+                proc = subprocess.run(
+                    [
+                        sys.executable, str(FILTER_PY),
+                        "--state", str(state_path),
+                        "--mode", "decisions",
+                        "--max-keep", "1",
+                        "--api-base", url,
+                        "--api-key", "fake",
+                        "--write-state",
+                    ],
+                    cwd=str(ROOT), capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                out = json.loads(proc.stdout)
+                # Real scored pass (score=0.9) MUST beat fail-open error (score=1.0, is_fallback=True)!
+                self.assertEqual(out["passed_candidate_ids"], ["p_real"])
+                self.assertEqual(out["filtered_candidate_ids"], ["p_err"])
+                # Saved system prompt artifact must be the actual Decisions prefix, not chat SYSTEM_PROMPT
+                saved_prompt = Path(out["artifacts"]["system_prompt"]).read_text(encoding="utf-8")
+                self.assertIn("REGULAR SEARCH EVALUATION POLICY", saved_prompt)
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_decisions_filter_and_rerank_with_top_k_explain(self) -> None:
         stats: dict[str, Any] = {"decisions_calls": 0, "chat_calls": 0, "lock": threading.Lock()}
@@ -431,6 +623,13 @@ class LocalParityMockTests(unittest.TestCase):
                 self.assertEqual(r_out["model"], models.SEARCH_DECISIONS)
                 self.assertEqual(r_out["ranked_candidate_ids"], ["p_good"])
                 self.assertEqual(stats["chat_calls"], 1)  # Explain ran ONLY on top-1!
+                # Explain token usage is reported separately under SEARCH_EXPLAIN (not mixed into Decisions count)
+                self.assertIn("explain_token_usage_estimate", r_out)
+                self.assertEqual(r_out["explain_token_usage_estimate"]["model"], models.SEARCH_EXPLAIN)
+                self.assertEqual(r_out["token_usage_estimate"]["model"], models.SEARCH_DECISIONS)
+                # Saved rerank prompt artifact must match actual Decisions prefix
+                saved_r_prompt = Path(r_out["artifacts"]["system_prompt"]).read_text(encoding="utf-8")
+                self.assertIn("REGULAR SEARCH EVALUATION POLICY", saved_r_prompt)
         finally:
             server.shutdown()
             server.server_close()

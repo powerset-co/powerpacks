@@ -198,7 +198,7 @@ def _detect_query_families(q: str) -> set[str]:
         hits.add("product")
     if re.search(r"\b(design\w*|ux\b|ui\b)\b", q):
         hits.add("design")
-    if re.search(r"\b(sales\w*|account\s+exec\w*|gtm|business\s+dev\w*|bdrs?|sdrs?)\b", q):
+    if re.search(r"\b(sales\w*|salespeople|salesperson|sellers?|sell(?:ing)?\s+to|account\s+exec\w*|gtm|business\s+dev\w*|bdrs?|sdrs?)\b", q):
         hits.add("sales_gtm")
     if re.search(r"\b(marketing|marketers?|cmos?|brand|demand\s+gen|communications|\bpr\b)\b", q):
         hits.add("marketing")
@@ -224,13 +224,15 @@ def infer_target_family(
     # Strip negation clauses FIRST so "not engineers" / "exclude founders" never trigger or skew target inference
     q = " ".join(_NEGATION_CLAUSE_RE.sub(" ", raw_q).split())
 
-    # Always guard hybrid and multi-function queries BEFORE trusting a single-bucket role_function
+    # Always guard multi-function and hybrid queries BEFORE trusting a single-bucket role_function
+    # (handles "or", "and", "/", ",", "&", "+" uniformly by checking distinct detected families!)
     if q:
+        detected = _detect_query_families(q)
+        if len(detected) > 1:
+            return None
         if _MULTI_ROLE_GUARD.search(q):
             if re.search(r"\b(technical|engineering)\s+recruit", q):
                 return "recruiting_hr"
-            return None
-        if re.search(r"\b(or|and)\b", q) and len(_detect_query_families(q)) > 1:
             return None
 
     # Prefer structured role_function when provided, unless the query explicitly negated it

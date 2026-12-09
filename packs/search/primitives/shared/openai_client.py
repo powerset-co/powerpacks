@@ -35,6 +35,7 @@ from typing import Any
 
 import sys
 
+import httpx
 import openai
 
 if str(Path(__file__).resolve().parents[4]) not in sys.path:
@@ -166,8 +167,6 @@ def make_async_openai_client(
 ) -> openai.AsyncOpenAI:
     kwargs = _client_kwargs(api_key, api_base, timeout, max_retries)
     if http2 or max_connections is not None:
-        import httpx
-
         limits = httpx.Limits(
             max_connections=max_connections or 400,
             max_keepalive_connections=min(max_connections or 400, 200),

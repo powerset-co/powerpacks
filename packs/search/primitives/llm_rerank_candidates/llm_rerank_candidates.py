@@ -487,7 +487,7 @@ def build_user_prompt(
     traits: list[dict[str, str]],
     item: RerankItem,
     *,
-    profile_format: str = "auto",
+    profile_format: str = "json",
     disable_recency_penalty: bool = False,
 ) -> str:
     traits_block = format_traits_block(traits)
@@ -703,8 +703,16 @@ async def rerank_one(
     semaphore: asyncio.Semaphore,
     max_retries: int,
     include_prompt: bool,
+    profile_format: str = "json",
+    disable_recency_penalty: bool = False,
 ) -> RerankResult:
-    user_prompt = build_user_prompt(query, traits, item)
+    user_prompt = build_user_prompt(
+        query,
+        traits,
+        item,
+        profile_format=profile_format,
+        disable_recency_penalty=disable_recency_penalty,
+    )
     prompt_tokens_estimate = count_chat_prompt_tokens(
         model,
         [
@@ -787,6 +795,7 @@ async def rerank_all(
     timeout: int,
     max_retries: int,
     include_prompt: bool,
+    disable_recency_penalty: bool = False,
 ) -> list[RerankResult]:
     semaphore = asyncio.Semaphore(concurrency)
     client = make_async_openai_client(api_key, api_base, timeout=timeout, max_retries=0)
@@ -803,6 +812,7 @@ async def rerank_all(
                 semaphore=semaphore,
                 max_retries=max_retries,
                 include_prompt=include_prompt,
+                disable_recency_penalty=disable_recency_penalty,
             )
             for item in items
         ]
@@ -841,7 +851,8 @@ async def rerank_all_decisions(
     explain_model: str | None = None,
     explain_effort: str | None = None,
     system_prompt: str = SYSTEM_PROMPT,
-) -> tuple[list[RerankResult], dict[str, int]]:
+    shared_prefix_override: str | None = None,
+) -> tuple[list[RerankResult], dict[str, Any]]:
     """Climb C1 Layer 2 + Layer 3 regular-search reranker on OpenAI HTTP/2 /decisions.
 
     1. Layer 2: HTTP/2 prompt-cached multi-question /decisions (`fit` 1-5 + native trait
@@ -849,10 +860,14 @@ async def rerank_all_decisions(
     2. Layer 3 (optional, when explain_top_k > 0): cached low-reasoning chat explanations
        ONLY on the top-K ranked candidates, preserving continuous Decisions final_score ordering.
     """
-    shared_prefix = build_rerank_prefix(
-        query=query,
-        traits=traits,
-        disable_recency_penalty=disable_recency_penalty,
+    shared_prefix = (
+        shared_prefix_override
+        if shared_prefix_override
+        else build_rerank_prefix(
+            query=query,
+            traits=traits,
+            disable_recency_penalty=disable_recency_penalty,
+        )
     )
     use_http2 = not (api_base and api_base.startswith("http://127.0.0.1"))
     worker_count = max(1, min(concurrency, len(items) or 1, 400))
@@ -865,7 +880,16 @@ async def rerank_all_decisions(
         max_connections=max(worker_count, 64),
     )
     semaphore = asyncio.Semaphore(worker_count)
-    usage_totals = {"input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "errors": 0, "refusals": 0}
+    usage_totals: dict[str, Any] = {
+        "input_tokens": 0,
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "errors": 0,
+        "refusals": 0,
+        "explain_model": explain_model or models.SEARCH_EXPLAIN,
+        "explain_token_counts": [],
+        "explain_elapsed_ms": 0,
+    }
     results: list[Optional[RerankResult]] = [None] * len(items)
 
     async def _score_one(idx: int, item: RerankItem) -> None:
@@ -967,6 +991,7 @@ async def rerank_all_decisions(
             ex_model = explain_model or models.SEARCH_EXPLAIN
             ex_effort = explain_effort if explain_effort is not None else models.SEARCH_EXPLAIN_EFFORT
             ex_sem = asyncio.Semaphore(min(len(top_indices), 64))
+            ex_started = time.monotonic()
 
             async def _explain_one(pos_idx: int) -> None:
                 res = resolved[pos_idx]
@@ -983,18 +1008,21 @@ async def rerank_all_decisions(
                         semaphore=ex_sem,
                         max_retries=1,
                         include_prompt=False,
+                        profile_format="xml",
+                        disable_recency_penalty=disable_recency_penalty,
                     )
+                    usage_totals["explain_token_counts"].append(int(ex_res.prompt_tokens_estimate or 0))
                     if ex_res.error is None:
-                        res.prompt_tokens_estimate += int(ex_res.prompt_tokens_estimate or 0)
                         if ex_res.reason:
                             res.reason = ex_res.reason
                         for t_name, t_data in ex_res.trait_scores.items():
                             if t_name in res.trait_scores and t_data.get("reason"):
                                 res.trait_scores[t_name]["reason"] = t_data["reason"]
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    sys.stderr.write(f"rerank: layer3 explain skipped for {res.id}: {type(exc).__name__}: {exc}\n")
 
             await asyncio.gather(*(_explain_one(i) for i in top_indices))
+            usage_totals["explain_elapsed_ms"] = int((time.monotonic() - ex_started) * 1000)
 
         return resolved, usage_totals
     finally:
@@ -1504,13 +1532,33 @@ def main() -> int:
         else {}
     )
     disable_recency = bool(
-        role_filters.get("position_after_date")
-        or role_filters.get("position_before_date")
-        or (
-            role_filters.get("is_current_role") is not True
-            and role_filters.get("is_current_company") is not True
+        role_filters
+        and (
+            role_filters.get("position_after_date")
+            or role_filters.get("position_before_date")
+            or (
+                role_filters.get("is_current_role") is not True
+                and role_filters.get("is_current_company") is not True
+            )
         )
     )
+
+    decisions_prefix = (
+        build_rerank_prefix(
+            query=evaluation_query,
+            traits=args.traits,
+            disable_recency_penalty=disable_recency,
+            policy_override=system_prompt if args.system_file else "",
+        )
+        if rerank_mode == "decisions"
+        else ""
+    )
+    if rerank_mode == "decisions":
+        saved_prompt_text = decisions_prefix
+        saved_prompt_sha256 = hashlib.sha256(saved_prompt_text.encode("utf-8")).hexdigest()
+    else:
+        saved_prompt_text = system_prompt
+        saved_prompt_sha256 = system_sha256
 
     if args.dry_run:
         if args.jd_file:
@@ -1521,11 +1569,6 @@ def main() -> int:
                 f"--- structured JD request ---\n{json.dumps(request, ensure_ascii=False)}\n\n")
             sys.stderr.write("Capability prompts are built from the cached structured output.\n")
         elif rerank_mode == "decisions":
-            shared_prefix = build_rerank_prefix(
-                query=evaluation_query,
-                traits=args.traits,
-                disable_recency_penalty=disable_recency,
-            )
             for item in items:
                 profile_xml = (
                     render_profile_xml(item.payload, max_positions=10, disable_recency_penalty=disable_recency)
@@ -1534,14 +1577,19 @@ def main() -> int:
                 )
                 req = build_rerank_decision_request(
                     model=args.model,
-                    shared_prefix=shared_prefix,
+                    shared_prefix=decisions_prefix,
                     profile_xml=profile_xml,
                     traits=args.traits,
                 )
                 sys.stderr.write(f"--- {item.id} (decisions) ---\n{json.dumps(req, ensure_ascii=False)}\n\n")
         else:
             for item in items:
-                prompt = build_user_prompt(evaluation_query, args.traits, item)
+                prompt = build_user_prompt(
+                    evaluation_query,
+                    args.traits,
+                    item,
+                    disable_recency_penalty=disable_recency,
+                )
                 sys.stderr.write(f"--- {item.id} ---\n{prompt}\n\n")
         sys.stderr.write(
             f"rerank: dry-run items={len(items)} "
@@ -1551,7 +1599,7 @@ def main() -> int:
         return 0
 
     started = time.monotonic()
-    decisions_usage: dict[str, int] | None = None
+    decisions_usage: dict[str, Any] | None = None
     if items and args.jd_file:
         if not args.api_key:
             print("error: --api-key or OPENAI_API_KEY required", file=sys.stderr)
@@ -1594,6 +1642,7 @@ def main() -> int:
                 disable_recency_penalty=disable_recency,
                 explain_top_k=args.explain_top_k,
                 system_prompt=system_prompt,
+                shared_prefix_override=decisions_prefix,
             )
         )
     elif items:
@@ -1618,6 +1667,7 @@ def main() -> int:
                 timeout=args.timeout,
                 max_retries=args.max_retries,
                 include_prompt=args.include_prompt,
+                disable_recency_penalty=disable_recency,
             )
         )
     else:
@@ -1633,14 +1683,26 @@ def main() -> int:
         elapsed_ms=elapsed_ms,
     )
 
+    explain_token_usage_estimate = None
+    if decisions_usage is not None:
+        ex_counts = decisions_usage.pop("explain_token_counts", [])
+        ex_model_name = decisions_usage.pop("explain_model", models.SEARCH_EXPLAIN)
+        ex_elapsed = int(decisions_usage.pop("explain_elapsed_ms", 0))
+        if ex_counts:
+            explain_token_usage_estimate = summarize_token_counts(
+                ex_counts,
+                model=ex_model_name,
+                elapsed_ms=max(1, ex_elapsed),
+            )
+
     artifacts: dict[str, Any] = {}
     if state_path and state is not None:
         out_dir = artifact_dir(state_path, state) / "llm_rerank_candidates"
         csv_path = out_dir / "query_results.csv"
         raw_jsonl_path = out_dir / "raw_rerank_results.jsonl"
-        prompt_path = out_dir / f"system_prompt.{system_sha256[:12]}.txt"
+        prompt_path = out_dir / f"system_prompt.{saved_prompt_sha256[:12]}.txt"
         prompt_path.parent.mkdir(parents=True, exist_ok=True)
-        prompt_path.write_text(system_prompt, encoding="utf-8")
+        prompt_path.write_text(saved_prompt_text, encoding="utf-8")
         created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         query_result_rows = build_query_result_rows(
             results,
@@ -1666,7 +1728,7 @@ def main() -> int:
             "retrieval_query": retrieval_query,
             "evaluation_query": evaluation_query,
             "evaluation_traits": args.traits,
-            "system_prompt_sha256": system_sha256,
+            "system_prompt_sha256": saved_prompt_sha256,
             "concurrency": args.concurrency,
             "estimated_seconds": estimate_seconds,
             "ranked_count": len(results),
@@ -1679,6 +1741,8 @@ def main() -> int:
             output["cross_encoder"] = ce_result
         if decisions_usage is not None:
             output["decisions_usage"] = decisions_usage
+        if explain_token_usage_estimate is not None:
+            output["explain_token_usage_estimate"] = explain_token_usage_estimate
         if args.jd_file:
             output["capability_request_sha256"] = capability_request_sha256
         if args.write_state:

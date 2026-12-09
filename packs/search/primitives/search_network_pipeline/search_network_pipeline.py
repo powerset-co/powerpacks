@@ -901,6 +901,26 @@ def latest_step(state: Path, step_id: str) -> dict[str, Any]:
     return {}
 
 
+def _c1_decisions_mode_args(args, *, is_filter: bool) -> list[str]:
+    """Select C1 Decisions mode for regular local searches while isolating Track C2 JD runs."""
+    if getattr(args, "jd_file", None):
+        return ["--mode", "chat"] if is_filter else []
+    env_flag = os.environ.get("POWERPACKS_SEARCH_DECISIONS", "1").strip().lower()
+    if env_flag in ("0", "false", "no", "off"):
+        return ["--mode", "chat"]
+    if is_filter:
+        if getattr(args, "filter_system_file", None):
+            return ["--mode", "chat"]
+        if getattr(args, "filter_model", models.SEARCH_FILTER) not in (models.SEARCH_FILTER, models.SEARCH_DECISIONS):
+            return ["--mode", "chat"]
+    else:
+        if getattr(args, "rerank_system_file", None):
+            return ["--mode", "chat"]
+        if getattr(args, "model", models.SEARCH_RERANK) not in (models.SEARCH_RERANK, models.SEARCH_DECISIONS):
+            return ["--mode", "chat"]
+    return ["--mode", "decisions"]
+
+
 def _capability_judge_changed(args, state: Path) -> bool:
     if not getattr(args, "jd_file", None) or args.search_only:
         return False
@@ -1052,8 +1072,8 @@ def run_pipeline(args) -> dict[str, Any]:
         rerank_prompt_args += cross_encoder_child_args(args)
         llm_steps=[]
         if not _screened_by_luna(args):
-            llm_steps.append(("llm_filter_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_filter_candidates/llm_filter_candidates.py"),"--state",str(state),"--profile-scope","auto","--batch-size",str(args.filter_batch_size),"--concurrency",str(args.filter_concurrency),"--model",args.filter_model,"--reasoning-effort",args.filter_reasoning_effort,*eval_args,*filter_prompt_args,"--write-state"]))
-        llm_steps.append(("llm_rerank_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_rerank_candidates/llm_rerank_candidates.py"),"--state",str(state),"--concurrency",str(args.rerank_concurrency),"--model",args.model,"--reasoning-effort",args.reasoning_effort,*eval_args,*rerank_prompt_args,"--write-state"]))
+            llm_steps.append(("llm_filter_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_filter_candidates/llm_filter_candidates.py"),"--state",str(state),"--profile-scope","auto","--batch-size",str(args.filter_batch_size),"--concurrency",str(args.filter_concurrency),"--model",args.filter_model,"--reasoning-effort",args.filter_reasoning_effort,*_c1_decisions_mode_args(args,is_filter=True),*eval_args,*filter_prompt_args,"--write-state"]))
+        llm_steps.append(("llm_rerank_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_rerank_candidates/llm_rerank_candidates.py"),"--state",str(state),"--concurrency",str(args.rerank_concurrency),"--model",args.model,"--reasoning-effort",args.reasoning_effort,*_c1_decisions_mode_args(args,is_filter=False),*eval_args,*rerank_prompt_args,"--write-state"]))
         for step,cmd in llm_steps:
             replace_judge = judge_changed and step == "llm_rerank_candidates"
             if done(l,step) and not (args.force or getattr(args,"force_llm",False) or replace_judge):
@@ -1154,8 +1174,8 @@ def run_pipeline_local(args) -> dict[str, Any]:
         rerank_prompt_args += cross_encoder_child_args(args)
         llm_steps=[]
         if not _screened_by_luna(args):
-            llm_steps.append(("llm_filter_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_filter_candidates/llm_filter_candidates.py"),"--state",str(state),"--profile-scope","auto","--model",args.filter_model,"--reasoning-effort",args.filter_reasoning_effort,*eval_args,*filter_prompt_args,"--write-state"]))
-        llm_steps.append(("llm_rerank_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_rerank_candidates/llm_rerank_candidates.py"),"--state",str(state),"--model",args.model,"--reasoning-effort",args.reasoning_effort,*eval_args,*rerank_prompt_args,"--write-state"]))
+            llm_steps.append(("llm_filter_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_filter_candidates/llm_filter_candidates.py"),"--state",str(state),"--profile-scope","auto","--model",args.filter_model,"--reasoning-effort",args.filter_reasoning_effort,*_c1_decisions_mode_args(args,is_filter=True),*eval_args,*filter_prompt_args,"--write-state"]))
+        llm_steps.append(("llm_rerank_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_rerank_candidates/llm_rerank_candidates.py"),"--state",str(state),"--model",args.model,"--reasoning-effort",args.reasoning_effort,*_c1_decisions_mode_args(args,is_filter=False),*eval_args,*rerank_prompt_args,"--write-state"]))
         for step,cmd in llm_steps:
             replace_judge = judge_changed and step == "llm_rerank_candidates"
             if not (done(l,step) and not (args.force or getattr(args,"force_llm",False) or replace_judge)):
