@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.74.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.73.0...powerpacks-v3.74.0) (2026-12-09)
+
+
+### Features
+
+* **search-core:** extract pure company search & people sort helpers (0.5.1) ([#1300](https://github.com/powerset-co/powerpacks/issues/1300)) ([d2c0225](https://github.com/powerset-co/powerpacks/commit/d2c0225cf7f0df0753c2255c3c47195575c34bc5))
+* **search:** Climb C1 fast regular-search Decisions pipeline and Layer 0 role exclusion ([#1301](https://github.com/powerset-co/powerpacks/issues/1301)) ([d3a3dcb](https://github.com/powerset-co/powerpacks/commit/d3a3dcb7bf61a43272339a68175103f9a49cd140))
+* **sourcing:** school Sales Nav filters, CSV Talent Index/Apollo enrichment, and desktop CSV export ([#1298](https://github.com/powerset-co/powerpacks/issues/1298)) ([1dbc514](https://github.com/powerset-co/powerpacks/commit/1dbc514e22935f6bf5977ef28b3ba9e271f1b9ee))
+
 ## [3.73.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.72.0...powerpacks-v3.73.0) (2026-12-08)
 
 
