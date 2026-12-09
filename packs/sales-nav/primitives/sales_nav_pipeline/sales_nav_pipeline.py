@@ -59,6 +59,7 @@ SUMMARY_LEADS = 10
 # takes the same names and reports the ones it cannot honour.
 SEARCH_ARGS = {
     "company_ids", "company_names", "past_company_ids", "past_company_names",
+    "school_ids", "school_names",
     "seniority_ids", "function_ids", "geography_ids", "geography_names", "headcount_ids",
     "industry_id", "title", "title_ids", "keywords", "count", "start_offset",
     "years_in_position", "years_at_company", "any_degree",
@@ -67,7 +68,7 @@ PLAN_METADATA_KEYS = {
     "id", "label", "name", "description", "reason", "notes", "args", "search_args", "tool_args",
     "queries", "searches", "steps", "criteria", "score_criteria", "sweep",
 }
-LOCAL_UNSUPPORTED = ("past_company_ids", "headcount_ids", "industry_id", "years_in_position", "years_at_company", "any_degree")
+LOCAL_UNSUPPORTED = ("past_company_ids", "school_ids", "headcount_ids", "industry_id", "years_in_position", "years_at_company", "any_degree")
 # Sales Nav tenure buckets, for years_in_position and years_at_company.
 TENURE = {"1": "under 1 year", "2": "1-2 years", "3": "3-5 years", "4": "6-10 years", "5": "over 10 years"}
 # LinkedIn stops answering one query past this many results; a sweep over it splits by time in role.
@@ -259,7 +260,7 @@ def cloud_search(args: dict[str, Any]) -> dict[str, Any]:
     """One page from the API. An API that predates a filter ignores it silently, so check the echo."""
     payload = cloud_call("/search", args)
     echoed = payload.get("filters_used") or {}
-    ignored = [key for key in ("years_in_position", "years_at_company", "any_degree") if args.get(key) and not echoed.get(key)]
+    ignored = [key for key in ("years_in_position", "years_at_company", "any_degree", "school_ids") if args.get(key) and not echoed.get(key)]
     if ignored and not payload.get("error"):
         raise RuntimeError(f"The Powerset API ignored {', '.join(ignored)}; it needs the release that adds these filters.")
     return payload
@@ -564,6 +565,9 @@ def filters_description(args: dict[str, Any]) -> str:
     past = {str(k): v for k, v in (args.get("past_company_names") or {}).items()}
     if args.get("past_company_ids"):
         parts.append("past_company=" + ",".join(past.get(str(c), str(c)) for c in args["past_company_ids"]))
+    schools = {str(k): v for k, v in (args.get("school_names") or {}).items()}
+    if args.get("school_ids"):
+        parts.append("school=" + ",".join(schools.get(str(s), str(s)) for s in args["school_ids"]))
     if args.get("title"):
         parts.append(f"title={args['title']}")
     if args.get("title_ids"):
@@ -890,13 +894,21 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_resolve(args: argparse.Namespace) -> int:
-    """Company names and titles to the ids a search plan needs, through whichever backend the set says."""
+    """Company names, titles, and schools to the ids a search plan needs, through whichever backend the set says."""
     try:
         set_id = (args.set_id or "").strip()
+        schools = getattr(args, "school", None) or None
         if set_id:
-            payload = cloud_call("/resolve", {"set_id": set_id, "companies": args.company or None, "titles": args.title or None})
+            body: dict[str, Any] = {"set_id": set_id, "companies": args.company or None, "titles": args.title or None}
+            if schools:
+                body["schools"] = schools
+            payload = cloud_call("/resolve", body)
+            if schools and "resolved_schools" not in payload and not payload.get("error"):
+                raise RuntimeError("The Powerset API ignored schools; it needs the release that adds school resolution.")
             payload["backend"] = "cloud"
         else:
+            if schools:
+                raise RuntimeError("Resolving schools needs a Powerset set (--set-id); local sessions do not support school filters.")
             payload = local_resolve(args.company or [], args.title or [])
         emit({"primitive": "sales_nav_pipeline", "status": "ok", **payload})
         return 0
@@ -980,9 +992,10 @@ def main() -> None:
     cont_parser = sub.add_parser("continue", help="same as run: add queries, score, or pick up after an approval")
     add_common(cont_parser)
     cont_parser.set_defaults(func=cmd_run)
-    resolve_parser = sub.add_parser("resolve", help="company names and titles to LinkedIn ids")
+    resolve_parser = sub.add_parser("resolve", help="company names, titles, and schools to LinkedIn ids")
     resolve_parser.add_argument("--company", action="append")
     resolve_parser.add_argument("--title", action="append")
+    resolve_parser.add_argument("--school", action="append")
     resolve_parser.add_argument("--set-id")
     resolve_parser.set_defaults(func=cmd_resolve)
     status_parser = sub.add_parser("status")

@@ -61,9 +61,11 @@ pub fn is_pipeline_command(command: &str) -> bool {
 const DEVELOPER_INSTRUCTIONS: &str =
     "You are the assistant inside the Powerpacks desktop app; work \
 with the Powerpacks skills. Setup and sign-in happen on the app's own pages, so never ask the \
-user to open a URL. A search's results appear in the pane beside the chat: after a search, say \
-the count and stop. Anything else the user asks to see, show as a Markdown table in your reply, \
-every row.";
+user to open a URL. A search's results appear in the pane beside the chat: after a plain \
+search, say the count and stop. When the user asks for a CSV or enriched export, save the \
+CSV in the run's exports folder (or `.powerpacks/exports/`), report the row count and file \
+path, and show a Markdown table of up to 25 rows. Anything else the user asks to see, show \
+as a Markdown table in your reply, every row.";
 /// Added when this machine has a Gmail archive: the chat then has msgvault's tools.
 const INBOX_INSTRUCTIONS: &str = " The user's Gmail is archived on this machine and the msgvault \
 tools read and change it: for anything about their inbox or email (search my inbox, find people I \
@@ -551,6 +553,13 @@ mod pipeline_command_tests {
 #[cfg(test)]
 mod scope_instruction_tests {
     use super::*;
+
+    #[test]
+    fn developer_instructions_allow_csv_exports_without_contradicting_plain_searches() {
+        assert!(DEVELOPER_INSTRUCTIONS.contains("after a plain search, say the count and stop."));
+        assert!(DEVELOPER_INSTRUCTIONS.contains("When the user asks for a CSV or enriched export"));
+        assert!(DEVELOPER_INSTRUCTIONS.contains("up to 25 rows"));
+    }
 
     #[test]
     fn a_set_is_named_as_its_flag() {

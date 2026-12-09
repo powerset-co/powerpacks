@@ -47,10 +47,10 @@ compact summaries in chat, and never paste lead payloads into commands.
 
 ## The loop
 
-1. **Resolve names to ids.** Companies and titles are filtered by LinkedIn id, not text:
+1. **Resolve names to ids.** Companies, titles, and schools are filtered by LinkedIn id, not text:
 
    ```bash
-   $PIPE resolve --company "Stripe" --title "Chief Technology Officer"
+   $PIPE resolve --company "Stripe" --title "Chief Technology Officer" --school "Stanford University"
    ```
 
    Take the first match (`recommended: true`) and go; do not ask the user to pick between a
@@ -121,12 +121,13 @@ compact summaries in chat, and never paste lead payloads into commands.
 ```
 
 `args`: `company_ids` + `company_names` (always pass the names), `past_company_ids` +
-`past_company_names`, `seniority_ids`, `function_ids`, `geography_ids` + `geography_names`,
+`past_company_names`, `school_ids` + `school_names` (cloud only; always pass the names),
+`seniority_ids`, `function_ids`, `geography_ids` + `geography_names`,
 `headcount_ids`, `industry_id`, `title_ids` (from resolve; `title` text also works and is resolved
 for you), `keywords`, `count` (25 max), `start_offset`, `years_in_position` and
 `years_at_company` (one tenure bucket each), `any_degree` (true drops the 2nd-degree filter:
 everyone matching, with or without a path in). The local session cannot do `past_company_ids`,
-`headcount_ids`, `industry_id`, the tenure buckets or `any_degree`, and reports them in
+`school_ids`, `headcount_ids`, `industry_id`, the tenure buckets or `any_degree`, and reports them in
 `unsupported_filters`.
 
 A query with `"sweep": true` beside its `args` loads every page instead of the first (cloud
@@ -183,14 +184,29 @@ the pool comes from structure and the precision from scoring.
   profiles. Run a first page without `sweep` to read `max_total_count`, tell the user how many
   people and pages the sweep is, and sweep on their yes. Then score against the brief (how long in
   the role, how many years before it) rather than filtering further; people with no mutuals stay
-  in the list with an empty path. Enriched leads carry `role_start_year` and `work_years` (since
-  college, internships out) in `exports/leads.csv` and in the scorer's ranked `matches.csv`. For
+  in the list with an empty path. Enriched leads carry `role_start_year`, `work_years` (since
+  college, internships out), `prior_same_firm` (true when profile history shows an earlier role at
+  the same firm; blank when history is missing — never assume blank means external hire, and check
+  `experiences` titles to confirm a promotion), `schools`, and `mutual_names` in `exports/leads.csv`,
+  and `role_start_year`, `work_years`, and `age` in the scorer's ranked `matches.csv`. For
   ages, `$PIPE continue --ledger <ledger> --infer-ages` runs the same birth-year inference the
   local index uses on the enriched leads; it is a model call, answers `blocked_approval` once like
   scoring, and fills `inferred_birth_year` and `age`. Run it before scoring so the ranked table
   has the age; it is an inference, and reads young for people who got a degree late.
   Only enriched leads have them, and enrichment stops at `--enrich-limit` (100): for a bigger
   roster, say how many profiles it would fetch and raise the limit on the user's yes.
+- **Alumni of school(s) at target companies (with graduation year)** ("Stanford and MIT 2024–2027
+  grads currently at Modal, Databricks, or Anthropic"): resolve schools (`--school`) and companies
+  (`--company`) first, then run queries combining `company_ids` + `school_ids` (plus `any_degree: true`
+  when the ask wants everyone, not just 2nd-degree). Check `max_total_count` on page 1 before
+  sweeping; if a single pair exceeds 1,000, narrow by `years_at_company` (`"1"`, `"2"` for recent
+  grads) or sweep one company per query. Enrich every lead in the pool (`--enrich-limit` defaults
+  to 100 — tell the user the count and raise it on their yes so every lead has `education` and
+  `experiences`). Filter deterministically on `leads.jsonl` / `exports/leads.csv`: match BOTH the
+  target school name (accounting for aliases like `MIT` / `Massachusetts Institute of Technology`
+  and whether sub-schools like GSB/HBS count) AND the requested `end_year` range on the **same**
+  `education` entry (do not collapse across separate degrees), and verify the current employer in
+  `company` / current `experiences`.
 - **A specific person by name**: `keywords` = the name (the one everyday use of keywords), company
   if known.
 
@@ -201,6 +217,22 @@ agents") go to the scorer instead.
 Ask the user only when a filter is genuinely ambiguous (several unrelated "Cisco" companies with
 no obvious match) or before paging far past the first results. Do not ask between the steps
 above, and do not reuse or resume an older run to answer a new ask: each ask is its own run.
+
+## Enrich & deliver CSV
+
+After filtering or reasoning over `exports/leads.csv` (or `matches.csv`), enrich any candidate CSV
+with `packs/search/primitives/enrich_csv/enrich_csv.py`:
+
+```bash
+ENRICH="uv run --env-file .env --project . python packs/search/primitives/enrich_csv/enrich_csv.py"
+# Free read of saved Talent Index scores (no paid calls):
+$ENRICH talent-index --input <in.csv> --output <out.csv>
+# Work emails via Apollo (returns blocked_approval first; pass --confirm-spend only after user confirms):
+$ENRICH emails --input <in.csv> --output <out.csv> --max-credits <N>
+```
+
+Save the final clean CSV in the run's `exports/` folder (or `.powerpacks/exports/<slug>.csv`),
+report the row count and file path, and show a Markdown table of up to 25 rows.
 
 ## One person
 
