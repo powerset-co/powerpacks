@@ -155,6 +155,26 @@ def make_openai_client(api_key: str | None = None, api_base: str | None = None,
     return _instrument(openai.OpenAI(**_client_kwargs(api_key, api_base, timeout, max_retries)), is_async=False)
 
 
-def make_async_openai_client(api_key: str | None = None, api_base: str | None = None,
-                             timeout: float | None = None, max_retries: int | None = None) -> openai.AsyncOpenAI:
-    return _instrument(openai.AsyncOpenAI(**_client_kwargs(api_key, api_base, timeout, max_retries)), is_async=True)
+def make_async_openai_client(
+    api_key: str | None = None,
+    api_base: str | None = None,
+    timeout: float | None = None,
+    max_retries: int | None = None,
+    *,
+    http2: bool = False,
+    max_connections: int | None = None,
+) -> openai.AsyncOpenAI:
+    kwargs = _client_kwargs(api_key, api_base, timeout, max_retries)
+    if http2 or max_connections is not None:
+        import httpx
+
+        limits = httpx.Limits(
+            max_connections=max_connections or 400,
+            max_keepalive_connections=min(max_connections or 400, 200),
+        )
+        kwargs["http_client"] = httpx.AsyncClient(
+            limits=limits,
+            timeout=timeout or 120.0,
+            http2=http2,
+        )
+    return _instrument(openai.AsyncOpenAI(**kwargs), is_async=True)

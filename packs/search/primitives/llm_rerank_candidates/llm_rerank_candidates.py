@@ -74,7 +74,14 @@ for _path in [PRIMITIVES_DIR.parents[2], LIB_DIR, SHARED_DIR, LOCAL_DIR]:
     sys.path.insert(0, str(_path))
 
 from token_accounting import count_chat_prompt_tokens, summarize_token_counts  # noqa: E402
-from openai_client import make_async_openai_client  # noqa: E402
+from openai_client import append_usage_row, make_async_openai_client  # noqa: E402
+from packs.search.core.decisions_rerank import (  # noqa: E402
+    build_rerank_decision_request,
+    build_rerank_prefix,
+    parse_rerank_decision,
+    quantize_trait_score_safe,
+    render_profile_xml,
+)
 from packs.search.primitives.clean_job_description import clean_job_description as jd_cleaner  # noqa: E402
 from packs.shared import models  # noqa: E402
 from packs.search.primitives.llm_rerank_candidates import terra  # noqa: E402
@@ -469,8 +476,41 @@ class RerankResult:
 # ---------------------------------------------------------------------------
 
 
-def build_user_prompt(query: str, traits: list[dict[str, str]], item: RerankItem) -> str:
+def _is_hydrated_person_payload(payload: dict[str, Any]) -> bool:
+    return isinstance(payload, dict) and (
+        "positions" in payload or "person_id" in payload or "education" in payload
+    )
+
+
+def build_user_prompt(
+    query: str,
+    traits: list[dict[str, str]],
+    item: RerankItem,
+    *,
+    profile_format: str = "auto",
+    disable_recency_penalty: bool = False,
+) -> str:
     traits_block = format_traits_block(traits)
+    use_xml = (
+        profile_format == "xml"
+        or (profile_format == "auto" and _is_hydrated_person_payload(item.payload))
+    )
+    if use_xml:
+        profile_block = render_profile_xml(
+            item.payload,
+            max_positions=10,
+            disable_recency_penalty=disable_recency_penalty,
+        )
+        return f"""Query: {query}
+
+Expected traits:
+{traits_block}
+
+Candidate (XML):
+{profile_block}
+
+Return the JSON verdict object only.
+"""
     payload_json = json.dumps(item.payload, sort_keys=True, indent=2)
     return f"""Query: {query}
 
@@ -767,6 +807,195 @@ async def rerank_all(
             for item in items
         ]
         return await asyncio.gather(*tasks)
+    finally:
+        await client.close()
+
+
+def resolve_rerank_mode(args: argparse.Namespace) -> str:
+    if args.jd_file:
+        return "jd"
+    mode = getattr(args, "mode", "auto") or "auto"
+    if mode in ("decisions", "chat"):
+        return mode
+    if args.model == models.SEARCH_DECISIONS:
+        return "decisions"
+    if os.environ.get("POWERPACKS_SEARCH_DECISIONS", "").strip().lower() in ("1", "true", "yes", "on"):
+        return "decisions"
+    return "chat"
+
+
+async def rerank_all_decisions(
+    items: list[RerankItem],
+    *,
+    query: str,
+    traits: list[dict[str, str]],
+    api_base: str | None,
+    api_key: str,
+    model: str,
+    concurrency: int,
+    timeout: int,
+    max_retries: int,
+    include_prompt: bool,
+    disable_recency_penalty: bool = False,
+    explain_top_k: int = 50,
+    explain_model: str | None = None,
+    explain_effort: str | None = None,
+    system_prompt: str = SYSTEM_PROMPT,
+) -> tuple[list[RerankResult], dict[str, int]]:
+    """Climb C1 Layer 2 + Layer 3 regular-search reranker on OpenAI HTTP/2 /decisions.
+
+    1. Layer 2: HTTP/2 prompt-cached multi-question /decisions (`fit` 1-5 + native trait
+       predicates) across ALL candidates with 1-call cache warmup.
+    2. Layer 3 (optional, when explain_top_k > 0): cached low-reasoning chat explanations
+       ONLY on the top-K ranked candidates, preserving continuous Decisions final_score ordering.
+    """
+    shared_prefix = build_rerank_prefix(
+        query=query,
+        traits=traits,
+        disable_recency_penalty=disable_recency_penalty,
+    )
+    use_http2 = not (api_base and api_base.startswith("http://127.0.0.1"))
+    worker_count = max(1, min(concurrency, len(items) or 1, 400))
+    client = make_async_openai_client(
+        api_key,
+        api_base,
+        timeout=timeout,
+        max_retries=max_retries,
+        http2=use_http2,
+        max_connections=max(worker_count, 64),
+    )
+    semaphore = asyncio.Semaphore(worker_count)
+    usage_totals = {"input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "errors": 0, "refusals": 0}
+    results: list[Optional[RerankResult]] = [None] * len(items)
+
+    async def _score_one(idx: int, item: RerankItem) -> None:
+        profile_xml = (
+            render_profile_xml(item.payload, max_positions=10, disable_recency_penalty=disable_recency_penalty)
+            if _is_hydrated_person_payload(item.payload)
+            else json.dumps(item.payload, sort_keys=True)
+        )
+        body = build_rerank_decision_request(
+            model=model,
+            shared_prefix=shared_prefix,
+            profile_xml=profile_xml,
+            traits=traits,
+        )
+        prompt_est = max(1, (len(shared_prefix) + len(profile_xml)) // 4)
+        started = time.monotonic()
+        error: Optional[str] = None
+        async with semaphore:
+            try:
+                resp = await client.post("/decisions", cast_to=object, body=body)
+                elapsed_ms = int((time.monotonic() - started) * 1000)
+                usage = resp.get("usage") if isinstance(resp, dict) else {}
+                in_tok = int((usage or {}).get("input_tokens") or 0)
+                details = (usage or {}).get("input_tokens_details") or {}
+                cached_tok = int(details.get("cached_tokens") or 0)
+                write_tok = int(details.get("cache_write_tokens") or 0)
+                usage_totals["input_tokens"] += in_tok
+                usage_totals["cached_tokens"] += cached_tok
+                usage_totals["cache_write_tokens"] += write_tok
+                append_usage_row({
+                    "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "model": model,
+                    "stage": os.environ.get("POWERPACKS_USAGE_STAGE", "llm_rerank_decisions"),
+                    "prompt_tokens": in_tok,
+                    "cached_tokens": cached_tok,
+                    "cache_write_tokens": write_tok,
+                    "completion_tokens": 0,
+                    "reasoning_tokens": 0,
+                    "latency_ms": elapsed_ms,
+                })
+                dec = parse_rerank_decision(resp if isinstance(resp, dict) else {}, traits)
+                if dec.refused:
+                    usage_totals["refusals"] += 1
+                q_traits = {
+                    k: {
+                        "score": quantize_trait_score_safe(v["score"]),
+                        "reason": v["reason"],
+                        "confidence": dec.p_good,
+                    }
+                    for k, v in dec.trait_scores.items()
+                }
+                results[idx] = RerankResult(
+                    id=item.id,
+                    score=dec.final_score,
+                    verdict="include" if dec.p_good >= 0.5 else "exclude",
+                    reason=dec.reason,
+                    model=model,
+                    elapsed_ms=elapsed_ms,
+                    input=item.payload,
+                    confidence=dec.p_good,
+                    trait_scores=q_traits,
+                    prompt_tokens_estimate=in_tok or prompt_est,
+                    error=None,
+                    prompt=profile_xml if include_prompt else None,
+                )
+            except Exception as exc:  # noqa: BLE001
+                usage_totals["errors"] += 1
+                elapsed_ms = int((time.monotonic() - started) * 1000)
+                error = f"{type(exc).__name__}: {exc}"
+                results[idx] = RerankResult(
+                    id=item.id,
+                    score=0.5,
+                    verdict="include",
+                    reason=f"Decisions error ({type(exc).__name__}); neutral fallback",
+                    model=model,
+                    elapsed_ms=elapsed_ms,
+                    input=item.payload,
+                    confidence=0.0,
+                    trait_scores={
+                        t["value"]: {"score": 0.5, "reason": "Decisions fallback", "confidence": 0.0}
+                        for t in traits
+                    },
+                    prompt_tokens_estimate=prompt_est,
+                    error=error,
+                    prompt=profile_xml if include_prompt else None,
+                )
+
+    try:
+        if items:
+            await _score_one(0, items[0])
+            if len(items) > 1:
+                await asyncio.gather(*(_score_one(i, item) for i, item in enumerate(items[1:], start=1)))
+
+        resolved = [r for r in results if r is not None]
+
+        # Layer 3: Enrich top-K with low-reasoning written trait explanations (keeps Decisions score ordering!)
+        if explain_top_k > 0 and resolved:
+            top_indices = sorted(range(len(resolved)), key=lambda i: resolved[i].score, reverse=True)[:explain_top_k]
+            ex_model = explain_model or models.SEARCH_EXPLAIN
+            ex_effort = explain_effort if explain_effort is not None else models.SEARCH_EXPLAIN_EFFORT
+            ex_sem = asyncio.Semaphore(min(len(top_indices), 64))
+
+            async def _explain_one(pos_idx: int) -> None:
+                res = resolved[pos_idx]
+                item_obj = items[pos_idx]
+                try:
+                    ex_res = await rerank_one(
+                        item_obj,
+                        query=query,
+                        traits=traits,
+                        client=client,
+                        model=ex_model,
+                        reasoning_effort=ex_effort,
+                        system_prompt=system_prompt,
+                        semaphore=ex_sem,
+                        max_retries=1,
+                        include_prompt=False,
+                    )
+                    if ex_res.error is None:
+                        if ex_res.reason:
+                            res.reason = ex_res.reason
+                        for t_name, t_data in ex_res.trait_scores.items():
+                            if t_name in res.trait_scores and t_data.get("reason"):
+                                res.trait_scores[t_name]["reason"] = t_data["reason"]
+                except Exception:  # noqa: BLE001
+                    pass
+
+            await asyncio.gather(*(_explain_one(i) for i in top_indices))
+
+        return resolved, usage_totals
     finally:
         await client.close()
 
@@ -1184,6 +1413,10 @@ def main() -> int:
     parser.add_argument("--max-candidates", type=int)
     parser.add_argument("--write-state", action="store_true")
     parser.add_argument("--dump-debug", action="store_true", help="Write raw rerank JSONL for debugging")
+    parser.add_argument("--mode", choices=["auto", "decisions", "chat"], default="auto",
+                        help="Regular-search backend: decisions (HTTP/2 prompt-cached /decisions), chat, or auto")
+    parser.add_argument("--explain-top-k", type=int, default=50,
+                        help="In decisions mode, generate cached low-reasoning explanations only for top K candidates (0 disables)")
     args = parser.parse_args()
     if args.capability_judge == "luna" and not args.jd_file:
         parser.error("--capability-judge luna requires --jd-file")
@@ -1281,6 +1514,8 @@ def main() -> int:
         return 0
 
     started = time.monotonic()
+    rerank_mode = resolve_rerank_mode(args)
+    decisions_usage: dict[str, int] | None = None
     if items and args.jd_file:
         if not args.api_key:
             print("error: --api-key or OPENAI_API_KEY required", file=sys.stderr)
@@ -1300,6 +1535,46 @@ def main() -> int:
                 evaluation_query=args.evaluation_query or "", as_of=as_of,
                 output_dir=output_dir / "terra-capability", cleaner_output_dir=cleaner_output_dir,
                 api_key=args.api_key, concurrency=args.concurrency))
+    elif items and rerank_mode == "decisions":
+        if not args.api_key:
+            print("error: --api-key or OPENAI_API_KEY required", file=sys.stderr)
+            return 2
+        if args.model == models.SEARCH_RERANK:
+            args.model = models.SEARCH_DECISIONS
+        role_filters = (
+            (step_output(state, "expand_search_request").get("role_search_filters") or {})
+            if isinstance(state, dict)
+            else {}
+        )
+        disable_recency = bool(
+            role_filters.get("position_after_date")
+            or role_filters.get("position_before_date")
+            or (
+                role_filters.get("is_current_role") is not True
+                and role_filters.get("is_current_company") is not True
+            )
+        )
+        sys.stderr.write(
+            f"rerank: starting decisions items={len(items)} concurrency={min(args.concurrency, 400)} "
+            f"model={args.model} explain_top_k={args.explain_top_k}\n"
+        )
+        results, decisions_usage = asyncio.run(
+            rerank_all_decisions(
+                items,
+                query=evaluation_query,
+                traits=args.traits,
+                api_base=args.api_base,
+                api_key=args.api_key,
+                model=args.model,
+                concurrency=args.concurrency,
+                timeout=args.timeout,
+                max_retries=args.max_retries,
+                include_prompt=args.include_prompt,
+                disable_recency_penalty=disable_recency,
+                explain_top_k=args.explain_top_k,
+                system_prompt=system_prompt,
+            )
+        )
     elif items:
         if not args.api_key:
             print("error: --api-key or OPENAI_API_KEY required", file=sys.stderr)
@@ -1365,6 +1640,7 @@ def main() -> int:
             artifacts["raw_rerank_results_jsonl"] = str(raw_jsonl_path)
         output = {
             "model": args.model,
+            "rerank_mode": rerank_mode,
             "reasoning_effort": args.reasoning_effort if models.takes_reasoning_effort(args.model) else None,
             "retrieval_query": retrieval_query,
             "evaluation_query": evaluation_query,
@@ -1380,6 +1656,8 @@ def main() -> int:
         }
         if ce_result is not None:
             output["cross_encoder"] = ce_result
+        if decisions_usage is not None:
+            output["decisions_usage"] = decisions_usage
         if args.jd_file:
             output["capability_request_sha256"] = capability_request_sha256
         if args.write_state:

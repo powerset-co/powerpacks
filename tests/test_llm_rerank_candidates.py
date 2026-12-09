@@ -101,9 +101,12 @@ def _make_mock_handler(state: dict[str, Any]):
                 # CANDIDATE JSON section of the prompt (not query/traits)
                 # so tests can isolate per-item scoring.
                 user_prompt = body["messages"][1]["content"]
-                marker = "Candidate (JSON):"
-                idx = user_prompt.find(marker)
-                candidate_section = user_prompt[idx + len(marker) :] if idx >= 0 else ""
+                candidate_section = ""
+                for marker in ("Candidate (XML):", "Candidate (JSON):"):
+                    idx = user_prompt.find(marker)
+                    if idx >= 0:
+                        candidate_section = user_prompt[idx + len(marker) :]
+                        break
                 # Score = 0.9 if "openai" in candidate, else 0.4
                 score = 0.9 if "openai" in candidate_section.lower() else 0.4
                 verdict = "include" if score >= 0.5 else "exclude"
