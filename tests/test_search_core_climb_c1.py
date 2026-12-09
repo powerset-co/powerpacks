@@ -83,6 +83,8 @@ class RoleExclusionTests(unittest.TestCase):
         self.assertIsNone(infer_target_family("salespeople who sell to developers"))
         # Query-vs-role_function disagreement MUST bypass Layer 0 rather than drop query matches
         self.assertIsNone(infer_target_family("product designers in sf", role_function="engineer"))
+        self.assertIsNone(infer_target_family("technical recruiters", role_function="engineer"))
+        self.assertEqual(infer_target_family("technical recruiters", role_function="recruiting_hr"), "recruiting_hr")
 
     def test_zero_false_drop_invariants(self) -> None:
         # 1. Ex-Twitter SWE who is currently a VC investor (4th position is SWE) -> KEPT when not current-only

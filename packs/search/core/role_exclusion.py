@@ -233,6 +233,11 @@ def infer_target_family(
             return None
         if _MULTI_ROLE_GUARD.search(q):
             if re.search(r"\b(technical|engineering)\s+recruit", q):
+                if role_function:
+                    rf = role_function.strip().lower()
+                    mapped = ROLE_FUNCTION_TO_FAMILY.get(rf)
+                    if mapped and mapped != "recruiting_hr":
+                        return None
                 return "recruiting_hr"
             return None
 
