@@ -30,13 +30,14 @@ def _prompt_spec(judge: str, rubric: str | None) -> dict:
         }
     if judge != "luna":
         raise ValueError("capability judge must be 'terra' or 'luna'")
+    use_v1 = luna_screen._use_v1()
     return {
         "judge": judge,
         "model": models.SEARCH_JD_SCREEN,
-        "request_version": luna_screen.REQUEST_VERSION,
+        "request_version": luna_screen.REQUEST_VERSION_V1 if use_v1 else luna_screen.REQUEST_VERSION,
         "threshold": luna_screen.THRESHOLD,
         "evidence_policy": luna_screen.EVIDENCE_POLICY,
-        "questions": [luna_screen.QUESTION],
+        "questions": [luna_screen.QUESTION] if use_v1 else list(luna_screen.QUESTIONS),
     }
 
 

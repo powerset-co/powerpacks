@@ -17,7 +17,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from packs.search.primitives.shared.openai_client import make_openai_client
+from packs.search.primitives.shared.openai_client import (
+    create_chat_completion_resilient_sync,
+    make_openai_client,
+)
 from packs.shared import models
 
 SERVICE_TIER = "flex"
@@ -299,7 +302,7 @@ def clean_job_description(
             raise ValueError("OPENAI_API_KEY not set")
         client = owned_client = make_openai_client(api_key=key, timeout=600, max_retries=0)
     try:
-        response = client.chat.completions.create(**request)
+        response = create_chat_completion_resilient_sync(client, **request)
         record = _checkpoint(cache, _response_record(response, request_hash, jd))
     finally:
         if owned_client is not None:

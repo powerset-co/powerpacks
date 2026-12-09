@@ -23,8 +23,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+import httpx
 import tiktoken
 from openai import AsyncOpenAI
+
+_REAL_ASYNC_OPENAI = AsyncOpenAI
 
 from packs.indexing.lib.openai_usage_tiers import env_or_profile_int
 from packs.shared.endpoints import openai_base_url
@@ -32,6 +35,9 @@ from packs.ingestion.primitives.deep_context_v2.openai import DEFAULT_OPENAI_CON
 from packs.search.primitives.shared.openai_client import append_usage_row
 
 INPUT_PRICE_PER_MILLION = 0.10
+CACHED_INPUT_PRICE_PER_MILLION = 0.01
+CACHE_WRITE_PRICE_PER_MILLION = 0.125
+DEFAULT_DECISIONS_CONCURRENCY = 256
 TIMEOUT_SECONDS = 120
 MAX_RETRIES = 3  # the SDK retries transient statuses and honours Retry-After
 
@@ -89,31 +95,60 @@ async def decide_all(requests: dict[str, dict[str, Any]], cache_dir: Path, *, ca
     if not os.getenv("OPENAI_API_KEY"):
         raise RuntimeError("Luna requires OPENAI_API_KEY")
     cache_dir.mkdir(parents=True, exist_ok=True)
-    slots: int = env_or_profile_int("POWERPACKS_OPENAI_CONCURRENCY", "openai_concurrency",
-                                    fallback=DEFAULT_OPENAI_CONCURRENCY)
+    if os.getenv("POWERPACKS_DECISIONS_CONCURRENCY"):
+        slots = max(1, int(os.environ["POWERPACKS_DECISIONS_CONCURRENCY"]))
+    elif os.getenv("POWERPACKS_OPENAI_CONCURRENCY"):
+        slots = env_or_profile_int("POWERPACKS_OPENAI_CONCURRENCY", "openai_concurrency",
+                                   fallback=DEFAULT_OPENAI_CONCURRENCY)
+    else:
+        slots = max(DEFAULT_DECISIONS_CONCURRENCY, DEFAULT_OPENAI_CONCURRENCY)
     semaphore = asyncio.Semaphore(slots)
     answered: list[str] = []
     on_progress(0, len(missing))
-    async with AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"), base_url=openai_base_url(),
-                           timeout=TIMEOUT_SECONDS, max_retries=MAX_RETRIES) as client:
+    client_kwargs: dict[str, Any] = {
+        "api_key": os.getenv("OPENAI_API_KEY"),
+        "base_url": openai_base_url(),
+        "timeout": TIMEOUT_SECONDS,
+        "max_retries": MAX_RETRIES,
+    }
+    owned_http: httpx.AsyncClient | None = None
+    if AsyncOpenAI is _REAL_ASYNC_OPENAI:
+        owned_http = httpx.AsyncClient(
+            http2=True,
+            timeout=TIMEOUT_SECONDS,
+            limits=httpx.Limits(max_connections=slots + 16, max_keepalive_connections=min(slots, 256)),
+        )
+        client_kwargs["http_client"] = owned_http
+    try:
+        async with AsyncOpenAI(**client_kwargs) as client:
 
-        async def ask(digest: str, request: dict[str, Any]) -> None:
-            async with semaphore:
-                started = time.monotonic()
-                response: dict[str, Any] = await client.post("/decisions", cast_to=dict[str, Any], body=request)
-                latency_ms = round((time.monotonic() - started) * 1000)
-            answers[digest] = response["answers"]
-            if not refused(response["answers"]):
-                path = cache_path(cache_dir, digest)
-                partial = path.with_suffix(".partial")
-                partial.write_text(json.dumps({"answers": response["answers"], "usage": response.get("usage")},
-                                              ensure_ascii=False), encoding="utf-8")
-                partial.replace(path)
-            _log_usage(request, response, stage, latency_ms)
-            answered.append(digest)
-            on_progress(len(answered), len(missing))
+            async def ask(digest: str, request: dict[str, Any]) -> None:
+                async with semaphore:
+                    started = time.monotonic()
+                    response: dict[str, Any] = await client.post("/decisions", cast_to=dict[str, Any], body=request)
+                    latency_ms = round((time.monotonic() - started) * 1000)
+                answers[digest] = response["answers"]
+                if not refused(response["answers"]):
+                    path = cache_path(cache_dir, digest)
+                    partial = path.with_suffix(".partial")
+                    partial.write_text(json.dumps({"answers": response["answers"], "usage": response.get("usage")},
+                                                  ensure_ascii=False), encoding="utf-8")
+                    partial.replace(path)
+                _log_usage(request, response, stage, latency_ms)
+                answered.append(digest)
+                on_progress(len(answered), len(missing))
 
-        await asyncio.gather(*(ask(digest, request) for digest, request in missing.items()))
+            missing_items = list(missing.items())
+            if len(missing_items) > 1:
+                # 1-call prompt-cache warmup before fanning out prevents cold-write storms on explicit prefixes.
+                first_digest, first_req = missing_items[0]
+                await ask(first_digest, first_req)
+                await asyncio.gather(*(ask(digest, request) for digest, request in missing_items[1:]))
+            else:
+                await asyncio.gather(*(ask(digest, request) for digest, request in missing_items))
+    finally:
+        if owned_http is not None:
+            await owned_http.aclose()
     return answers
 
 
@@ -123,16 +158,24 @@ def _log_usage(request: dict[str, Any], response: dict[str, Any], stage: str, la
     reported = usage.get("input_tokens")
     tokens: int = reported if isinstance(reported, int) else input_tokens(request)
     details = usage.get("input_tokens_details") or {}  # cache reads and writes, both inside input_tokens
+    cached_tok = int(details.get("cached_tokens") or 0)
+    write_tok = int(details.get("cache_write_tokens") or 0)
+    uncached_tok = max(0, tokens - cached_tok - write_tok)
+    cost_usd = (
+        uncached_tok * INPUT_PRICE_PER_MILLION
+        + cached_tok * CACHED_INPUT_PRICE_PER_MILLION
+        + write_tok * CACHE_WRITE_PRICE_PER_MILLION
+    ) / 1_000_000
     append_usage_row({
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "model": request["model"],
         "stage": stage,
         "prompt_tokens": tokens,
-        "cached_tokens": int(details.get("cached_tokens") or 0),
-        "cache_write_tokens": int(details.get("cache_write_tokens") or 0),
+        "cached_tokens": cached_tok,
+        "cache_write_tokens": write_tok,
         "completion_tokens": 0,
         "reasoning_tokens": 0,
         "latency_ms": latency_ms,
-        "cost_usd": tokens * INPUT_PRICE_PER_MILLION / 1_000_000,
+        "cost_usd": cost_usd,
         "cost_basis": "reported_input_tokens" if isinstance(reported, int) else "tiktoken_estimate",
     })

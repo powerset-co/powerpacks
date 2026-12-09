@@ -62,6 +62,7 @@ exec "$UV_BIN" run --project . python -m unittest \
   tests.test_school_parents \
   tests.test_company_context \
   tests.test_search_backend_boundaries \
+  tests.test_search_core_jd_scoring \
   tests.test_core_layout \
   tests.test_cross_encoder_client \
   tests.test_cross_encoder_search \

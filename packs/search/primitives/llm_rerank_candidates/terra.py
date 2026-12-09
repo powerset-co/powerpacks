@@ -11,7 +11,10 @@ from typing import Any
 
 from packs.search.primitives.lib.cached_prompt import cached_messages
 from packs.search.primitives.llm_rerank_candidates.cross_encoder import profile_evidence
-from packs.search.primitives.shared.openai_client import make_async_openai_client
+from packs.search.primitives.shared.openai_client import (
+    create_chat_completion_resilient,
+    make_async_openai_client,
+)
 from packs.shared import models
 
 MAX_COMPLETION_TOKENS = 2500
@@ -122,8 +125,10 @@ async def score_candidates(*, jd: str, profiles: dict[str, dict], output_dir: Pa
                 _validate_answer(saved["answer"])
                 return saved, cache, True
             if client is None:
-                client = owned_client = make_async_openai_client(api_key=api_key, timeout=600, max_retries=0)
-            response = await client.chat.completions.create(**request)
+                client = owned_client = make_async_openai_client(
+                    api_key=api_key, timeout=600, max_retries=0, http2=True, max_connections=max(64, concurrency + 16),
+                )
+            response = await create_chat_completion_resilient(client, **request)
             if not response.choices:
                 raise RuntimeError("Luna returned no choices; candidate remains unscored")
             choice = response.choices[0]
@@ -147,8 +152,15 @@ async def score_candidates(*, jd: str, profiles: dict[str, dict], output_dir: Pa
             return saved, cache, False
 
     try:
-        rows = await asyncio.gather(*(score_one(key, request) for key, request in requests.items()),
-                                    return_exceptions=True)
+        items = list(requests.items())
+        if len(items) > 1:
+            first_row = await score_one(*items[0])
+            rest_rows = await asyncio.gather(*(score_one(key, request) for key, request in items[1:]),
+                                             return_exceptions=True)
+            rows = [first_row, *rest_rows]
+        else:
+            rows = await asyncio.gather(*(score_one(key, request) for key, request in items),
+                                        return_exceptions=True)
     finally:
         if owned_client is not None:
             await owned_client.close()

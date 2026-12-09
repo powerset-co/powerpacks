@@ -24,7 +24,7 @@ from packs.search.primitives.deep_search.team_department import Department
 METHOD = "Titles + descriptions + company names · five jobs"
 MAX_TOKENS = 8191
 TOP_EMPLOYEES = 3
-EMBED_BATCH = 32
+EMBED_BATCH = 256
 ENCODING = tiktoken.get_encoding("cl100k_base")
 
 

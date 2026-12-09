@@ -29,17 +29,22 @@ class CandidateJudgeTests(unittest.TestCase):
                 self.assertIn('Avoid "unusually", "particularly", and generic fit statements', prompt)
                 self.assertNotIn("the fit is particularly direct and convincing", prompt)
 
-    def test_mixed_requests_preserve_original_terra_and_guide_only_luna(self):
+    def test_mixed_requests_preserve_calibrated_domain_and_strict_opportunity_review(self):
         inputs = dict(jd="Synthetic JD", candidate={"headline": "Jordan Bravo"},
                       hiring_company={}, pond_query="Engineers", as_of="2026-09-16")
         domain = judges.candidate_judge_request(dimension="domain", **inputs)
         luna = judges.candidate_judge_request(dimension="opportunity", **inputs)
         review = judges.candidate_judge_request(dimension="opportunity", opportunity_review=True, **inputs)
         original = judges.candidate_judge_messages(dimension="opportunity", **inputs)
-        self.assertEqual(domain["model"], "gpt-5.6-terra")
-        self.assertEqual(domain["reasoning_effort"], "medium")
+        self.assertEqual(domain["model"], "gpt-6-luna")
+        self.assertEqual(domain["reasoning_effort"], "low")
+        self.assertEqual(domain["store"], False)
         self.assertEqual(domain["messages"], judges.candidate_judge_messages(dimension="domain", **inputs))
-        self.assertEqual(review, {**judges.JUDGE_CONFIG, "messages": original})
+        self.assertEqual(review["model"], "gpt-5.6-terra")
+        self.assertEqual(review["reasoning_effort"], "medium")
+        self.assertEqual(review["messages"][0]["content"], original[0]["content"]
+                         + "\n\n" + judges.JUDGE_GUIDANCE + "\n\n" + judges.OPPORTUNITY_GUIDANCE)
+        self.assertTrue(review["response_format"]["json_schema"]["strict"])
         self.assertEqual(luna["model"], "gpt-5.6-luna")
         self.assertEqual(luna["reasoning_effort"], "low")
         self.assertEqual(luna["messages"][0]["content"], original[0]["content"]
@@ -51,7 +56,7 @@ class CandidateJudgeTests(unittest.TestCase):
         self.assertFalse(schema["schema"]["additionalProperties"])
         domain_schema = domain["response_format"]["json_schema"]
         self.assertTrue(domain_schema["strict"])
-        self.assertEqual(set(domain_schema["schema"]["required"]), {"score", "evidence", "concerns", "why"})
+        self.assertEqual(set(domain_schema["schema"]["required"]), {"score", "fit_0_100", "evidence", "concerns", "why"})
         self.assertEqual(domain_schema["schema"]["properties"]["score"]["enum"], [1, 2, 3, 4, 5, None])
         self.assertFalse(domain_schema["schema"]["additionalProperties"])
 
@@ -86,7 +91,7 @@ class CandidateJudgeTests(unittest.TestCase):
                     self.assertEqual(judgment["overall_score"], min(4, reviewed_cap if cap == 2 else cap))
                     self.assertEqual(judgment["models"]["opportunity"], "gpt-5.6-terra" if cap == 2 else "gpt-5.6-luna")
                     viewer = _candidate_judgment(judgment)
-                    self.assertEqual(viewer.model, "gpt-5.6-terra + gpt-5.6-luna")
+                    self.assertEqual(viewer.model, "gpt-6-luna + gpt-5.6-luna")
                     self.assertEqual(viewer.overall_score, judgment["overall_score"])
                     self.assertEqual(viewer.opportunity_reason, judgment["opportunity"]["why"])
                     records = results["raw_model_responses"][0]["checkpoints"]
@@ -95,9 +100,11 @@ class CandidateJudgeTests(unittest.TestCase):
                     if cap == 2:
                         self.assertEqual(judgment["opportunity"]["why"], "Independent Terra reason")
                         self.assertEqual(judgment["opportunity_review"], judgment["opportunity"])
-                        self.assertEqual(calls[-1]["messages"], judges.candidate_judge_messages(
-                            dimension="opportunity", jd="Synthetic JD", candidate={"headline": "Engineer"},
-                            hiring_company={}, pond_query="Engineers", as_of="2026-09-16"))
+                        expected_rev = judges.candidate_judge_request(
+                            dimension="opportunity", opportunity_review=True, jd="Synthetic JD",
+                            candidate={"headline": "Engineer"}, hiring_company={},
+                            pond_query="Engineers", as_of="2026-09-16")["messages"]
+                        self.assertEqual(calls[-1]["messages"], expected_rev)
                         self.assertNotIn("Prior vote", json.dumps(calls[-1]))
 
     def test_failed_or_truncated_review_leaves_unscored_not_luna_two(self):
@@ -190,7 +197,7 @@ class CandidateJudgeTests(unittest.TestCase):
                 pond_n=1, context={}, pond_query="Engineers", client=client)
         self.assertEqual(rows[0]["candidate_judgment"]["status"], "ok")
         self.assertEqual(rows[0]["candidate_judgment"]["overall_score"], 3)
-        self.assertEqual({call["model"] for call in started}, {"gpt-5.6-terra", "gpt-5.6-luna"})
+        self.assertEqual({call["model"] for call in started}, {"gpt-6-luna", "gpt-5.6-luna"})
         self.assertEqual(started[0]["messages"][1:], started[1]["messages"][1:])
 
     def test_partial_failure_retains_domain_and_never_invents_overall(self):
@@ -262,7 +269,7 @@ class CandidateJudgeTests(unittest.TestCase):
         self.assertEqual(len(payload["candidate"]["positions"]), 12)
         self.assertEqual(payload["current_company"]["funding_date"], "2020-01-01")
         self.assertEqual(payload["hiring_company"]["headcount"], 10)
-        self.assertEqual(calls[0]["model"], "gpt-5.6-terra")
+        self.assertEqual(calls[0]["model"], "gpt-6-luna")
         self.assertEqual(calls[0]["service_tier"], "flex")
         self.assertEqual(calls[0]["extra_body"], {"prompt_cache_options": {"mode": "explicit"}})
 

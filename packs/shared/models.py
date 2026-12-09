@@ -70,11 +70,13 @@ JD_PATTERN_DEFAULTS = "gpt-5.6-terra"   # proposed payload edits before a pond r
 JD_PATTERN_DEFAULTS_EFFORT = "medium"
 JD_CAPABILITY = "gpt-5.6-luna"          # the capability judge (llm_rerank_candidates/terra.py)
 JD_CAPABILITY_EFFORT = "low"
-JD_DOMAIN = "gpt-5.6-terra"             # the domain judge (candidate_judges)
-JD_DOMAIN_EFFORT = "medium"
+JD_DOMAIN = "gpt-6-luna"                # calibrated domain judge v2 (Climb C2; 22x cheaper, higher holdout F1/AUC/MAE)
+JD_DOMAIN_EFFORT = "low"
 JD_OPPORTUNITY = "gpt-5.6-luna"         # the opportunity judge (candidate_judges)
 JD_OPPORTUNITY_EFFORT = "low"
-JD_PIN = "gpt-6-sol"                    # introduce / review / not supported (pin_confidence)
+JD_OPPORTUNITY_REVIEW = "gpt-5.6-terra" # independent opportunity cap=2 review (candidate_judges)
+JD_OPPORTUNITY_REVIEW_EFFORT = "medium"
+JD_PIN = "gpt-6.1-sol"                  # introduce / review / not supported (pin_confidence; 0 Flex 429s vs gpt-6-sol)
 JD_PIN_EFFORT = "low"
 JD_DECIDE = "gpt-5.6-luna"              # stop or search another pond (search_harness decide)
 JD_DECIDE_EFFORT = "medium"
