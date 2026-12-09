@@ -226,6 +226,7 @@ def infer_target_family(
 
     # Always guard multi-function and hybrid queries BEFORE trusting a single-bucket role_function
     # (handles "or", "and", "/", ",", "&", "+" uniformly by checking distinct detected families!)
+    detected: set[str] = set()
     if q:
         detected = _detect_query_families(q)
         if len(detected) > 1:
@@ -236,16 +237,19 @@ def infer_target_family(
             return None
 
     # Prefer structured role_function when provided, unless the query explicitly negated it
+    # or explicitly named a different single role family.
     if role_function:
         rf = role_function.strip().lower()
         if rf in ("anyone", "leader", "none", "operations", ""):
             return None
         mapped = ROLE_FUNCTION_TO_FAMILY.get(rf)
         if mapped:
+            if detected and mapped not in detected:
+                return None
             # If the raw query contained a negation clause that removed the mapped family, do not exclude!
             if raw_q and raw_q != q:
                 negated_chunks = " ".join(_NEGATION_CLAUSE_RE.findall(raw_q))
-                if mapped in _detect_query_families(negated_chunks) and mapped not in _detect_query_families(q):
+                if mapped in _detect_query_families(negated_chunks) and mapped not in detected:
                     return None
             return mapped
 

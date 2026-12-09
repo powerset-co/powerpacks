@@ -562,11 +562,13 @@ def compact_xml_for_filter(
     *,
     max_positions: int = 5,
     max_desc_chars: int = 240,
+    max_summary_chars: int = 320,
 ) -> str:
-    """Create a ~250-450 token compact profile view for high-speed Layer 1 (5k -> 1.5k) screening.
+    """Create a ~250-500 token compact profile view for high-speed Layer 1 (5k -> 1.5k) screening.
 
-    Preserves XML structure, headline, location, age, YOE, education, matched & recent positions,
-    company sectors/stage/investors, while truncating verbose prose descriptions.
+    Preserves XML structure, headline, bounded summary, location, age, YOE, social stats,
+    education, matched & recent positions, and company sectors/stage/investors, while truncating
+    verbose prose descriptions.
     """
     if not xml_text:
         return ""
@@ -575,6 +577,11 @@ def compact_xml_for_filter(
         m = re.search(rf"<{tag_name}>(.*?)</{tag_name}>", xml_text, re.DOTALL)
         if m and m.group(1).strip():
             lines.append(f"  <{tag_name}>{m.group(1).strip()[:200]}</{tag_name}>")
+
+    sum_m = re.search(r"<summary>(.*?)</summary>", xml_text, re.DOTALL)
+    if sum_m and sum_m.group(1).strip():
+        val = " ".join(sum_m.group(1).split())[:max_summary_chars]
+        lines.append(f"  <summary>{val}</summary>")
 
     works = re.findall(r"<work\b.*?</work>", xml_text, re.DOTALL)
     # Prioritize matched positions, then chronological order

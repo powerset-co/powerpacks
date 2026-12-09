@@ -81,6 +81,8 @@ class RoleExclusionTests(unittest.TestCase):
         self.assertIsNone(infer_target_family("software engineers at HR tech companies"))
         self.assertIsNone(infer_target_family("engineers at founder-led startups"))
         self.assertIsNone(infer_target_family("salespeople who sell to developers"))
+        # Query-vs-role_function disagreement MUST bypass Layer 0 rather than drop query matches
+        self.assertIsNone(infer_target_family("product designers in sf", role_function="engineer"))
 
     def test_zero_false_drop_invariants(self) -> None:
         # 1. Ex-Twitter SWE who is currently a VC investor (4th position is SWE) -> KEPT when not current-only
@@ -245,6 +247,7 @@ class DecisionsRerankCoreTests(unittest.TestCase):
             "name": "Ada Lovelace",
             "location": "San Francisco, CA",
             "headline": "Staff Backend Engineer at Stripe",
+            "summary": "Organizes climate policy meetups and distributed systems reading groups.",
             "inferred_age": 31,
             "years_of_experience": 9.5,
             "x_twitter_handle": "@adalovelace",
@@ -275,6 +278,7 @@ class DecisionsRerankCoreTests(unittest.TestCase):
         self.assertIn("<messages>14</messages>", xml)
         compact = compact_xml_for_filter(xml)
         self.assertIn("<today>", compact)
+        self.assertIn("<summary>Organizes climate policy meetups", compact)
         self.assertIn("<x_twitter_followers>50,000</x_twitter_followers>", compact)
         self.assertIn("<title>Staff Software Engineer (current, matched)</title>", compact)
         self.assertIn("<company_investors>Sequoia Capital</company_investors>", compact)
