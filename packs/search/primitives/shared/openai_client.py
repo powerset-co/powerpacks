@@ -152,12 +152,28 @@ def _client_kwargs(api_key: str | None, api_base: str | None, timeout: float | N
 
 
 def _is_flex_capacity_error(exc: BaseException) -> bool:
-    """True when OpenAI rejects a Flex request due to temporary capacity exhaustion (HTTP 429)."""
+    """True only when OpenAI rejects a Flex request due to Flex resource/capacity exhaustion (HTTP 429).
+
+    Excludes ordinary TPM/RPM quota rate limits so those continue to follow normal retry/error handling.
+    """
     status = getattr(exc, "status_code", None)
     if status != 429 and not isinstance(exc, openai.RateLimitError):
         return False
     msg = str(exc).lower()
-    return "flex" in msg or "sufficient resources" in msg or "capacity" in msg
+    if any(token in msg for token in ("tokens per minute", "requests per minute", "tpm", "rpm", "quota")):
+        return False
+    return any(
+        token in msg
+        for token in (
+            "sufficient resources",
+            "insufficient resources",
+            "resource unavailable",
+            "resources available",
+            "capacity",
+            "temporarily unavailable",
+            "overloaded",
+        )
+    )
 
 
 async def create_chat_completion_resilient(client: Any, **kwargs: Any) -> Any:

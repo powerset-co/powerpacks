@@ -4,13 +4,15 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import re
 from datetime import date
 from pathlib import Path
 from typing import Any
 
+from packs.search.core.jd_scoring import (
+    bounded_jd_profile_evidence,
+    truncate_company_description,
+)
 from packs.search.primitives.lib.cached_prompt import cached_messages
-from packs.search.primitives.llm_rerank_candidates.cross_encoder import profile_evidence
 from packs.search.primitives.shared.openai_client import (
     create_chat_completion_resilient,
     make_async_openai_client,
@@ -37,38 +39,17 @@ def system_prompt(as_of: str) -> str:
 
 
 def _company_description(text: str) -> str:
-    endings = list(re.finditer(r"[.!?](?=\s|$)", text))
-    excerpt = text[:endings[1].end()] if len(endings) >= 2 else text
-    if len(excerpt) <= 800:
-        return excerpt
-    prefix = re.match(r"(?s)^(.{0,800})(?:\s|$)", excerpt)
-    return prefix.group(1).rstrip() if prefix else ""
+    return truncate_company_description(text)
 
 
-def _profile_evidence(person: dict) -> dict:
-    evidence = profile_evidence(person)
-    evidence.pop("title", None)
-    evidence.pop("company", None)
-    companies = {}
-    for position in person.get("positions") or []:
-        context = profile_evidence({"positions": [position]})["companies"][0]
-        context.pop("investors", None)
-        for field in ("funding_date", "last_funding_at", "last_funding_date", "first_funding_at"):
-            value = position.get(field) or position.get(f"company_{field}")
-            if value not in (None, "", "none", "null"):
-                context[field] = value
-        if context.get("company_description"):
-            context["company_description"] = _company_description(context["company_description"])
-        if context:
-            companies[json.dumps(context, sort_keys=True, ensure_ascii=False)] = context
-    evidence["companies"] = list(companies.values())
-    return evidence
+def _profile_evidence(person: dict, as_of: str = "2099-01-01") -> dict:
+    return bounded_jd_profile_evidence(person, as_of, max_positions=None)
 
 
 def build_request(*, jd: str, profile: dict, as_of: str) -> dict:
     if not isinstance(jd, str) or not jd.strip():
         raise ValueError("Luna requires a cleaned JD")
-    passage = json.dumps(_profile_evidence(profile), ensure_ascii=False, separators=(",", ":"))
+    passage = json.dumps(_profile_evidence(profile, as_of), ensure_ascii=False, separators=(",", ":"))
     return {
         "model": models.JD_CAPABILITY, "reasoning_effort": models.JD_CAPABILITY_EFFORT, "service_tier": "flex",
         "max_completion_tokens": MAX_COMPLETION_TOKENS, "store": False,

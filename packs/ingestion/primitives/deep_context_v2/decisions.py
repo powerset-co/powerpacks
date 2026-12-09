@@ -27,8 +27,6 @@ import httpx
 import tiktoken
 from openai import AsyncOpenAI
 
-_REAL_ASYNC_OPENAI = AsyncOpenAI
-
 from packs.indexing.lib.openai_usage_tiers import env_or_profile_int
 from packs.shared.endpoints import openai_base_url
 from packs.ingestion.primitives.deep_context_v2.openai import DEFAULT_OPENAI_CONCURRENCY, load_env
@@ -37,9 +35,10 @@ from packs.search.primitives.shared.openai_client import append_usage_row
 INPUT_PRICE_PER_MILLION = 0.10
 CACHED_INPUT_PRICE_PER_MILLION = 0.01
 CACHE_WRITE_PRICE_PER_MILLION = 0.125
-DEFAULT_DECISIONS_CONCURRENCY = 256
 TIMEOUT_SECONDS = 120
 MAX_RETRIES = 3  # the SDK retries transient statuses and honours Retry-After
+
+_DEFAULT_ASYNC_OPENAI = AsyncOpenAI
 
 Answer = dict[str, Any]  # one entry of the response's `answers`, as OpenAI sends it
 
@@ -97,11 +96,9 @@ async def decide_all(requests: dict[str, dict[str, Any]], cache_dir: Path, *, ca
     cache_dir.mkdir(parents=True, exist_ok=True)
     if os.getenv("POWERPACKS_DECISIONS_CONCURRENCY"):
         slots = max(1, int(os.environ["POWERPACKS_DECISIONS_CONCURRENCY"]))
-    elif os.getenv("POWERPACKS_OPENAI_CONCURRENCY"):
+    else:
         slots = env_or_profile_int("POWERPACKS_OPENAI_CONCURRENCY", "openai_concurrency",
                                    fallback=DEFAULT_OPENAI_CONCURRENCY)
-    else:
-        slots = max(DEFAULT_DECISIONS_CONCURRENCY, DEFAULT_OPENAI_CONCURRENCY)
     semaphore = asyncio.Semaphore(slots)
     answered: list[str] = []
     on_progress(0, len(missing))
@@ -112,7 +109,7 @@ async def decide_all(requests: dict[str, dict[str, Any]], cache_dir: Path, *, ca
         "max_retries": MAX_RETRIES,
     }
     owned_http: httpx.AsyncClient | None = None
-    if AsyncOpenAI is _REAL_ASYNC_OPENAI:
+    if AsyncOpenAI is _DEFAULT_ASYNC_OPENAI:
         owned_http = httpx.AsyncClient(
             http2=True,
             timeout=TIMEOUT_SECONDS,

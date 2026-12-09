@@ -6,6 +6,7 @@ import os
 import re
 import urllib.error
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -257,8 +258,6 @@ def resolve_company_contexts(
     api_key: str | None = None, unit_cost_usd: float | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Resolve unique company references cache-first, then concurrently by RapidAPI ID/slug."""
-    from concurrent.futures import ThreadPoolExecutor
-
     directory = Path(cache_dir or os.getenv("POWERPACKS_RAPIDAPI_COMPANY_CACHE") or DEFAULT_CACHE_DIR)
     index = _cache_index(directory)
     unique = {_ref_key(ref): dict(ref) for ref in refs if _ref_key(ref) != "unknown:"}

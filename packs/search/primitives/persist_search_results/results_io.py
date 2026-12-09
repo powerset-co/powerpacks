@@ -296,6 +296,7 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as handle:
         fields = CSV_FIELDS + (["cross_encoder_score", "cross_encoder_score_1_to_5",
+                                "cross_encoder_expected_rating",
                                 "cross_encoder_score_type", "cross_encoder_threshold",
                                 "cross_encoder_passed", "cross_encoder_model",
                                 "cross_encoder_status"]

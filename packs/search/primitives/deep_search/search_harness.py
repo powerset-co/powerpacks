@@ -1077,7 +1077,10 @@ def _annotate_candidate_judgments(*, candidates: Sequence[Mapping[str, Any]],
         slots = max(1, min(CANDIDATE_JUDGE_CONCURRENCY, len(eligible) * 2))
         semaphore = asyncio.Semaphore(slots)
         api_client = client or make_async_openai_client(
-            os.environ.get("OPENAI_API_KEY"), http2=True, max_connections=max(64, slots + 16),
+            os.environ.get("OPENAI_API_KEY"),
+            timeout=600,
+            http2=True,
+            max_connections=max(64, slots + 16),
         )
 
         async def annotate_one(index: int, dimension: str) -> tuple[int, str, Any, dict[str, Any]]:
@@ -1254,7 +1257,10 @@ def _annotate_pin_confidence(*, candidates: Sequence[Mapping[str, Any]],
         judge_semaphore = asyncio.Semaphore(CANDIDATE_JUDGE_CONCURRENCY)
         judge = judge_client or (
             make_async_openai_client(
-                keys["OPENAI_API_KEY"], http2=True, max_connections=max(64, CANDIDATE_JUDGE_CONCURRENCY + 16),
+                keys["OPENAI_API_KEY"],
+                timeout=600,
+                http2=True,
+                max_connections=max(64, CANDIDATE_JUDGE_CONCURRENCY + 16),
             )
             if keys["OPENAI_API_KEY"]
             else None

@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-import httpx
+import tiktoken
 
 from packs.ingestion.primitives.deep_context_v2 import decisions
 from packs.search.core.jd_scoring import (
@@ -18,13 +18,15 @@ from packs.search.core.jd_scoring import (
     JD_DECISIONS_V2_RUBRIC,
     blend_jd_screen_and_domain,
     bounded_jd_profile_evidence,
-    build_clef_jd_screen_request,
     build_jd_screen_request,
-    parse_clef_jd_screen_response,
     parse_jd_screen_answers,
     truncate_company_description,
 )
-from packs.search.primitives.shared.openai_client import create_chat_completion_resilient
+from packs.search.primitives.deep_search import team_similarity
+from packs.search.primitives.shared.openai_client import (
+    _is_flex_capacity_error,
+    create_chat_completion_resilient,
+)
 
 AS_OF = "2026-12-09"
 JD = "Staff Backend Engineer: design and operate distributed storage systems in Go or Rust."
@@ -81,8 +83,20 @@ class JdScoringCoreTests(unittest.TestCase):
         self.assertNotIn("prompt_cache_breakpoint", suffix)
         self.assertIn(JD_DECISIONS_V2_RUBRIC[:100], prefix["text"])
         self.assertIn(JD, prefix["text"])
+        # Even a short one-line JD must exceed OpenAI's 1,024-token prompt cache minimum.
+        enc = tiktoken.get_encoding("o200k_base")
+        self.assertGreaterEqual(len(enc.encode(prefix["text"])), 1024)
         self.assertEqual(req["questions"], JD_DECISIONS_V2_QUESTIONS)
         self.assertEqual(len(req["questions"]), 6)
+
+    def test_bounded_jd_profile_evidence_preserves_top_level_role_when_positions_empty(self) -> None:
+        ev = bounded_jd_profile_evidence(
+            {"title": "Embedded Engineer", "company": "Acme", "positions": []},
+            AS_OF,
+        )
+        self.assertEqual(ev["title"], "Embedded Engineer")
+        self.assertEqual(ev["company"], "Acme")
+        self.assertEqual(ev["positions"], [])
 
     def test_parse_jd_screen_answers_computes_p3_expected_rating_and_predicates(self) -> None:
         answers = [
@@ -110,39 +124,28 @@ class JdScoringCoreTests(unittest.TestCase):
         refused = parse_jd_screen_answers([{"type": "refusal", "name": "capability"}])
         self.assertEqual((refused["score"], refused["passed"]), (0.0, False))
 
-    def test_clef_request_bypasses_state_cap_and_parses_dict_probabilities(self) -> None:
-        req = build_clef_jd_screen_request(
-            jd=JD,
-            profile={"headline": "Systems Eng", "positions": [{"title": "SWE", "company": "Acme"}]},
-            as_of=AS_OF,
-        )
-        # Short placeholder state bypasses Cloudflare's 2,048-token hosted state cutoff.
-        self.assertLess(len(req["state"]), 120)
-        self.assertIn("evidence", req["questions"]["capability"]["instructions"])
-        self.assertEqual(req["questions"]["capability"]["instructions"]["evidence"]["job"], JD)
+    def test_blend_jd_screen_and_domain_respects_prompt_bands_clamping_and_half_up(self) -> None:
+        # Two below-3 assessments (CE=2.4, domain=2, fit=45) must NEVER promote to 3.
+        below_three = blend_jd_screen_and_domain(screen_expected_rating=2.4, domain_score=2, domain_fit_0_100=45)
+        self.assertLess(below_three["blended_score"], 2.5)
+        self.assertEqual(below_three["blended_rating_1_to_5"], 2)
 
-        parsed = parse_clef_jd_screen_response(
-            {
-                "result": {
-                    "answers": {
-                        "capability": {"probabilities": {"0": 0.10, "1": 0.20, "2": 0.40, "3": 0.25, "4": 0.05}},
-                        "core_work_match": {"noul": 0.82},
-                        "worth_introducing": {"noul": 0.71},
-                    }
-                }
-            },
-            threshold=0.25,
-        )
-        self.assertAlmostEqual(parsed["score"], 0.70, places=4)
-        self.assertAlmostEqual(parsed["expected_rating"], 2.95, places=4)
-        self.assertTrue(parsed["passed"])
-        self.assertEqual(parsed["predicates"]["core_work_match"], 0.82)
+        # Prompt band 4 upper edge (fit=92) stays in band 4 (<4.5) rather than jumping to 5.
+        band_four_hi = blend_jd_screen_and_domain(screen_expected_rating=None, domain_score=4, domain_fit_0_100=92)
+        self.assertLess(band_four_hi["blended_score"], 4.5)
+        self.assertEqual(band_four_hi["blended_rating_1_to_5"], 4)
 
-    def test_blend_jd_screen_and_domain_combines_continuous_scores(self) -> None:
-        blended = blend_jd_screen_and_domain(screen_expected_rating=3.4, domain_score=3, domain_fit_0_100=65)
-        # domain_cont = 1 + 4 * 0.65 = 3.6; 50/50 = 3.5 -> rounds to 4 or 3 (banker's rounding 3.5 -> 4)
-        self.assertAlmostEqual(blended["blended_score"], 3.5, places=4)
-        self.assertIn(blended["blended_rating_1_to_5"], (3, 4))
+        # Out-of-range domain_score is clamped to [1, 5] even without CE or fit.
+        clamped = blend_jd_screen_and_domain(screen_expected_rating=None, domain_score=20, domain_fit_0_100=None)
+        self.assertEqual(clamped, {"blended_score": 5.0, "blended_rating_1_to_5": 5})
+
+        # Deterministic half-up rounding: both 3.5 -> 4 and 4.5 -> 5.
+        self.assertEqual(
+            blend_jd_screen_and_domain(screen_expected_rating=3.0, domain_score=4)["blended_rating_1_to_5"], 4
+        )
+        self.assertEqual(
+            blend_jd_screen_and_domain(screen_expected_rating=4.0, domain_score=5)["blended_rating_1_to_5"], 5
+        )
 
         unscorable = blend_jd_screen_and_domain(screen_expected_rating=3.4, domain_score=None, domain_fit_0_100=None)
         self.assertEqual(unscorable, {"blended_score": None, "blended_rating_1_to_5": None})
@@ -165,6 +168,23 @@ class ResilientFlexAndDecisionsCostTests(unittest.TestCase):
         resp = asyncio.run(create_chat_completion_resilient(client, model="gpt-6-luna", service_tier="flex"))
         self.assertTrue(resp.ok)
         self.assertEqual([c["service_tier"] for c in seen], ["flex", "default"])
+
+    def test_flex_429_tpm_rate_limit_does_not_fall_back_to_standard(self) -> None:
+        class _Tpm429(Exception):
+            status_code = 429
+
+        err = _Tpm429("Rate limit reached for flex requests: tokens per minute exceeded")
+        self.assertFalse(_is_flex_capacity_error(err))
+
+    def test_embedding_batches_respect_aggregate_token_limit(self) -> None:
+        long_text = "word " * 8000  # ~8,000 cl100k_base tokens each
+        items = [(f"d{i}", long_text) for i in range(40)]
+        batches = team_similarity._iter_embedding_batches(items)
+        self.assertGreater(len(batches), 1)
+        self.assertEqual(sum(len(b) for b in batches), 40)
+        for batch in batches:
+            total_tokens = sum(len(team_similarity.ENCODING.encode(text)) for _, text in batch)
+            self.assertLessEqual(total_tokens, team_similarity.MAX_EMBED_BATCH_TOKENS)
 
     def test_decisions_log_usage_applies_cached_and_write_rates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

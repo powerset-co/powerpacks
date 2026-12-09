@@ -14,23 +14,19 @@ Set POWERPACKS_JD_SCREEN_V1=1 to roll back to the legacy v1 single-question payl
 
 Changelog:
   2026-12-09: Climb C2 — move rubric into >=1,024-token cached prefix + multi-question predicates
-              via packs.search.core.jd_scoring; optional opt-in Clef multi-Q helper.
+              via packs.search.core.jd_scoring.
   2026-11-06: replaces Jev (TypeSafe answers + a trained tree) as the JD screen.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 from datetime import date
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 from packs.ingestion.primitives.deep_context_v2 import decisions
 from packs.search.core.jd_scoring import (
-    JD_CLEF_THRESHOLD,
     JD_DECISIONS_V2_QUESTIONS,
     JD_DECISIONS_V2_VERSION,
     JD_EVIDENCE_POLICY,
@@ -39,9 +35,7 @@ from packs.search.core.jd_scoring import (
     JD_RATINGS,
     JD_SCREEN_THRESHOLD,
     bounded_jd_profile_evidence,
-    build_clef_jd_screen_request,
     build_jd_screen_request,
-    parse_clef_jd_screen_response,
     parse_jd_screen_answers,
 )
 from packs.shared import models
@@ -174,79 +168,6 @@ async def score_candidates(*, jd: str, profiles: dict[str, dict], output_dir: Pa
     for person_id, digest in candidate_requests.items():
         result["cached_candidates"] += int(digest in saved)
         result["scores"].append({"id": person_id, **_screen(answers[digest]), "threshold": THRESHOLD})
-    return result
-
-
-async def score_candidates_clef(
-    *,
-    jd: str,
-    profiles: dict[str, dict],
-    output_dir: Path,
-    as_of: str,
-    account_id: str,
-    token: str,
-    model_slug: str = "clef",
-    concurrency: int = 16,
-) -> dict:
-    """Opt-in Cloudflare Clef multi-question JD screen using the untruncated instructions workaround."""
-    version = f"clef-capability-screen-v1-{model_slug}"
-    result: dict[str, Any] = {
-        "status": "ok" if profiles else "empty",
-        "model": f"@cf/cloudflare/{model_slug}",
-        "request_version": version,
-        "assessment_date": as_of,
-        "score_type": SCORE_TYPE,
-        "threshold": JD_CLEF_THRESHOLD,
-        "scores": [],
-        "artifacts": [],
-        "requests": 0,
-        "cached_candidates": 0,
-    }
-    if not profiles:
-        return result
-    cache_dir = output_dir / f"clef-{model_slug}"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/cloudflare/{model_slug}"
-    sem = asyncio.Semaphore(max(1, concurrency))
-
-    requests: dict[str, dict] = {}
-    candidate_requests: dict[str, str] = {}
-    for person_id, profile in profiles.items():
-        req = build_clef_jd_screen_request(jd=jd, profile=profile, as_of=as_of, max_positions=MAX_POSITIONS)
-        digest = decisions.request_digest(version, req)
-        requests[digest] = req
-        candidate_requests[person_id] = digest
-
-    parsed_by_digest: dict[str, dict[str, Any]] = {}
-    missing: dict[str, dict] = {}
-    for digest, req in requests.items():
-        cpath = decisions.cache_path(cache_dir, digest)
-        if cpath.is_file():
-            parsed_by_digest[digest] = json.loads(cpath.read_text(encoding="utf-8"))["parsed"]
-            result["cached_candidates"] += 1
-        else:
-            missing[digest] = req
-
-    if missing:
-        async with httpx.AsyncClient(http2=True, timeout=httpx.Timeout(90.0, connect=10.0)) as http:
-            async def fetch(digest: str, body: dict) -> None:
-                async with sem:
-                    resp = await http.post(url, headers={"Authorization": f"Bearer {token}"}, json=body)
-                    resp.raise_for_status()
-                    payload = resp.json()
-                parsed = parse_clef_jd_screen_response(payload, threshold=JD_CLEF_THRESHOLD)
-                parsed_by_digest[digest] = parsed
-                cpath = decisions.cache_path(cache_dir, digest)
-                tmp = cpath.with_suffix(".partial")
-                tmp.write_text(json.dumps({"parsed": parsed, "usage": (payload.get("result") or payload).get("usage")}, ensure_ascii=False), encoding="utf-8")
-                tmp.replace(cpath)
-
-            await asyncio.gather(*(fetch(digest, body) for digest, body in missing.items()))
-        result["requests"] = len(missing)
-
-    result["artifacts"] = [str(decisions.cache_path(cache_dir, digest)) for digest in requests]
-    for person_id, digest in candidate_requests.items():
-        result["scores"].append({"id": person_id, **parsed_by_digest[digest], "threshold": JD_CLEF_THRESHOLD})
     return result
 
 

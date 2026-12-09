@@ -25,6 +25,7 @@ METHOD = "Titles + descriptions + company names · five jobs"
 MAX_TOKENS = 8191
 TOP_EMPLOYEES = 3
 EMBED_BATCH = 256
+MAX_EMBED_BATCH_TOKENS = 250_000
 ENCODING = tiktoken.get_encoding("cl100k_base")
 
 
@@ -116,6 +117,24 @@ def embedding_input(positions: list[dict]) -> tuple[str, str]:
     return digest, text
 
 
+def _iter_embedding_batches(missing: list[tuple[str, str]]) -> list[list[tuple[str, str]]]:
+    """Pack embeddings by both item count (<=EMBED_BATCH) and aggregate tokens (<=MAX_EMBED_BATCH_TOKENS)."""
+    batches: list[list[tuple[str, str]]] = []
+    current: list[tuple[str, str]] = []
+    current_tokens = 0
+    for digest, text in missing:
+        item_tokens = max(1, len(ENCODING.encode(text)))
+        if current and (len(current) >= EMBED_BATCH or current_tokens + item_tokens > MAX_EMBED_BATCH_TOKENS):
+            batches.append(current)
+            current = []
+            current_tokens = 0
+        current.append((digest, text))
+        current_tokens += item_tokens
+    if current:
+        batches.append(current)
+    return batches
+
+
 def embed_candidates(people: list[dict], run_dir: Path) -> dict[str, list[float]]:
     """Persist each exact input immediately so a rerun pays only for missing text."""
     cache = run_dir / "team-similarity-embeddings"
@@ -130,8 +149,7 @@ def embed_candidates(people: list[dict], run_dir: Path) -> dict[str, list[float]
         cache.mkdir(parents=True, exist_ok=True)
         client = make_openai_client()
         try:
-            for start in range(0, len(missing), EMBED_BATCH):
-                batch = missing[start:start + EMBED_BATCH]
+            for batch in _iter_embedding_batches(missing):
                 response = client.embeddings.create(model=models.EMBEDDING, input=[text for _, text in batch])
                 for item in response.data:
                     digest = batch[item.index][0]

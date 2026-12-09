@@ -644,8 +644,6 @@ def fetch_api_person_rows(
     max_workers: int | None = None,
 ) -> list[dict[str, Any]]:
     """A set's people as POST /v2/hydrate returns them, shaped like a persons row."""
-    from concurrent.futures import ThreadPoolExecutor
-
     contexts: dict[str, dict[str, Any]] = {}
     if cache_dir is not None:
         contexts = {pid: read_json(cache_dir / f"{pid}.json") for pid in person_ids if (cache_dir / f"{pid}.json").is_file()}
@@ -654,28 +652,26 @@ def fetch_api_person_rows(
     def _fetch_batch(batch: list[str]) -> dict[str, Any]:
         return powerset_api.call(env_file, "/v2/hydrate", {"person_ids": batch}).get("profiles") or {}
 
+    def _store_profiles(profiles: dict[str, Any]) -> None:
+        for person_id, context in profiles.items():
+            if not isinstance(context, dict):
+                continue
+            contexts[person_id] = context
+            if cache_dir is not None:
+                write_json(cache_dir / f"{person_id}.json", context)
+
     # Preserve sequential crash-resumable writes when a per-person cache_dir is active;
-    # parallelize ephemeral multi-batch hydrations (e.g. 1.5k-5k JD ponds) up to 4 workers.
+    # for ephemeral multi-batch hydrations, run batch 0 first to serialize any OAuth token
+    # refresh before fanning out remaining batches up to 4 workers.
     workers = (1 if cache_dir is not None else 4) if max_workers is None else max(1, max_workers)
     if len(batches) > 1 and workers > 1:
-        with ThreadPoolExecutor(max_workers=min(workers, len(batches))) as pool:
-            results = list(pool.map(_fetch_batch, batches))
-        for profiles in results:
-            for person_id, context in profiles.items():
-                if not isinstance(context, dict):
-                    continue
-                contexts[person_id] = context
-                if cache_dir is not None:
-                    write_json(cache_dir / f"{person_id}.json", context)
+        _store_profiles(_fetch_batch(batches[0]))
+        with ThreadPoolExecutor(max_workers=min(workers, len(batches) - 1)) as pool:
+            for profiles in pool.map(_fetch_batch, batches[1:]):
+                _store_profiles(profiles)
     else:
         for batch in batches:
-            profiles = _fetch_batch(batch)
-            for person_id, context in profiles.items():
-                if not isinstance(context, dict):
-                    continue
-                contexts[person_id] = context
-                if cache_dir is not None:
-                    write_json(cache_dir / f"{person_id}.json", context)
+            _store_profiles(_fetch_batch(batch))
     return [{**contexts[pid], "id": pid, "hydrated_context": contexts[pid]}
             for pid in person_ids if pid in contexts]
 
