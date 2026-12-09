@@ -42,6 +42,10 @@ SEARCH_FILTER = "gpt-5.6-luna"
 SEARCH_FILTER_EFFORT = "none"
 SEARCH_RERANK = "gpt-5.6-luna"
 SEARCH_RERANK_EFFORT = "medium"
+# Fast regular-search Decisions API screening + multi-question rerank (Climb C1) and top-K explain pass.
+SEARCH_DECISIONS = "gpt-6-luna"
+SEARCH_EXPLAIN = "gpt-5.6-luna"
+SEARCH_EXPLAIN_EFFORT = "low"
 # Refining a finished search by a criterion (search_network_pipeline rerank).
 SEARCH_REFINE = "gpt-5.1"
 # The Luna pass on the Decisions API that decides who a job-description search's judges read

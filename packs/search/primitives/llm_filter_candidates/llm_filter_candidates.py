@@ -29,7 +29,18 @@ for _path in [LIB_DIR, SHARED_DIR, LOCAL_DIR, PRIMITIVES_DIR.parents[2]]:
 from powerpacks_contracts import validate_hydrated_profile  # noqa: E402
 from token_accounting import count_chat_prompt_tokens, summarize_token_counts  # noqa: E402
 from packs.shared import models  # noqa: E402
-from openai_client import make_async_openai_client  # noqa: E402
+from packs.search.core.decisions_rerank import (  # noqa: E402
+    DEFAULT_FILTER_MAX_KEEP,
+    DEFAULT_FILTER_THRESHOLD,
+    build_filter_decision_request,
+    build_filter_prefix,
+    compact_xml_for_filter,
+    normalize_trait_specs,
+    parse_filter_decision,
+    render_profile_xml,
+)
+from packs.search.core.role_exclusion import filter_candidates_layer0  # noqa: E402
+from openai_client import append_usage_row, make_async_openai_client  # noqa: E402
 
 
 RESULT_FILTER_BATCH_SYSTEM_PROMPT = """You are a fast pre-screener filtering search results.
@@ -263,6 +274,16 @@ def use_compact_profiles(args: argparse.Namespace, state: dict[str, Any]) -> boo
     return role_filters.get("is_current_role") is True
 
 
+def state_traits_list(state: dict[str, Any]) -> list[dict[str, str]]:
+    """Extract structured traits from expand_search_request/expand when present."""
+    expand_step = step_output(state, "expand_search_request") or step_output(state, "expand")
+    raw_traits = expand_step.get("traits") if isinstance(expand_step, dict) else None
+    if not raw_traits:
+        role_filters = role_filters_from_state(state)
+        raw_traits = role_filters.get("traits") if isinstance(role_filters, dict) else None
+    return normalize_trait_specs(raw_traits or [])
+
+
 def trait_lines(state: dict[str, Any]) -> str:
     expand = role_filters_from_state(state)
     lines: list[str] = []
@@ -286,7 +307,12 @@ def trait_lines(state: dict[str, Any]) -> str:
         value = expand.get(key)
         if value not in (None, [], ""):
             lines.append(f"- {key}: {value}")
-    return "\n".join(lines) if lines else "Based on the query"
+    if lines:
+        return "\n".join(lines)
+    generated = state_traits_list(state)
+    if generated:
+        return format_evaluation_traits(generated)
+    return "Based on the query"
 
 
 def tag(name: str, value: Any, indent: str = "  ") -> str | None:
@@ -564,6 +590,145 @@ async def score_batches(
     return prompt_rows, scores
 
 
+def is_jd_state(state: dict[str, Any]) -> bool:
+    """True when task state belongs to a Track C2 JD/capability search (must stay isolated from C1)."""
+    if not isinstance(state, dict):
+        return False
+    if state.get("jd_file") or state.get("capability_judge"):
+        return True
+    if step_output(state, "clean_job_description"):
+        return True
+    expand = step_output(state, "expand_search_request")
+    if isinstance(expand, dict) and (expand.get("jd_file") or expand.get("is_jd_search")):
+        return True
+    return False
+
+
+def resolve_filter_mode(args: argparse.Namespace, state: dict[str, Any] | None = None) -> str:
+    mode = getattr(args, "mode", "auto") or "auto"
+    if mode in ("decisions", "chat"):
+        return mode
+    # Track C2 isolation: never auto-switch JD/capability searches or explicit custom chat prompts to C1 Decisions
+    if state is not None and is_jd_state(state):
+        return "chat"
+    if args.model == models.SEARCH_DECISIONS:
+        return "decisions"
+    if os.environ.get("POWERPACKS_SEARCH_DECISIONS", "").strip().lower() in ("1", "true", "yes", "on"):
+        return "decisions"
+    return "chat"
+
+
+async def score_decisions(
+    *,
+    candidate_ids: list[str],
+    profiles: dict[str, dict[str, Any]],
+    compact_profiles: bool,
+    query: str,
+    traits: list[dict[str, str]],
+    shared_prefix: str,
+    args: argparse.Namespace,
+    worker_count: int,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], dict[str, int]]:
+    """Score candidates via HTTP/2 prompt-cached OpenAI /decisions (Climb C1 Layer 1)."""
+    usage_totals = {"input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "errors": 0, "refusals": 0}
+    if not candidate_ids:
+        return [], {}, usage_totals
+    if not args.api_key:
+        raise RuntimeError("OPENAI_API_KEY is required unless --dry-run is used")
+    use_http2 = not (args.api_base and args.api_base.startswith("http://127.0.0.1"))
+    client = make_async_openai_client(
+        args.api_key,
+        args.api_base,
+        timeout=args.timeout,
+        max_retries=2,
+        http2=use_http2,
+        max_connections=max(worker_count, 64),
+    )
+    semaphore = asyncio.Semaphore(worker_count)
+    scores: dict[str, dict[str, Any]] = {}
+    prompt_rows: list[dict[str, Any]] = []
+
+    def _build_body(pid: str) -> tuple[dict[str, Any], str]:
+        full_xml = render_profile_xml(
+            profiles[pid],
+            max_positions=10,
+            current_and_matched_only=compact_profiles,
+        )
+        compact_xml = compact_xml_for_filter(full_xml, max_positions=5)
+        body = build_filter_decision_request(
+            model=args.model,
+            shared_prefix=shared_prefix,
+            profile_text=compact_xml,
+        )
+        return body, compact_xml
+
+    async def _ask_one(idx: int, pid: str) -> None:
+        body, compact_xml = _build_body(pid)
+        prompt_rows.append({
+            "batch_index": idx,
+            "candidate_ids": [pid],
+            "prompt": compact_xml,
+            "prompt_tokens_estimate": max(1, (len(shared_prefix) + len(compact_xml)) // 4),
+        })
+        async with semaphore:
+            t0 = time.monotonic()
+            try:
+                resp = await client.post("/decisions", cast_to=object, body=body)
+                latency_ms = int((time.monotonic() - t0) * 1000)
+                usage = resp.get("usage") if isinstance(resp, dict) else {}
+                in_tok = int((usage or {}).get("input_tokens") or 0)
+                details = (usage or {}).get("input_tokens_details") or {}
+                cached_tok = int(details.get("cached_tokens") or 0)
+                write_tok = int(details.get("cache_write_tokens") or 0)
+                usage_totals["input_tokens"] += in_tok
+                usage_totals["cached_tokens"] += cached_tok
+                usage_totals["cache_write_tokens"] += write_tok
+                append_usage_row({
+                    "ts": now_iso(),
+                    "model": args.model,
+                    "stage": os.environ.get("POWERPACKS_USAGE_STAGE", "llm_filter_decisions"),
+                    "prompt_tokens": in_tok,
+                    "cached_tokens": cached_tok,
+                    "cache_write_tokens": write_tok,
+                    "completion_tokens": 0,
+                    "reasoning_tokens": 0,
+                    "latency_ms": latency_ms,
+                })
+                dec = parse_filter_decision(resp if isinstance(resp, dict) else {})
+                if dec.refused:
+                    usage_totals["refusals"] += 1
+                scores[pid] = {
+                    "person_id": pid,
+                    "score": dec.p_pass,
+                    "expected_ordinal": dec.expected_ordinal,
+                    "norm_score": dec.norm_score,
+                    "is_fallback": dec.refused,
+                    "reason": dec.reason[:240],
+                }
+            except Exception as exc:
+                usage_totals["errors"] += 1
+                if args.on_error == "fail":
+                    raise
+                scores[pid] = {
+                    "person_id": pid,
+                    "score": 1.0,
+                    "is_fallback": True,
+                    "reason": f"Decisions error ({type(exc).__name__}); passed conservatively",
+                }
+
+    try:
+        if candidate_ids:
+            # Warm explicit prompt cache with candidate #0 before fanning out remaining N-1
+            await _ask_one(0, candidate_ids[0])
+            if len(candidate_ids) > 1:
+                await asyncio.gather(*(_ask_one(i, pid) for i, pid in enumerate(candidate_ids[1:], start=1)))
+    finally:
+        await client.close()
+
+    prompt_rows.sort(key=lambda row: row["batch_index"])
+    return prompt_rows, scores, usage_totals
+
+
 def record_step(state_path: Path, state: dict[str, Any], output: dict[str, Any], elapsed_ms: int) -> None:
     now = now_iso()
     state.setdefault("steps", []).append({
@@ -606,65 +771,164 @@ def cmd_filter(args: argparse.Namespace) -> None:
     filter_ids = [pid for pid in ids if pid in profiles]
     if args.max_candidates:
         filter_ids = filter_ids[: args.max_candidates]
-    batch_ids = batches(filter_ids, args.batch_size)
     retrieval_query = state.get("query") or ""
     evaluation_query = args.evaluation_query or retrieval_query
     evaluation_traits = parse_evaluation_traits(args.evaluation_traits_json)
+    cli_traits = (
+        [
+            {"value": line.lstrip("-•* ").strip(), "temporal": "all", "meaning": "general"}
+            for line in str(args.traits).splitlines()
+            if line.lstrip("-•* ").strip()
+        ]
+        if args.traits
+        else []
+    )
+    effective_trait_specs = evaluation_traits or cli_traits or state_traits_list(state)
     traits = (format_evaluation_traits(evaluation_traits) if evaluation_traits
               else args.traits or trait_lines(state))
     system_prompt, system_sha256 = load_system_prompt(args.system_file)
+    filter_mode = resolve_filter_mode(args, state)
+    if filter_mode == "decisions" and args.model == models.SEARCH_FILTER:
+        args.model = models.SEARCH_DECISIONS
+    decisions_prefix = (
+        build_filter_prefix(
+            query=evaluation_query,
+            traits=effective_trait_specs,
+            is_current_only=compact_profiles,
+            policy_override=system_prompt if args.system_file else "",
+        )
+        if filter_mode == "decisions"
+        else ""
+    )
+    saved_prompt_text = decisions_prefix if filter_mode == "decisions" else system_prompt
+    saved_prompt_sha256 = hashlib.sha256(saved_prompt_text.encode("utf-8")).hexdigest()
+    effective_threshold = (
+        DEFAULT_FILTER_THRESHOLD
+        if filter_mode == "decisions" and args.threshold == DEFAULT_THRESHOLD
+        else args.threshold
+    )
 
+    # Layer 0 deterministic role-track/title exclusion: active in Decisions regular-search mode,
+    # leaving legacy chat & Track C2 JD paths untouched.
+    layer0_excluded: dict[str, str] = {}
+    layer0_target_family: str | None = None
+    layer0_active = (
+        filter_mode == "decisions"
+        and not getattr(args, "disable_layer0", False)
+        and not is_jd_state(state)
+    )
+    if layer0_active:
+        role_filters = role_filters_from_state(state)
+        filter_ids, layer0_excluded, layer0_target_family = filter_candidates_layer0(
+            filter_ids,
+            profiles,
+            query=evaluation_query,
+            role_function=role_filters.get("role_function"),
+            is_current_only=compact_profiles,
+            min_pool_size=50,
+        )
+
+    batch_ids = batches(filter_ids, args.batch_size)
     out_dir = artifact_dir(state_path, state) / "llm_filter_candidates"
 
     if args.dry_run:
         print(json.dumps({
             "state": str(state_path),
             "candidate_count": len(filter_ids),
+            "layer0_filtered_count": len(layer0_excluded),
+            "layer0_target_family": layer0_target_family,
+            "filter_mode": filter_mode,
             "missing_hydration_count": len(missing),
-            "batch_count": len(batch_ids),
-            "batch_size": args.batch_size,
+            "batch_count": len(filter_ids) if filter_mode == "decisions" else len(batch_ids),
+            "batch_size": 1 if filter_mode == "decisions" else args.batch_size,
             "model": args.model,
-            "reasoning_effort": args.reasoning_effort,
+            "reasoning_effort": None if filter_mode == "decisions" else args.reasoning_effort,
             "retrieval_query": retrieval_query,
             "evaluation_query": evaluation_query,
-            "evaluation_traits": evaluation_traits,
-            "system_prompt_sha256": system_sha256,
-            "threshold": args.threshold,
-            "concurrency": args.concurrency,
+            "evaluation_traits": evaluation_traits or effective_trait_specs,
+            "system_prompt_sha256": saved_prompt_sha256,
+            "threshold": effective_threshold,
+            "concurrency": min(args.concurrency, 400) if filter_mode == "decisions" else args.concurrency,
             "profile_scope": "current" if compact_profiles else "all",
             "would_write_state": args.write_state,
         }, indent=2, sort_keys=True))
         return
 
-    total_batches = len(batch_ids)
-    worker_count = max(1, min(args.concurrency, total_batches or 1))
-    sys.stderr.write(
-        f"filter: starting candidates={len(filter_ids)} batches={total_batches} "
-        f"batch_size={args.batch_size} concurrency={worker_count} model={args.model} "
-        f"reasoning_effort={args.reasoning_effort} "
-        f"profile_scope={'current' if compact_profiles else 'all'}\n"
-    )
-    sys.stderr.flush()
-    prompt_rows, scores = asyncio.run(
-        score_batches(
-            batch_ids=batch_ids,
-            profiles=profiles,
-            compact_profiles=compact_profiles,
-            query=evaluation_query,
-            traits=traits,
-            system_prompt=system_prompt,
-            args=args,
-            worker_count=worker_count,
+    decisions_usage: dict[str, int] | None = None
+    if filter_mode == "decisions":
+        worker_count = max(1, min(args.concurrency, len(filter_ids) or 1, 400))
+        total_batches = len(filter_ids)
+        sys.stderr.write(
+            f"filter: starting decisions candidates={len(filter_ids)} layer0_swatted={len(layer0_excluded)} "
+            f"concurrency={worker_count} model={args.model} "
+            f"profile_scope={'current' if compact_profiles else 'all'}\n"
         )
-    )
+        sys.stderr.flush()
+        prompt_rows, scores, decisions_usage = asyncio.run(
+            score_decisions(
+                candidate_ids=filter_ids,
+                profiles=profiles,
+                compact_profiles=compact_profiles,
+                query=evaluation_query,
+                traits=effective_trait_specs,
+                shared_prefix=decisions_prefix,
+                args=args,
+                worker_count=worker_count,
+            )
+        )
+    else:
+        total_batches = len(batch_ids)
+        worker_count = max(1, min(args.concurrency, total_batches or 1))
+        sys.stderr.write(
+            f"filter: starting candidates={len(filter_ids)} batches={total_batches} "
+            f"batch_size={args.batch_size} concurrency={worker_count} model={args.model} "
+            f"reasoning_effort={args.reasoning_effort} "
+            f"profile_scope={'current' if compact_profiles else 'all'} "
+            f"layer0_swatted={len(layer0_excluded)}\n"
+        )
+        sys.stderr.flush()
+        prompt_rows, scores = asyncio.run(
+            score_batches(
+                batch_ids=batch_ids,
+                profiles=profiles,
+                compact_profiles=compact_profiles,
+                query=evaluation_query,
+                traits=traits,
+                system_prompt=system_prompt,
+                args=args,
+                worker_count=worker_count,
+            )
+        )
+
+    # Record Layer 0 deterministic exclusions in scores with score=0.0
+    for pid, reason in layer0_excluded.items():
+        scores[pid] = {"person_id": pid, "score": 0.0, "reason": reason}
 
     # Missing model outputs pass through. The filter must be conservative.
     for pid in filter_ids:
         scores.setdefault(pid, {"person_id": pid, "score": 1.0, "reason": "Missing model output; passed conservatively"})
 
-    passed = [pid for pid in ids if pid not in scores or scores[pid]["score"] >= args.threshold]
-    filtered = [pid for pid in ids if pid in scores and scores[pid]["score"] < args.threshold]
-    score_rows = [scores[pid] for pid in filter_ids if pid in scores]
+    passed = [pid for pid in ids if pid not in scores or scores[pid]["score"] >= effective_threshold]
+    filtered = [pid for pid in ids if pid in scores and scores[pid]["score"] < effective_threshold]
+
+    # Optional Layer 1 -> Layer 2 cap (default 1,500 in Decisions mode; fail-open errors sort AFTER scored passes)
+    raw_max_keep = getattr(args, "max_keep", None)
+    max_keep = DEFAULT_FILTER_MAX_KEEP if (raw_max_keep is None and filter_mode == "decisions") else raw_max_keep
+    if max_keep and max_keep > 0 and len(passed) > max_keep:
+        passed_ranked = sorted(
+            passed,
+            key=lambda pid: (
+                not bool(scores.get(pid, {}).get("is_fallback")),
+                scores.get(pid, {}).get("score", 0.5) if pid in scores else 0.0,
+                scores.get(pid, {}).get("norm_score", 0.5) if pid in scores else 0.0,
+            ),
+            reverse=True,
+        )
+        overflow = passed_ranked[max_keep:]
+        passed = passed_ranked[:max_keep]
+        filtered.extend(overflow)
+
+    score_rows = [scores[pid] for pid in filter_ids if pid in scores] + [scores[pid] for pid in layer0_excluded]
     filtered_rows = [scores[pid] for pid in filtered if pid in scores]
     elapsed_ms = int((time.time() - started) * 1000)
     token_usage_estimate = summarize_token_counts(
@@ -673,9 +937,9 @@ def cmd_filter(args: argparse.Namespace) -> None:
         elapsed_ms=elapsed_ms,
     )
 
-    prompt_path = out_dir / f"system_prompt.{system_sha256[:12]}.txt"
+    prompt_path = out_dir / f"system_prompt.{saved_prompt_sha256[:12]}.txt"
     prompt_path.parent.mkdir(parents=True, exist_ok=True)
-    prompt_path.write_text(system_prompt, encoding="utf-8")
+    prompt_path.write_text(saved_prompt_text, encoding="utf-8")
     artifacts: dict[str, Any] = {"system_prompt": str(prompt_path)}
     if args.dump_debug:
         all_scores_path = out_dir / "scores.jsonl"
@@ -692,18 +956,21 @@ def cmd_filter(args: argparse.Namespace) -> None:
 
     output = {
         "model": args.model,
-        "reasoning_effort": args.reasoning_effort,
+        "filter_mode": filter_mode,
+        "reasoning_effort": None if filter_mode == "decisions" else args.reasoning_effort,
         "retrieval_query": retrieval_query,
         "evaluation_query": evaluation_query,
         "evaluation_traits": evaluation_traits,
-        "system_prompt_sha256": system_sha256,
-        "threshold": args.threshold,
-        "batch_size": args.batch_size,
+        "system_prompt_sha256": saved_prompt_sha256,
+        "threshold": effective_threshold,
+        "batch_size": 1 if filter_mode == "decisions" else args.batch_size,
         "concurrency": worker_count,
         "batch_count": total_batches,
         "profile_scope": "current" if compact_profiles else "all",
         "candidate_count": len(ids),
         "hydrated_count": len(profiles),
+        "layer0_filtered_count": len(layer0_excluded),
+        "layer0_target_family": layer0_target_family,
         "scored_count": len(filter_ids),
         "missing_hydration_count": len(missing),
         "passed_count": len(passed),
@@ -714,6 +981,8 @@ def cmd_filter(args: argparse.Namespace) -> None:
         "filtered_results": {pid: scores[pid] for pid in filtered if pid in scores},
         "artifacts": artifacts,
     }
+    if decisions_usage is not None:
+        output["decisions_usage"] = decisions_usage
 
     if args.write_state:
         record_step(state_path, state, output, elapsed_ms)
@@ -745,6 +1014,10 @@ def main() -> None:
     parser.add_argument("--profile-scope", choices=["auto", "current", "all"], default="auto", help="Profile handoff for filtering: auto uses compact current-role profiles only when role filters are current-scoped")
     parser.add_argument("--current-and-matched-only", action="store_true", help="Backward-compatible alias for --profile-scope current")
     parser.add_argument("--dump-debug", action="store_true", help="Write filter scores/prompts artifacts for debugging")
+    parser.add_argument("--mode", choices=["auto", "decisions", "chat"], default="auto",
+                        help="Scoring backend: decisions (HTTP/2 prompt-cached /decisions), chat, or auto")
+    parser.add_argument("--max-keep", type=int, help="Cap passing candidates kept for reranking (default 1500 in decisions mode; 0 disables)")
+    parser.add_argument("--disable-layer0", action="store_true", help="Disable deterministic Layer 0 role-track exclusion")
     parser.add_argument("--on-error", choices=["pass_all", "fail"], default="pass_all")
     args = parser.parse_args()
     cmd_filter(args)

@@ -339,6 +339,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl", hash = "sha256:d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad", size = 73517 },
 ]
 
+[package.optional-dependencies]
+http2 = [
+    { name = "h2" },
+]
+
 [[package]]
 name = "hyperframe"
 version = "6.1.0"
@@ -644,7 +649,7 @@ version = "3.73.0"
 source = { virtual = "." }
 dependencies = [
     { name = "duckdb" },
-    { name = "httpx" },
+    { name = "httpx", extra = ["http2"] },
     { name = "jinja2" },
     { name = "jsonschema" },
     { name = "markdown-it-py" },
@@ -672,7 +677,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "duckdb", specifier = ">=1.4.0" },
-    { name = "httpx", specifier = ">=0.28,<1" },
+    { name = "httpx", extras = ["http2"], specifier = ">=0.28,<1" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "jsonschema", specifier = ">=4.21" },
     { name = "markdown-it-py", specifier = ">=4.0" },
