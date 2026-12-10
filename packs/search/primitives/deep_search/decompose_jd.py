@@ -27,7 +27,7 @@ from typing import Any, Callable
 SHARED_DIR = Path(__file__).resolve().parents[1] / "shared"
 if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
-from openai_client import make_openai_client  # noqa: E402
+from openai_client import create_chat_completion_resilient_sync, make_openai_client  # noqa: E402
 _ROOT = Path(__file__).resolve().parents[4]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
@@ -125,21 +125,26 @@ def generate_queries(
     if raw_response_path is not None and raw_response_path.is_file():
         parsed = json.loads(raw_response_path.read_text(encoding="utf-8"))
     else:
+        owned_client = None
         if client is None:
             key = api_key or os.environ.get("OPENAI_API_KEY")
             if not key:
                 raise ValueError("OPENAI_API_KEY not set")
-            client = make_openai_client(key)
+            client = owned_client = make_openai_client(key)
         prompt = system_prompt or SYSTEM
         precedent_cards = retrieve_precedent_cards(jd) if use_precedents else []
-        response = client.chat.completions.create(**query_request(
-            jd=jd,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            system_prompt=prompt,
-            service_tier=service_tier,
-            precedent_cards=precedent_cards,
-        ))
+        try:
+            response = create_chat_completion_resilient_sync(client, **query_request(
+                jd=jd,
+                model=model,
+                reasoning_effort=reasoning_effort,
+                system_prompt=prompt,
+                service_tier=service_tier,
+                precedent_cards=precedent_cards,
+            ))
+        finally:
+            if owned_client is not None:
+                owned_client.close()
         raw = response.choices[0].message.content or "{}"
         if raw_response_path is not None:
             raw_response_path.write_text(raw, encoding="utf-8")

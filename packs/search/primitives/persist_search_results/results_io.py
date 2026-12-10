@@ -271,6 +271,7 @@ def result_rows(state: dict[str, Any]) -> list[dict[str, Any]]:
                 cross_encoder_score=score,
                 cross_encoder_score_1_to_5=(score_1_to_5(score, score_type=score_type)
                                             if score is not None else None),
+                cross_encoder_expected_rating=ce_row.get("expected_rating"),
                 cross_encoder_score_type=score_type,
                 cross_encoder_threshold=ce.get("threshold"),
                 cross_encoder_passed=ce_row.get("passed"),
@@ -295,11 +296,12 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as handle:
         fields = CSV_FIELDS + (["cross_encoder_score", "cross_encoder_score_1_to_5",
+                                "cross_encoder_expected_rating",
                                 "cross_encoder_score_type", "cross_encoder_threshold",
                                 "cross_encoder_passed", "cross_encoder_model",
                                 "cross_encoder_status"]
                                if any("cross_encoder_status" in row for row in rows) else [])
-        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
 

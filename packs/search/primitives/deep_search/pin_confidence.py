@@ -21,6 +21,7 @@ and removed 2026-09-25.
 """
 from __future__ import annotations
 
+import functools
 import json
 import math
 import re
@@ -30,14 +31,22 @@ from urllib.parse import quote, unquote, urlencode
 
 import httpx
 
-from packs.search.primitives.llm_rerank_candidates.cross_encoder import profile_evidence
+from packs.search.core.jd_scoring import bounded_jd_profile_evidence
+from packs.search.primitives.lib.cached_prompt import cached_messages
 from packs.shared import models
 
 PROMPTS = Path(__file__).resolve().parents[2] / "prompts"
 TASTE_HOST = "https://reporting.powerset.co"
 TASTE_BATCH_URLS = 100
-PIN_JUDGE_CONFIG = {"model": models.JD_PIN, "reasoning_effort": models.JD_PIN_EFFORT, "max_completion_tokens": 8192,
-                    "response_format": {"type": "json_object"}}
+PIN_JUDGE_CONFIG = {
+    "model": models.JD_PIN,
+    "reasoning_effort": models.JD_PIN_EFFORT,
+    "service_tier": "flex",
+    "store": False,
+    "max_completion_tokens": 8192,
+    "response_format": {"type": "json_object"},
+    "extra_body": {"prompt_cache_options": {"mode": "explicit"}},
+}
 DECISIONS = ("introduce", "review", "not_supported")
 PIN_ELIGIBLE_OVERALL = (4, 5)
 EVIDENCE_POLICY = (
@@ -121,25 +130,48 @@ async def fetch_taste(
 
 def candidate_state(*, jd: str, profile: Mapping[str, Any], candidate: Mapping[str, Any],
                     hiring_company: Mapping[str, Any], as_of: str) -> dict[str, Any]:
-    """The evidence the judges see, in the field names the lab prompt was written against."""
+    """The evidence the judges see, bounded and deduplicated (current_company_* kept once)."""
     current_company = {key.removeprefix("current_company_"): value
                        for key, value in candidate.items()
                        if key.startswith("current_company_") and value not in (None, "", [])}
     return {
         "reference_date": as_of, "job_description": jd,
-        "profile": profile_evidence({**profile, **{
-            key: value for key, value in candidate.items()
-            if key.startswith("current_company_") and value is not None}}),
+        "profile": bounded_jd_profile_evidence(profile, as_of),
         "current_company_context": current_company,
         "hiring_company_context": {key: value for key, value in hiring_company.items()
                                    if key != "pull_note" and value not in (None, "", [])},
     }
 
 
+@functools.lru_cache(maxsize=4)
+def _pin_prompt_text() -> str:
+    return (PROMPTS / "pin-confidence.txt").read_text(encoding="utf-8")
+
+
 def judge_request(state: Mapping[str, Any]) -> dict[str, Any]:
-    return {**PIN_JUDGE_CONFIG, "messages": [
-        {"role": "system", "content": (PROMPTS / "pin-confidence.txt").read_text(encoding="utf-8")},
-        {"role": "user", "content": json.dumps(state, ensure_ascii=False)}]}
+    """Build an explicitly prompt-cached pin-confidence request.
+
+    Places shared JD + reference_date + hiring_company_context BEFORE the explicit cache breakpoint
+    and candidate-specific profile + current_company_context AFTER it, so every 4/5 candidate on
+    the same JD reuses the cached prefix at 10% input cost.
+    """
+    shared = {
+        "reference_date": state.get("reference_date"),
+        "job_description": state.get("job_description"),
+        "hiring_company_context": state.get("hiring_company_context") or {},
+    }
+    candidate = {
+        "profile": state.get("profile") or {},
+        "current_company_context": state.get("current_company_context") or {},
+    }
+    return {
+        **PIN_JUDGE_CONFIG,
+        "messages": cached_messages(
+            _pin_prompt_text(),
+            json.dumps(shared, ensure_ascii=False),
+            json.dumps(candidate, ensure_ascii=False, separators=(",", ":")),
+        ),
+    }
 
 
 def parse_judgment(raw: str) -> dict[str, Any]:

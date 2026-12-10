@@ -102,10 +102,22 @@ class PinConfidenceHelperTests(unittest.TestCase):
         self.assertEqual(state["hiring_company_context"], {"name": "Acme"})
         self.assertNotIn("candidate_judgment", json.dumps(state))
         request = pc.judge_request(state)
-        self.assertEqual((request["model"], request["reasoning_effort"], request["response_format"]),
-                         ("gpt-6-sol", "low", {"type": "json_object"}))
+        self.assertEqual((request["model"], request["reasoning_effort"], request["response_format"], request["service_tier"]),
+                         (models.JD_PIN, "low", {"type": "json_object"}, "flex"))
+        self.assertEqual(request["extra_body"], {"prompt_cache_options": {"mode": "explicit"}})
         self.assertIn("Would you confidently introduce this person", request["messages"][0]["content"])
-        self.assertEqual(json.loads(request["messages"][1]["content"]), state)
+        prefix, suffix = request["messages"][1]["content"]
+        self.assertEqual(prefix["prompt_cache_breakpoint"], {"mode": "explicit"})
+        self.assertNotIn("prompt_cache_breakpoint", suffix)
+        self.assertEqual(json.loads(prefix["text"]), {
+            "reference_date": state["reference_date"],
+            "job_description": state["job_description"],
+            "hiring_company_context": state["hiring_company_context"],
+        })
+        self.assertEqual(json.loads(suffix["text"]), {
+            "profile": state["profile"],
+            "current_company_context": state["current_company_context"],
+        })
 
     def test_viewer_parsers_validate_the_two_fields(self):
         self.assertEqual(_taste_score(7.58), 7.58)
@@ -157,13 +169,13 @@ class PinConfidenceStageTests(unittest.TestCase):
             rows = self._run(run_dir, results, judge, http)
             self.assertEqual(rows, self._run(run_dir, results, judge, http))
         self.assertEqual(len(judge_calls), 1)
-        self.assertEqual((judge_calls[0]["model"], judge_calls[0]["reasoning_effort"]), ("gpt-6-sol", "low"))
+        self.assertEqual((judge_calls[0]["model"], judge_calls[0]["reasoning_effort"]), (models.JD_PIN, "low"))
         self.assertNotIn("overall_score", json.dumps(judge_calls[0]["messages"]))
         top, mid, unjudged = rows
         self.assertEqual((top["taste_score"], top["pin_confidence"]), (7.58, 88))
         self.assertEqual(top["pin_judgment"]["decision"], "introduce")
         self.assertEqual(top["pin_judgment"]["reason"], VERDICT["reason"])
-        self.assertEqual((top["pin_judgment"]["model"], top["pin_judgment"]["status"]), ("gpt-6-sol", "ok"))
+        self.assertEqual((top["pin_judgment"]["model"], top["pin_judgment"]["status"]), (models.JD_PIN, "ok"))
         self.assertNotIn("signals", top["pin_judgment"])
         self.assertEqual((mid["taste_score"], mid["pin_confidence"], mid["pin_judgment"]), (None, None, None))
         self.assertNotIn("taste_score", unjudged)

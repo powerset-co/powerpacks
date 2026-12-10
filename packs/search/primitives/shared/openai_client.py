@@ -151,6 +151,55 @@ def _client_kwargs(api_key: str | None, api_base: str | None, timeout: float | N
     return kwargs
 
 
+def _is_flex_capacity_error(exc: BaseException) -> bool:
+    """True only when OpenAI rejects a Flex request due to Flex resource/capacity exhaustion (HTTP 429).
+
+    Excludes ordinary TPM/RPM quota rate limits so those continue to follow normal retry/error handling.
+    """
+    status = getattr(exc, "status_code", None)
+    if status != 429 and not isinstance(exc, openai.RateLimitError):
+        return False
+    msg = str(exc).lower()
+    if any(token in msg for token in ("tokens per minute", "requests per minute", "tpm", "rpm", "quota")):
+        return False
+    return any(
+        token in msg
+        for token in (
+            "sufficient resources",
+            "insufficient resources",
+            "resource unavailable",
+            "resources available",
+            "capacity",
+            "temporarily unavailable",
+            "overloaded",
+        )
+    )
+
+
+async def create_chat_completion_resilient(client: Any, **kwargs: Any) -> Any:
+    """Call chat.completions.create, falling back once from service_tier='flex' to standard on 429 capacity errors."""
+    try:
+        return await client.chat.completions.create(**kwargs)
+    except Exception as exc:
+        if kwargs.get("service_tier") == "flex" and _is_flex_capacity_error(exc):
+            fallback = {k: v for k, v in kwargs.items() if k != "service_tier"}
+            fallback["service_tier"] = "default"
+            return await client.chat.completions.create(**fallback)
+        raise
+
+
+def create_chat_completion_resilient_sync(client: Any, **kwargs: Any) -> Any:
+    """Sync version of create_chat_completion_resilient."""
+    try:
+        return client.chat.completions.create(**kwargs)
+    except Exception as exc:
+        if kwargs.get("service_tier") == "flex" and _is_flex_capacity_error(exc):
+            fallback = {k: v for k, v in kwargs.items() if k != "service_tier"}
+            fallback["service_tier"] = "default"
+            return client.chat.completions.create(**fallback)
+        raise
+
+
 def make_openai_client(api_key: str | None = None, api_base: str | None = None,
                        timeout: float | None = None, max_retries: int | None = None) -> openai.OpenAI:
     return _instrument(openai.OpenAI(**_client_kwargs(api_key, api_base, timeout, max_retries)), is_async=False)

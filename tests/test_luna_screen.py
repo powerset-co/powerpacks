@@ -82,12 +82,21 @@ class LunaScreenTests(unittest.TestCase):
             job, candidate = message["content"]
             self.assertEqual(job["prompt_cache_breakpoint"], {"mode": "explicit"})
             self.assertNotIn("prompt_cache_breakpoint", candidate)
-            self.assertEqual(json.loads(job["text"])["job"], JD)
+            self.assertIn(JD, job["text"])
+            self.assertIn("Candidate Qualification Evaluation Policy", job["text"])
             self.assertIn("profile", json.loads(candidate["text"]))
             self.assertEqual(body["prompt_cache_options"], {"mode": "explicit"})
-            self.assertEqual((body["model"], body["questions"]), (models.SEARCH_JD_SCREEN, [luna_screen.QUESTION]))
+            self.assertEqual((body["model"], body["questions"]), (models.SEARCH_JD_SCREEN, luna_screen.QUESTIONS))
             jobs.add(job["text"])
         self.assertEqual(len(jobs), 1)
+
+    def test_v1_rollback_env_restores_legacy_single_question_payload(self) -> None:
+        with mock.patch.dict(os.environ, {"POWERPACKS_JD_SCREEN_V1": "1"}):
+            req = luna_screen.build_request(jd=JD, profile=profile("Ada"), as_of=AS_OF)
+        job, candidate = req["input"][0]["content"]
+        self.assertEqual(json.loads(job["text"])["job"], JD)
+        self.assertIn("profile", json.loads(candidate["text"]))
+        self.assertEqual(req["questions"], [luna_screen.QUESTION])
 
     def test_answers_are_reused_and_a_refusal_never_passes_or_settles(self) -> None:
         self.ratings = {"Ada": {"4": 1.0}, "Ben": None}

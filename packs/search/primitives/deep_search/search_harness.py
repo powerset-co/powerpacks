@@ -64,15 +64,20 @@ LIB_DIR = Path(__file__).resolve().parents[1] / "lib"
 for shared_path in (SHARED_DIR, LIB_DIR):
     if str(shared_path) not in sys.path:
         sys.path.insert(0, str(shared_path))
-from openai_client import make_async_openai_client, make_openai_client  # noqa: E402
-from openai_client import append_usage_row  # noqa: E402
+from openai_client import (  # noqa: E402
+    append_usage_row,
+    create_chat_completion_resilient,
+    make_async_openai_client,
+    make_openai_client,
+)
 from search_common import load_env_file  # noqa: E402
 from usage_pricing import load_prices, row_cost_usd  # noqa: E402
 from packs.indexing.lib.openai_stream import drain_pool  # noqa: E402
+from packs.search.core.jd_scoring import blend_jd_screen_and_domain  # noqa: E402
 from packs.shared import models  # noqa: E402
 from packs.search.primitives.shared.human_ratings import QUALIFICATION_SCORE_TYPE, score_1_to_5  # noqa: E402
 from packs.search.primitives.deep_search.candidate_judges import (
-    JUDGE_CONFIG, candidate_judge_request, parse_candidate_judge,
+    JUDGE_CONFIG, candidate_judge_request, domain_effort, domain_model, parse_candidate_judge,
 )
 from packs.search.primitives.deep_search.person_attribution import HydratePersonAttribution
 from packs.search.primitives.deep_search import pin_confidence, team_similarity
@@ -405,6 +410,7 @@ def build_search_summary(results: Mapping[str, Any], total_cost_usd: float, *,
             "rerank_score": round(score, 4),
             "cross_encoder_score": primary.get("cross_encoder_score"),
             "cross_encoder_score_1_to_5": primary.get("cross_encoder_score_1_to_5"),
+            "cross_encoder_expected_rating": primary.get("cross_encoder_expected_rating"),
             "cross_encoder_score_type": primary.get("cross_encoder_score_type"),
             "cross_encoder_threshold": primary.get("cross_encoder_threshold"),
             "cross_encoder_passed": primary.get("cross_encoder_passed"),
@@ -990,6 +996,7 @@ def _review_candidates(rows: Sequence[Mapping[str, Any]],
             "score": round(float(row.get("final_score") or 0), 4),
             "cross_encoder_score": row.get("cross_encoder_score"),
             "cross_encoder_score_1_to_5": row.get("cross_encoder_score_1_to_5"),
+            "cross_encoder_expected_rating": row.get("cross_encoder_expected_rating"),
             "cross_encoder_score_type": row.get("cross_encoder_score_type"),
             "cross_encoder_threshold": row.get("cross_encoder_threshold"),
             "cross_encoder_passed": row.get("cross_encoder_passed"),
@@ -1035,6 +1042,18 @@ def _candidate_judgment_eligible(candidate: Mapping[str, Any]) -> bool:
             and isinstance(score, (int, float)) and math.isfinite(score) and score >= 3)
 
 
+def _judge_jd_text(run_dir: Path) -> str:
+    """Use the already-cleaned structured JD when present to cut noise/tokens; else raw jd.txt."""
+    cleaned_dir = run_dir / "structured-jd"
+    if cleaned_dir.is_dir():
+        cleaned = sorted(cleaned_dir.glob("*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for path in cleaned:
+            text = path.read_text(encoding="utf-8").strip()
+            if text:
+                return text
+    return (run_dir / "jd.txt").read_text(encoding="utf-8")
+
+
 def _annotate_candidate_judgments(*, candidates: Sequence[Mapping[str, Any]],
                               profiles: Mapping[str, Mapping[str, Any]], results: dict[str, Any],
                               run_dir: Path, pond_n: int, context: Mapping[str, Any],
@@ -1045,16 +1064,24 @@ def _annotate_candidate_judgments(*, candidates: Sequence[Mapping[str, Any]],
     if not eligible:
         return annotated
 
-    jd = (run_dir / "jd.txt").read_text(encoding="utf-8")
+    jd = _judge_jd_text(run_dir)
     hiring_company = results.get("hiring_company_context") or results.get("hiring_company") or {}
     checkpoint_dir = run_dir / "ponds" / f"pond-{pond_n:02d}" / "candidate-judgments"
     os.environ["POWERPACKS_USAGE_LOG"] = str(run_dir / "usage.jsonl")
     os.environ["POWERPACKS_USAGE_STAGE"] = f"search_harness.pond_{pond_n:02d}.candidate_judgments"
     os.environ["OPENAI_SERVICE_TIER"] = "flex"
+    active_domain_model = domain_model()
+    active_domain_effort = domain_effort()
 
     async def annotate_all() -> list[dict[str, Any]]:
-        semaphore = asyncio.Semaphore(max(1, min(CANDIDATE_JUDGE_CONCURRENCY, len(eligible) * 2)))
-        api_client = client or make_async_openai_client(os.environ.get("OPENAI_API_KEY"))
+        slots = max(1, min(CANDIDATE_JUDGE_CONCURRENCY, len(eligible) * 2))
+        semaphore = asyncio.Semaphore(slots)
+        api_client = client or make_async_openai_client(
+            os.environ.get("OPENAI_API_KEY"),
+            timeout=600,
+            http2=True,
+            max_connections=max(64, slots + 16),
+        )
 
         async def annotate_one(index: int, dimension: str) -> tuple[int, str, Any, dict[str, Any]]:
             candidate = candidates[index]
@@ -1074,7 +1101,7 @@ def _annotate_candidate_judgments(*, candidates: Sequence[Mapping[str, Any]],
             cached = record.get("input_sha") == input_sha and bool(record.get("raw"))
             if not cached:
                 async with semaphore:
-                    response = await api_client.chat.completions.create(**request)
+                    response = await create_chat_completion_resilient(api_client, **request)
                 record = {"input_sha": input_sha, "raw": response.choices[0].message.content or "{}",
                           "finish_reason": getattr(response.choices[0], "finish_reason", None),
                           "usage": response_usage(response)}
@@ -1096,19 +1123,25 @@ def _annotate_candidate_judgments(*, candidates: Sequence[Mapping[str, Any]],
             try:
                 return await annotate_one(index, dimension)
             except Exception as exc:
+                if dimension == "opportunity":
+                    m, e = models.JD_OPPORTUNITY, models.JD_OPPORTUNITY_EFFORT
+                elif dimension == "opportunity_review":
+                    m, e = models.JD_OPPORTUNITY_REVIEW, models.JD_OPPORTUNITY_REVIEW_EFFORT
+                else:
+                    m, e = active_domain_model, active_domain_effort
                 return index, dimension, None, {
                     "candidate_index": index, "dimension": dimension,
-                    "model": models.JD_OPPORTUNITY if dimension == "opportunity" else JUDGE_CONFIG["model"],
-                    "reasoning_effort": models.JD_OPPORTUNITY_EFFORT if dimension == "opportunity" else JUDGE_CONFIG["reasoning_effort"],
+                    "model": m, "reasoning_effort": e,
                     "error": f"{type(exc).__name__}: {exc}"}
 
-        records = []
+        records: list[dict[str, Any]] = []
+
         def handle(value: tuple[int, str, Any, dict[str, Any]]) -> None:
             index, dimension, judgment, record = value
             if annotated[index]["candidate_judgment"] is None:
                 annotated[index]["candidate_judgment"] = {
                     "domain": None, "opportunity": None, "overall_score": None,
-                    "model": f"{models.JD_DOMAIN} + {models.JD_OPPORTUNITY}", "models": {}, "status": "ok"}
+                    "model": f"{active_domain_model} + {models.JD_OPPORTUNITY}", "models": {}, "status": "ok"}
             combined = annotated[index]["candidate_judgment"]
             combined[dimension] = judgment
             combined["models"][dimension] = record["model"]
@@ -1123,15 +1156,51 @@ def _annotate_candidate_judgments(*, candidates: Sequence[Mapping[str, Any]],
             if judgment is None:
                 combined["status"] = "error"
             if combined["domain"] and combined["opportunity"]:
-                score = combined["domain"]["score"]
-                combined["overall_score"] = min(score, combined["opportunity"]["cap"]) if score is not None else None
+                dom = combined["domain"]
+                raw_score = dom["score"]
+                screen_expected = candidates[index].get("cross_encoder_expected_rating")
+                if raw_score is not None and screen_expected is not None:
+                    blended = blend_jd_screen_and_domain(
+                        screen_expected_rating=screen_expected,
+                        domain_score=raw_score,
+                        domain_fit_0_100=dom.get("fit_0_100"),
+                    )
+                    combined["domain_blended_score"] = blended["blended_score"]
+                    effective_score = blended["blended_rating_1_to_5"]
+                else:
+                    effective_score = raw_score
+                combined["overall_score"] = (
+                    min(effective_score, combined["opportunity"]["cap"])
+                    if effective_score is not None
+                    else None
+                )
             records.append(record)
 
+        async def run_opportunity_pipeline(index: int) -> None:
+            # Per-candidate Wave 2 pipelining: trigger opportunity_review immediately on cap == 2
+            # without waiting for every other candidate's slowest domain call.
+            res = await guarded(index, "opportunity")
+            handle(res)
+            if (res[2] or {}).get("cap") == 2:
+                rev = await guarded(index, "opportunity_review")
+                handle(rev)
+
+        async def run_domain_one(index: int) -> None:
+            handle(await guarded(index, "domain"))
+
         try:
-            await drain_pool([guarded(index, dimension) for index in eligible
-                              for dimension in ("domain", "opportunity")], handle)
-            await drain_pool([guarded(index, "opportunity_review") for index in eligible
-                              if (annotated[index]["candidate_judgment"].get("opportunity_initial") or {}).get("cap") == 2], handle)
+            if len(eligible) > 1:
+                # 1-candidate cache warmup (domain + opportunity concurrently) before fanning out
+                first = eligible[0]
+                await asyncio.gather(run_domain_one(first), run_opportunity_pipeline(first))
+                rest = eligible[1:]
+                await asyncio.gather(
+                    *(run_domain_one(idx) for idx in rest),
+                    *(run_opportunity_pipeline(idx) for idx in rest),
+                )
+            else:
+                first = eligible[0]
+                await asyncio.gather(run_domain_one(first), run_opportunity_pipeline(first))
         finally:
             if client is None:
                 await api_client.close()
@@ -1164,7 +1233,7 @@ def _annotate_pin_confidence(*, candidates: Sequence[Mapping[str, Any]],
         rows[index].update(dict.fromkeys(PIN_FIELDS))
     pinnable = [index for index in judged
                 if rows[index]["candidate_judgment"].get("overall_score") in pin_confidence.PIN_ELIGIBLE_OVERALL]
-    jd = (run_dir / "jd.txt").read_text(encoding="utf-8")
+    jd = _judge_jd_text(run_dir)
     hiring_company = results.get("hiring_company_context") or results.get("hiring_company") or {}
     as_of = str(results["created_at"])[:10]
     checkpoint_dir = run_dir / "ponds" / f"pond-{pond_n:02d}" / "pin-confidence"
@@ -1186,7 +1255,16 @@ def _annotate_pin_confidence(*, candidates: Sequence[Mapping[str, Any]],
 
     async def annotate_all() -> list[dict[str, Any]]:
         judge_semaphore = asyncio.Semaphore(CANDIDATE_JUDGE_CONCURRENCY)
-        judge = judge_client or (make_async_openai_client(keys["OPENAI_API_KEY"]) if keys["OPENAI_API_KEY"] else None)
+        judge = judge_client or (
+            make_async_openai_client(
+                keys["OPENAI_API_KEY"],
+                timeout=600,
+                http2=True,
+                max_connections=max(64, CANDIDATE_JUDGE_CONCURRENCY + 16),
+            )
+            if keys["OPENAI_API_KEY"]
+            else None
+        )
         client = http or httpx.AsyncClient(timeout=TASTE_TIMEOUT_SECONDS)
 
         async def taste(batch: list[str]) -> tuple[None, str, Any, dict[str, Any]]:
@@ -1199,7 +1277,7 @@ def _annotate_pin_confidence(*, candidates: Sequence[Mapping[str, Any]],
             input_sha, checkpoint, record, cached = checkpoint_for("judge", request)
             if not cached:
                 async with judge_semaphore:
-                    response = await judge.chat.completions.create(**request)
+                    response = await create_chat_completion_resilient(judge, **request)
                 record = {"input_sha": input_sha, "raw": response.choices[0].message.content or "",
                           "finish_reason": getattr(response.choices[0], "finish_reason", None),
                           "usage": response_usage(response)}
@@ -1241,19 +1319,27 @@ def _annotate_pin_confidence(*, candidates: Sequence[Mapping[str, Any]],
                 rows[index]["pin_confidence"] = payload["priority"]
             rows[index]["pin_judgment"] = judgment
 
-        tasks = []
+        taste_tasks = []
         wanted = sorted({url for url in urls.values() if url})
         if keys["POWERSET_API_KEY"]:
-            tasks += [guarded("taste", taste(wanted[start:start + pin_confidence.TASTE_BATCH_URLS]))
-                      for start in range(0, len(wanted), pin_confidence.TASTE_BATCH_URLS)]
+            taste_tasks = [guarded("taste", taste(wanted[start:start + pin_confidence.TASTE_BATCH_URLS]))
+                           for start in range(0, len(wanted), pin_confidence.TASTE_BATCH_URLS)]
         else:
             records.append({"kind": "taste", "error": "POWERSET_API_KEY is not set"})
-        if judge is not None:
-            tasks += [guarded("judge", judge_one(index), index) for index in pinnable]
-        else:
+        if judge is None:
             records.append({"kind": "judge", "error": "OPENAI_API_KEY is not set"})
         try:
-            await drain_pool(tasks, handle)
+            if judge is not None and len(pinnable) > 1:
+                # Warm up explicit prompt cache on 1 pin candidate concurrently with Taste fetches,
+                # then fan out remaining pin candidates so they hit the warm prefix cache!
+                first_pin = pinnable[0]
+                await drain_pool(taste_tasks + [guarded("judge", judge_one(first_pin), first_pin)], handle)
+                await drain_pool([guarded("judge", judge_one(idx), idx) for idx in pinnable[1:]], handle)
+            else:
+                tasks = list(taste_tasks)
+                if judge is not None:
+                    tasks += [guarded("judge", judge_one(idx), idx) for idx in pinnable]
+                await drain_pool(tasks, handle)
         finally:
             if judge_client is None and judge is not None:
                 await judge.close()

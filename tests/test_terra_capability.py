@@ -148,7 +148,7 @@ class TerraCapabilityTests(unittest.IsolatedAsyncioTestCase):
         api.close = AsyncMock()
         with patch.object(terra, "make_async_openai_client", return_value=api) as factory:
             await self.score(None, api_key="synthetic-test-key")
-        factory.assert_called_once_with(api_key="synthetic-test-key", timeout=600, max_retries=0)
+        factory.assert_called_once_with(api_key="synthetic-test-key", timeout=600, max_retries=0, http2=True, max_connections=64)
         api.close.assert_awaited_once()
 
     def test_profile_preserves_all_personal_text_without_ids_or_investors(self):

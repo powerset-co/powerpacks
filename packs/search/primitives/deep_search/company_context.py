@@ -6,6 +6,7 @@ import os
 import re
 import urllib.error
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -256,7 +257,7 @@ def resolve_company_contexts(
     refs: Sequence[Mapping[str, Any]], *, cache_dir: str | Path | None = None,
     api_key: str | None = None, unit_cost_usd: float | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Resolve unique company references cache-first, then by RapidAPI ID/slug."""
+    """Resolve unique company references cache-first, then concurrently by RapidAPI ID/slug."""
     directory = Path(cache_dir or os.getenv("POWERPACKS_RAPIDAPI_COMPANY_CACHE") or DEFAULT_CACHE_DIR)
     index = _cache_index(directory)
     unique = {_ref_key(ref): dict(ref) for ref in refs if _ref_key(ref) != "unknown:"}
@@ -264,24 +265,46 @@ def resolve_company_contexts(
     stats = {"cache_hits": 0, "cache_misses": 0, "live_lookups": 0,
              "unresolved": 0, "cost_usd": 0.0}
     key = rapidapi.LinkedInApiConfig.resolve(api_key).api_key
+
+    cached_responses: dict[str, tuple[Mapping[str, Any], str]] = {}
+    live_targets: list[tuple[str, dict[str, Any], str, str]] = []
     for ref_key, ref in unique.items():
         response = _cached(ref, directory, index)
-        source = "cache"
-        if response is None:
+        if response is not None:
+            stats["cache_hits"] += 1
+            cached_responses[ref_key] = (response, "cache")
+        else:
             stats["cache_misses"] += 1
             company_id, slug = _text(ref.get("company_id")), _text(ref.get("slug")).casefold()
             if key and (company_id or slug):
-                stats["live_lookups"] += 1
-                source = "rapidapi"
-                response = (rapidapi.fetch_company_details(company_id, api_key=key, cache_dir=directory)
-                            if company_id else rapidapi.fetch_company_details_by_slug(
-                                slug, api_key=key, cache_dir=directory))
-                if response.get("error"):
-                    _remember_failure(ref, response, directory)
+                live_targets.append((ref_key, ref, company_id, slug))
             else:
-                response = {}
+                cached_responses[ref_key] = ({}, "cache")
+
+    def _fetch_one(item: tuple[str, dict[str, Any], str, str]) -> tuple[str, Mapping[str, Any]]:
+        ref_key, ref, company_id, slug = item
+        response = (
+            rapidapi.fetch_company_details(company_id, api_key=key, cache_dir=directory)
+            if company_id
+            else rapidapi.fetch_company_details_by_slug(slug, api_key=key, cache_dir=directory)
+        )
+        if response.get("error"):
+            _remember_failure(ref, response, directory)
+        return ref_key, response
+
+    if live_targets:
+        stats["live_lookups"] += len(live_targets)
+        workers = min(8, len(live_targets))
+        if workers == 1:
+            rk, resp = _fetch_one(live_targets[0])
+            cached_responses[rk] = (resp, "rapidapi")
         else:
-            stats["cache_hits"] += 1
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for rk, resp in pool.map(_fetch_one, live_targets):
+                    cached_responses[rk] = (resp, "rapidapi")
+
+    for ref_key, ref in unique.items():
+        response, source = cached_responses[ref_key]
         context = company_facts(response)
         expected_name = _text(ref.get("verified_name"))
         expected_domain = _domain(ref.get("verified_domain"))

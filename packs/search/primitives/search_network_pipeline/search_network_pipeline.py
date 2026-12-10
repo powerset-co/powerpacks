@@ -872,6 +872,8 @@ def init_state(args, lp: Path, l: dict[str, Any]) -> Path:
     expand_output = payload if isinstance(payload, dict) and "role_search_filters" in payload else {"role_search_filters": payload}
     if pinned_bands:
         expand_output=pin_payload_seniority_bands(expand_output, pinned_bands)
+    if getattr(args, "jd_file", None):
+        expand_output = {**expand_output, "is_jd_search": True, "jd_file": str(args.jd_file)}
     cmd=[sys.executable,str(ROOT/"packs/search/primitives/task_state/task_state.py"),"record-step","--state",str(state),"--step-id","expand_search_request","--status","completed","--output-json",json.dumps(expand_output)]
     out=require_ok(run(cmd, env_file=args.env_file, timeout=args.timeout),"record expand_search_request")
     mark(lp,l,"record_expand_search_request","completed",summary=compact_summary(out),command=" ".join(cmd))
@@ -888,7 +890,8 @@ def init_state_local(args, lp: Path, l: dict[str, Any], payload: dict[str, Any],
     out=require_ok(run(cmd, timeout=args.timeout, **run_kwargs),"task_state init")
     state=Path(out["state"]); l["state"]=str(state); l.setdefault("artifacts",{})["state"]=str(state)
     mark(lp,l,"init_state","completed",summary=compact_summary(out),command=" ".join(shlex.quote(x) for x in cmd))
-    cmd=[sys.executable,str(ROOT/"packs/search/primitives/task_state/task_state.py"),"record-step","--state",str(state),"--step-id","expand_search_request","--status","completed","--output-json",json.dumps(payload)]
+    state_payload = {**payload, "is_jd_search": True, "jd_file": str(args.jd_file)} if getattr(args, "jd_file", None) else payload
+    cmd=[sys.executable,str(ROOT/"packs/search/primitives/task_state/task_state.py"),"record-step","--state",str(state),"--step-id","expand_search_request","--status","completed","--output-json",json.dumps(state_payload)]
     out=require_ok(run(cmd, timeout=args.timeout, **run_kwargs),"record expand_search_request")
     mark(lp,l,"record_expand_search_request","completed",summary=compact_summary(out),command=" ".join(shlex.quote(x) for x in cmd))
     save(lp,l); return state
