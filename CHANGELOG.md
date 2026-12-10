@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.75.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.74.0...powerpacks-v3.75.0) (2026-12-10)
+
+
+### Features
+
+* **search:** Climb C2 JD/CE scoring cascade, cached multi-Q screen, calibrated domain judge, and Flex pin confidence ([#1303](https://github.com/powerset-co/powerpacks/issues/1303)) ([5ccd4b2](https://github.com/powerset-co/powerpacks/commit/5ccd4b262c155dcd584f96f99ff007ad34292333))
+* **search:** Option 2 flag-free gpt-6-luna low rerank + shared tie-break core (search-core 0.7.0) ([#1305](https://github.com/powerset-co/powerpacks/issues/1305)) ([c360bb6](https://github.com/powerset-co/powerpacks/commit/c360bb632f74b2846ba8dff16d24245765ada3ef))
+
 ## [3.74.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.73.0...powerpacks-v3.74.0) (2026-12-09)
 
 
