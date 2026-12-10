@@ -42,8 +42,8 @@ class StrategyWorkbenchPipelineContractTests(unittest.TestCase):
         self.assertEqual(prepared.expand_reasoning_effort, "medium")
         self.assertEqual(executed.filter_model, "gpt-5.6-luna")
         self.assertEqual(executed.filter_reasoning_effort, "none")
-        self.assertEqual(executed.model, "gpt-5.6-luna")
-        self.assertEqual(executed.reasoning_effort, "medium")
+        self.assertEqual(executed.model, "gpt-6-luna")
+        self.assertEqual(executed.reasoning_effort, "low")
 
     def test_review_contract_keeps_retrieval_and_evaluation_inputs_distinct(self) -> None:
         network = load_network_module()

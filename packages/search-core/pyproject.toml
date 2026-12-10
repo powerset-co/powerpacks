@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "powerpacks-search-core"
-version = "0.6.0"
+version = "0.7.0"
 description = "Search logic shared by Powerset cloud search and Powerpacks local search."
 requires-python = ">=3.10"
 
@@ -23,6 +23,7 @@ bypass-selection = true
 "../../packs/search/core/retriever.py" = "packs/search/core/retriever.py"
 "../../packs/search/core/role_exclusion.py" = "packs/search/core/role_exclusion.py"
 "../../packs/search/core/decisions_rerank.py" = "packs/search/core/decisions_rerank.py"
+"../../packs/search/core/rerank_core.py" = "packs/search/core/rerank_core.py"
 "../../packs/search/core/location.py" = "packs/search/core/location.py"
 "../../packs/search/core/data/__init__.py" = "packs/search/core/data/__init__.py"
 "../../packs/search/core/data/location/__init__.py" = "packs/search/core/data/location/__init__.py"

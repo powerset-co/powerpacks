@@ -498,8 +498,8 @@ class TestLoopParserDefaults(unittest.TestCase):
         self.assertEqual(parser_defaults.query_reasoning_effort, "medium")
         self.assertEqual(parser_defaults.expand_model, "gpt-5.6-luna")
         self.assertEqual(parser_defaults.expand_reasoning_effort, "medium")
-        self.assertEqual(parser_defaults.rerank_model, "gpt-5.6-luna")
-        self.assertEqual(parser_defaults.rerank_reasoning_effort, "medium")
+        self.assertEqual(parser_defaults.rerank_model, "gpt-6-luna")
+        self.assertEqual(parser_defaults.rerank_reasoning_effort, "low")
 
 
 if __name__ == "__main__":

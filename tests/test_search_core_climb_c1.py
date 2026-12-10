@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -13,7 +12,6 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 from packs.search.core.decisions_rerank import (
     MAX_PREDICATE_TRAITS,
@@ -360,35 +358,33 @@ class LocalParityMockTests(unittest.TestCase):
     def test_c2_jd_isolation_and_pipeline_mode_wiring(self) -> None:
         jd_state = {"query": "engineers", "jd_file": "/tmp/jd.txt", "steps": []}
         self.assertTrue(lfc.is_jd_state(jd_state))
-        args = argparse.Namespace(mode="auto", model=models.SEARCH_FILTER)
-        with mock.patch.dict(os.environ, {"POWERPACKS_SEARCH_DECISIONS": "1"}):
-            self.assertEqual(lfc.resolve_filter_mode(args, jd_state), "chat")
-            self.assertEqual(lfc.resolve_filter_mode(args, {"query": "engineers", "steps": []}), "decisions")
+        args = argparse.Namespace(mode="auto", model=models.SEARCH_FILTER, system_file=None)
+        self.assertEqual(lfc.resolve_filter_mode(args, jd_state), "chat")
+        self.assertEqual(lfc.resolve_filter_mode(args, {"query": "engineers", "steps": []}), "decisions")
 
-        # Pipeline wiring: regular local -> decisions; JD -> chat; env rollback=0 -> chat
+        # Pipeline wiring: regular local filter -> decisions; JD filter -> chat; custom filter prompt -> chat.
         reg_args = argparse.Namespace(
             jd_file=None,
             filter_system_file=None,
-            rerank_system_file=None,
             filter_model=models.SEARCH_FILTER,
-            model=models.SEARCH_RERANK,
         )
         jd_args = argparse.Namespace(
             jd_file="/tmp/jd.txt",
             filter_system_file=None,
-            rerank_system_file=None,
             filter_model=models.SEARCH_FILTER,
-            model=models.SEARCH_RERANK,
         )
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("POWERPACKS_SEARCH_DECISIONS", None)
-            self.assertEqual(snp._c1_decisions_mode_args(reg_args, is_filter=True), ["--mode", "decisions"])
-            self.assertEqual(snp._c1_decisions_mode_args(reg_args, is_filter=False), ["--mode", "decisions"])
-            self.assertEqual(snp._c1_decisions_mode_args(jd_args, is_filter=True), ["--mode", "chat"])
-            self.assertEqual(snp._c1_decisions_mode_args(jd_args, is_filter=False), [])
-        with mock.patch.dict(os.environ, {"POWERPACKS_SEARCH_DECISIONS": "0"}):
-            self.assertEqual(snp._c1_decisions_mode_args(reg_args, is_filter=True), ["--mode", "chat"])
-            self.assertEqual(snp._c1_decisions_mode_args(reg_args, is_filter=False), ["--mode", "chat"])
+        custom_prompt_args = argparse.Namespace(
+            jd_file=None,
+            filter_system_file="/tmp/custom.txt",
+            filter_model=models.SEARCH_FILTER,
+        )
+        self.assertEqual(snp._filter_mode_args(reg_args), ["--mode", "decisions"])
+        self.assertEqual(snp._filter_mode_args(jd_args), ["--mode", "chat"])
+        self.assertEqual(snp._filter_mode_args(custom_prompt_args), ["--mode", "chat"])
+
+        # Layer 2 rerank mode: jd for --jd-file, chat (generative gpt-6-luna) for regular search even when model==SEARCH_DECISIONS.
+        self.assertEqual(lrc.resolve_rerank_mode(argparse.Namespace(jd_file="/tmp/jd.txt")), "jd")
+        self.assertEqual(lrc.resolve_rerank_mode(argparse.Namespace(jd_file=None, model=models.SEARCH_RERANK)), "chat")
 
     def test_http2_client_constructs_and_empty_candidates_short_circuit(self) -> None:
         async def _check() -> None:
@@ -485,6 +481,11 @@ class LocalParityMockTests(unittest.TestCase):
                 # Real scored pass (score=0.9) MUST beat fail-open error (score=1.0, is_fallback=True)!
                 self.assertEqual(out["passed_candidate_ids"], ["p_real"])
                 self.assertEqual(out["filtered_candidate_ids"], ["p_err"])
+                # Overflow row gets score=0.0 so it never counts as "good", and passed_filter_scores excludes fallbacks!
+                self.assertEqual(out["filtered_results"]["p_err"]["score"], 0.0)
+                self.assertIn("p_real", out["passed_filter_scores"])
+                self.assertNotIn("p_err", out["passed_filter_scores"])
+                self.assertAlmostEqual(out["passed_filter_scores"]["p_real"], 0.7, places=2)
                 # Saved system prompt artifact must be the actual Decisions prefix, not chat SYSTEM_PROMPT
                 saved_prompt = Path(out["artifacts"]["system_prompt"]).read_text(encoding="utf-8")
                 self.assertIn("REGULAR SEARCH EVALUATION POLICY", saved_prompt)
@@ -492,7 +493,7 @@ class LocalParityMockTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
-    def test_decisions_filter_and_rerank_with_top_k_explain(self) -> None:
+    def test_decisions_filter_and_generative_gpt6_luna_rerank_with_tiebreak(self) -> None:
         stats: dict[str, Any] = {"decisions_calls": 0, "chat_calls": 0, "lock": threading.Lock()}
 
         class MockDecisionsAndChat(BaseHTTPRequestHandler):
@@ -506,38 +507,51 @@ class LocalParityMockTests(unittest.TestCase):
                     with stats["lock"]:
                         stats["decisions_calls"] += 1
                     prof = body["input"][0]["content"][1]["text"]
-                    strong = "Google" in prof
-                    probs = (
-                        [{"value": "1", "probability": 0.0}, {"value": "2", "probability": 0.0},
-                         {"value": "3", "probability": 0.1}, {"value": "4", "probability": 0.4},
-                         {"value": "5", "probability": 0.5}]
-                        if strong
-                        else [{"value": "1", "probability": 0.5}, {"value": "2", "probability": 0.4},
-                              {"value": "3", "probability": 0.1}, {"value": "4", "probability": 0.0},
-                              {"value": "5", "probability": 0.0}]
-                    )
-                    answers: list[dict[str, Any]] = [
-                        {"name": "fit", "type": "choice", "choice": "5" if strong else "1", "probabilities": probs}
-                    ]
-                    for q in body.get("questions", [])[1:]:
-                        answers.append({"name": q["name"], "type": "predicate", "probability": 0.92 if strong else 0.12})
+                    if "Ada" in prof:
+                        # Strongest Layer 1 ordinal (E=4.6 -> norm=0.90)
+                        probs = [
+                            {"value": "1", "probability": 0.0}, {"value": "2", "probability": 0.0},
+                            {"value": "3", "probability": 0.0}, {"value": "4", "probability": 0.4},
+                            {"value": "5", "probability": 0.6},
+                        ]
+                        choice = "5"
+                    elif "Cara" in prof:
+                        # Moderate Layer 1 ordinal (E=3.4 -> norm=0.60), still passes filter
+                        probs = [
+                            {"value": "1", "probability": 0.0}, {"value": "2", "probability": 0.1},
+                            {"value": "3", "probability": 0.4}, {"value": "4", "probability": 0.5},
+                            {"value": "5", "probability": 0.0},
+                        ]
+                        choice = "4"
+                    else:
+                        probs = [
+                            {"value": "1", "probability": 0.5}, {"value": "2", "probability": 0.4},
+                            {"value": "3", "probability": 0.1}, {"value": "4", "probability": 0.0},
+                            {"value": "5", "probability": 0.0},
+                        ]
+                        choice = "1"
                     payload = json.dumps({
-                        "answers": answers,
+                        "answers": [{"name": "fit", "type": "choice", "choice": choice, "probabilities": probs}],
                         "usage": {"input_tokens": 1800, "input_tokens_details": {"cached_tokens": 1500}},
                     }).encode()
                 else:
                     with stats["lock"]:
                         stats["chat_calls"] += 1
+                    msg = body["messages"][1]["content"]
+                    # Both Ada and Cara land in the exact same 90% (0.90) display band,
+                    # with Cara getting slightly higher raw hundredths (0.92 vs 0.89),
+                    # proving Layer 1 ordinal (Ada 0.90 > Cara 0.60) breaks ties inside the 90% band!
+                    is_ada = "Ada" in msg
                     content = {
-                        "score": 0.95,
+                        "score": 0.89 if is_ada else 0.92,
                         "verdict": "include",
                         "overall_reasoning": "Strong Google backend distributed systems background.",
                         "trait_scores": {
-                            "Backend engineer": {"score": 0.95, "reason": "Staff Backend Engineer at Google"}
+                            "Backend engineer": {"score": 0.89 if is_ada else 0.92, "reason": "Staff Backend Engineer at Google"}
                         },
                     }
                     payload = json.dumps({
-                        "id": "chatcmpl-explain",
+                        "id": "chatcmpl-rerank",
                         "object": "chat.completion",
                         "created": 0,
                         "model": body.get("model", "mock"),
@@ -558,7 +572,13 @@ class LocalParityMockTests(unittest.TestCase):
                 profiles_path = Path(td) / "profiles.jsonl"
                 profiles = [
                     {
-                        "person_id": "p_good",
+                        "person_id": "p_cara",
+                        "name": "Cara",
+                        "positions": [{"position_title": "Backend Engineer", "company_name": "Google", "is_current": True}],
+                        "education": [],
+                    },
+                    {
+                        "person_id": "p_ada",
                         "name": "Ada",
                         "positions": [{"position_title": "Staff Backend Engineer", "company_name": "Google", "is_current": True}],
                         "education": [],
@@ -572,7 +592,7 @@ class LocalParityMockTests(unittest.TestCase):
                 ]
                 profiles_path.write_text("\n".join(json.dumps(p) for p in profiles) + "\n")
                 state = {
-                    "task_id": "c1-local-test",
+                    "task_id": "opt2-local-test",
                     "query": "backend engineers at google",
                     "steps": [
                         {
@@ -584,7 +604,7 @@ class LocalParityMockTests(unittest.TestCase):
                         },
                         {
                             "id": "hydrate_people",
-                            "output": {"profile_ids": ["p_good", "p_weak"], "profiles_path": str(profiles_path)},
+                            "output": {"profile_ids": ["p_cara", "p_ada", "p_weak"], "profiles_path": str(profiles_path)},
                         },
                     ],
                 }
@@ -607,16 +627,15 @@ class LocalParityMockTests(unittest.TestCase):
                 f_out = json.loads(f_proc.stdout)
                 self.assertEqual(f_out["filter_mode"], "decisions")
                 self.assertEqual(f_out["model"], models.SEARCH_DECISIONS)
-                self.assertEqual(f_out["passed_candidate_ids"], ["p_good"])
+                self.assertEqual(set(f_out["passed_candidate_ids"]), {"p_ada", "p_cara"})
                 self.assertEqual(f_out["filtered_candidate_ids"], ["p_weak"])
+                self.assertGreater(f_out["passed_filter_scores"]["p_ada"], f_out["passed_filter_scores"]["p_cara"])
 
-                # 2. Layer 2 + Layer 3 Decisions rerank (--explain-top-k 1)
+                # 2. Layer 2 generative gpt-6-luna low rerank (single pass, shared tie-break, 5% quantization)
                 r_proc = subprocess.run(
                     [
                         sys.executable, str(RERANK_PY),
                         "--state", str(state_path),
-                        "--mode", "decisions",
-                        "--explain-top-k", "1",
                         "--api-base", url,
                         "--api-key", "fake",
                         "--write-state",
@@ -625,20 +644,57 @@ class LocalParityMockTests(unittest.TestCase):
                 )
                 self.assertEqual(r_proc.returncode, 0, r_proc.stderr)
                 r_out = json.loads(r_proc.stdout)
-                self.assertEqual(r_out["rerank_mode"], "decisions")
-                self.assertEqual(r_out["model"], models.SEARCH_DECISIONS)
-                self.assertEqual(r_out["ranked_candidate_ids"], ["p_good"])
-                self.assertEqual(stats["chat_calls"], 1)  # Explain ran ONLY on top-1!
-                # Explain token usage is reported separately under SEARCH_EXPLAIN (not mixed into Decisions count)
-                self.assertIn("explain_token_usage_estimate", r_out)
-                self.assertEqual(r_out["explain_token_usage_estimate"]["model"], models.SEARCH_EXPLAIN)
-                self.assertEqual(r_out["token_usage_estimate"]["model"], models.SEARCH_DECISIONS)
-                # Saved rerank prompt artifact must match actual Decisions prefix
+                self.assertEqual(r_out["rerank_mode"], "chat")
+                self.assertEqual(r_out["model"], models.SEARCH_RERANK)
+                self.assertEqual(r_out["reasoning_effort"], models.SEARCH_RERANK_EFFORT)
+                # Both quantized to 0.90; Layer 1 ordinal puts p_ada (#0) ahead of p_cara (#1)!
+                self.assertEqual(r_out["ranked_candidate_ids"], ["p_ada", "p_cara"])
+                self.assertEqual(stats["chat_calls"], 2)
                 saved_r_prompt = Path(r_out["artifacts"]["system_prompt"]).read_text(encoding="utf-8")
-                self.assertIn("REGULAR SEARCH EVALUATION POLICY", saved_r_prompt)
+                self.assertIn("EXPLANATION QUALITY RULES", saved_r_prompt)
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_rerank_core_tiebreak_and_score_normalization(self) -> None:
+        from packs.search.core.decisions_rerank import DEFAULT_FILTER_MAX_KEEP
+        from packs.search.core.rerank_core import (
+            build_bulk_scoring_human_prompt,
+            normalize_rerank_score,
+            sort_rerank_items,
+        )
+
+        self.assertEqual(DEFAULT_FILTER_MAX_KEEP, 800)
+        self.assertEqual(normalize_rerank_score(95.0), 0.95)
+        self.assertEqual(normalize_rerank_score(0.87), 0.87)
+        self.assertEqual(normalize_rerank_score(float("nan"), default=0.5), 0.5)
+        self.assertEqual(normalize_rerank_score(-2.0), 0.0)
+
+        msg = build_bulk_scoring_human_prompt(
+            '1. "SWE" (scope: current, type: role)',
+            "<person id='p1'/>",
+            query="software engineers in SF",
+        )
+        self.assertIn('Search query: "software engineers in SF"', msg)
+        self.assertLess(msg.index('Search query:'), msg.index("<person id='p1'/>"))
+
+        # Tie-break order: 5% quantized DESC -> Layer 1 ordinal DESC -> raw DESC -> original DESC -> person_id ASC
+        items = [
+            {"id": "p_z", "score": 0.92, "orig": 0.9},   # 0.90 band, missing L1 (-1.0)
+            {"id": "p_b", "score": 0.89, "orig": 0.2},   # 0.90 band, L1=0.80
+            {"id": "p_a", "score": 0.88, "orig": 0.1},   # 0.90 band, L1=0.80 -> loses to p_b on raw 0.89 > 0.88
+            {"id": "p_top", "score": 0.93, "orig": 0.1}, # 0.95 band -> always #1 regardless of L1!
+            {"id": "p_c", "score": 0.90, "orig": 0.5},   # 0.90 band, L1=0.95 -> #1 inside 0.90 band!
+            {"id": "p_y", "score": 0.92, "orig": 0.9},   # 0.90 band, missing L1, exact tie w/ p_z -> p_y < p_z ASC!
+        ]
+        ordered = sort_rerank_items(
+            items,
+            get_final_score=lambda x: x["score"],
+            get_person_id=lambda x: x["id"],
+            get_original_score=lambda x: x["orig"],
+            layer1_scores={"p_b": 0.80, "p_a": 0.80, "p_c": 0.95},
+        )
+        self.assertEqual([x["id"] for x in ordered], ["p_top", "p_c", "p_b", "p_a", "p_y", "p_z"])
 
 
 if __name__ == "__main__":

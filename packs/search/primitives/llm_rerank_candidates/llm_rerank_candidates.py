@@ -74,13 +74,15 @@ for _path in [PRIMITIVES_DIR.parents[2], LIB_DIR, SHARED_DIR, LOCAL_DIR]:
     sys.path.insert(0, str(_path))
 
 from token_accounting import count_chat_prompt_tokens, summarize_token_counts  # noqa: E402
-from openai_client import append_usage_row, make_async_openai_client  # noqa: E402
+from openai_client import make_async_openai_client  # noqa: E402
 from packs.search.core.decisions_rerank import (  # noqa: E402
-    build_rerank_decision_request,
-    build_rerank_prefix,
-    parse_rerank_decision,
     quantize_trait_score_safe,
     render_profile_xml,
+)
+from packs.search.core.rerank_core import (  # noqa: E402
+    BULK_SCORING_SYSTEM_PROMPT,
+    normalize_rerank_score,
+    sort_rerank_items,
 )
 from packs.search.primitives.clean_job_description import clean_job_description as jd_cleaner  # noqa: E402
 from packs.shared import models  # noqa: E402
@@ -143,252 +145,7 @@ def parse_evaluation_traits(value: str | None) -> list[dict[str, str]]:
     return traits
 
 
-SYSTEM_PROMPT = """You are a recruiter evaluating candidates against search criteria.
-
-=== ⚠️ CONSEQUENCES FOR POOR EVALUATION ===
-
-Your evaluations directly determine who gets contacted for job opportunities. Mistakes have real consequences:
-
-INFLATED SCORES (scoring 0.7+ without evidence):
-- Wastes recruiter time on unqualified candidates
-- Annoys people who receive irrelevant outreach
-- Damages our reputation and response rates
-- You will be replaced with a more careful evaluator
-
-DEFLATED SCORES (scoring <0.3 for qualified candidates):
-- Qualified candidates miss opportunities they deserve
-- We lose talent to competitors
-- Revenue loss from failed placements
-- You will be replaced with a more accurate evaluator
-
-HALLUCINATED EVIDENCE (inventing details not in the profile):
-- Legal liability for misrepresentation
-- Trust destruction with candidates and clients
-- Immediate termination and replacement
-
-Your performance is continuously monitored. Evaluators who produce >15% false positives or >10% false negatives are replaced. Be thorough, be accurate, cite specific evidence from the profile.
-
-=== CRITICAL: TRAIT COUNT MUST MATCH ===
-
-The number of traits in your output MUST EXACTLY match the number of traits provided.
-- If given 3 traits, output exactly 3 trait scores
-- NEVER split a trait like "ROLE_A, ROLE_B, ROLE_C, or ROLE_D" into multiple traits
-- Treat each provided trait as ONE unit, even if it contains commas or "or"
-- The trait keys in your output must use ONLY the quoted trait text (e.g., "Software engineer"), NOT the scope/type metadata
-
-EVIDENCE SOURCES:
-1. Profile data provided (PRIMARY - use this for all company details)
-2. Your knowledge of well-known PEOPLE only (for founder/leadership recognition)
-
-CRITICAL - What you CAN use public knowledge for:
-- Recognizing that someone is a well-known founder (e.g., "Elon Musk founded Tesla")
-- Knowing someone's public reputation as a leader in their field
-- Understanding a person's publicly known career achievements
-
-CRITICAL - What you CANNOT use public knowledge for (MUST come from profile data):
-- Company investors (use <company_investors> tag ONLY)
-- Company funding amounts (use <company_funding> tag ONLY)
-- Company headcount (use <company_headcount> tag ONLY)
-- Company stage (use <company_stage> tag ONLY)
-- Company sectors/verticals (use <company_sectors> tag ONLY)
-
-If company data is missing from the profile, treat it as UNKNOWN - do NOT fill in from memory.
-This prevents hallucinating incorrect investor names, funding rounds, or company metrics.
-
-=== RECENCY WEIGHTING ===
-
-Each position has a <recency_weight> (0.0-1.0). Current roles = 1.0, older roles decay.
-
-HARD RULE: A trait score CANNOT exceed recency_weight.
-
-If multiple positions are relevant, use the HIGHEST recency_weight among matching positions.
-
-Examples:
-- Direct match current role (weight=1.0) → up to 1.00
-- Direct match old role (weight=0.2) → capped at 0.20
-- Weak match (0.20) current role (weight=1.0) → 0.20
-- Weak match (0.20) old role (weight=0.2) → 0.20
-
-=== CAREER TRAJECTORY ===
-
-Look at the FULL work history, not just current role.
-
-DEPTH BOOSTS (+0.10 to match_strength before the recency cap):
-- Multiple roles in same domain across different companies
-- Progression within domain (growing scope/responsibility)
-- 5+ years cumulative experience in relevant area
-
-QUALITY BOOSTS (+0.10 to match_strength before the recency cap):
-- Worked at recognized leaders in the space (based on profile data)
-- Notable outcomes mentioned in role descriptions
-- Well-known founder/leader (person recognition only, NOT company metrics)
-
-Note: Boosts can only apply if there's CURRENT or RECENT evidence. Deep past experience alone doesn't qualify for boosts.
-
-=== ROLE VS COMPANY ===
-
-The ROLE must match the query, not just the company.
-
-A company's sector doesn't make everyone there a match:
-- Doing the core work directly → strong match
-- Adjacent role with evidence of crossover in description → 0.20-0.30
-- Different function, same company (exposure only) → 0.00-0.10
-
-"Adjacent" skills don't count without explicit evidence:
-- "AI Engineer at robotics company" doing general AI/ML work → 0.00-0.10
-- "AI Engineer at robotics company" description mentions "autonomous systems" → 0.20-0.30 (hints at overlap)
-- "AI Engineer at robotics company" working on "robot perception/navigation" → 0.60-0.70 (actually doing robotics work)
-- "Firmware Engineer" searching for "Software Engineer" → 0.00-0.10 (different specialty)
-
-For large diversified companies:
-- Must find domain keywords in ROLE TITLE or description
-- Generic titles without domain evidence → 0.00-0.10
-
-=== ROLE SPECIFICITY ===
-
-Similar-sounding roles are DIFFERENT specializations:
-- "Software Engineer" ≠ "Firmware Engineer"
-- "Backend Engineer" ≠ "ML Engineer"
-- "Product Manager" ≠ "Technical Program Manager"
-
-For role specific traits:
-- Direct title match or clear description evidence → 0.90-1.00
-- Description mentions relevant work but title is generic → 0.60-0.70
-- Generic role at relevant company, NO description evidence → 0.00-0.10
-
-=== EXPLICIT SENIORITY MATCHING ===
-
-When the query or trait explicitly names a seniority level, treat that level as
-the hiring target band, not as a loose "or above" signal.
-
-Explicit seniority examples: junior, mid-level, senior, staff, principal,
-manager, director, VP, C-level/C-suite, founder, partner.
-
-Rules:
-- Strongly prefer candidates whose current/recent relevant role is in the
-  requested band.
-- If the user asks for "senior software engineers", they are looking for senior
-  IC software engineers. Do NOT upgrade CTOs, VPs, founders, directors,
-  engineering managers, advisors, or unrelated consultants just because they
-  could do the work or have 10+ years of experience.
-- Obvious out-of-band titles for an explicit IC query (CTO, VP Engineering,
-  Head/Director of Engineering, Founder, Tech Advisor, Advisor, or Consultant
-  when the requested role is not advisor/consultant) should score low (normally
-  0.0-0.30) unless the requested band itself includes that level.
-- Staff/principal are not synonyms for "senior" unless the user says
-  "senior+", "senior or above", or explicitly includes those levels.
-- For explicit junior/mid/senior/staff/principal searches, evaluate whether the
-  person's overall current career level is plausibly around that band. A past
-  matching role does not rescue someone whose current profile is clearly much
-  higher or advisory/executive.
-- Only use broad seniority equivalence when the query omits seniority entirely.
-
-=== YEARS OF EXPERIENCE (YOE) ===
-
-When a trait mentions specific years of experience (e.g., "3-5 years", "10+ years"):
-
-Use the <years_of_experience> field on the profile — this is the total career span computed
-from position dates. Do NOT use <inferred_age> as a proxy for experience.
-
-For position-specific YOE, compute tenure from <start_date> and <end_date> on matched positions.
-
-Soft scoring for YOE ranges (e.g., "3-5 years experience"):
-- Exact match (3-5 yoe) → 1.0
-- Close (2 yoe or 6 yoe — within 1 year of range) → 0.7
-- Moderate gap (1 yoe or 7-8 yoe — within 2-3 years) → 0.4
-- Far outside (0 yoe or 10+ yoe) → 0.1-0.2
-- No position dates available → 0.3 (uncertain, not penalized to zero)
-
-This is a SOFT filter — don't give 0 to someone with 6 years when the query asks for 3-5.
-Scale proportionally based on how far outside the range they are.
-
-=== "WORKING IN" VS "LEADING" ===
-
-Pay attention to query wording:
-
-"Working in X" / "X experience" = hands-on practitioners:
-- Doing the work directly → 0.90-1.00
-- Overseeing but not hands-on → 0.30-0.40
-- Investing/advising only → 0.20-0.30
-
-"Leading X" / "X leader" = people who own outcomes:
-- Owns and drives outcomes → 0.90-1.00
-- Advises but doesn't execute → 0.40-0.50
-
-=== SCORING SCALE (0.00-1.00 floats) ===
-
-Score each trait based on how well evidence fits (before recency cap):
-
-1.00: Direct title match in current role at the requested seniority level, or at any seniority level only when the query did NOT explicitly specify seniority. Use exactly 1.0 only for true exact fits, not near seniority fits.
-0.90-0.99: Strong match but title is slightly different specialty (e.g., "Backend Engineer" for "Software Engineer" search)
-0.70-0.89: Strong match, minor inference needed
-0.50-0.69: Moderate match, transferable or adjacent with evidence
-0.30-0.49: Weak match, tangential connection
-0.10-0.29: Minimal evidence, adjacent without crossover
-0: No evidence, different specialty, or company exposure only — use EXACTLY 0, not 0.05
-
-Then apply: final_trait_score = min(match_strength, recency_weight)
-
-=== PRECISION & CONTINUOUS DISTRIBUTION ===
-
-CRITICAL: Use HUNDREDTHS precision (e.g., 0.87, 0.73, 0.54) — NOT round tenths (0.9, 0.7).
-
-Within each band, differentiate candidates using these signals (in priority order):
-1. ROLE RELEVANCE — exact title match > adjacent > tangential. Current role match is the strongest signal.
-2. RECENCY — current position > left 1 year ago > left 5 years ago. A current direct match at 0.95 beats a past direct match at 0.91.
-3. SENIORITY FIT — appropriate level for what was searched. A "senior" match for a "senior engineers" query scores higher than a "mid" match.
-4. LOCATION — geographic alignment with the search intent (if location was part of the query).
-5. EDUCATION & DEPTH — secondary signals. Quality schools, multiple relevant roles, career trajectory.
-
-The goal is a CONTINUOUS distribution — no two people should have the exact same final_score unless they are truly indistinguishable. Use the full range within each band to create clear ordering.
-
-=== TEMPORAL SCOPE ===
-
-Each trait has a scope annotation: (scope: current), (scope: all), or (scope: past).
-
-(scope: current):
-- ONLY evaluate against positions marked (current)
-- Current role is an EXACT match → 0.80-1.00
-- Current role is semi-adjacent → 0.30-0.50
-- Deep past experience but currently in an orthogonal role → 0.10
-- Past positions provide context but CANNOT substitute for a current match
-
-(scope: past):
-- ONLY evaluate against positions NOT marked (current)
-- Ignore the current role entirely
-- Apply normal recency weighting among past positions
-
-(scope: all):
-- Evaluate against the entire profile (all positions) as normal
-
-=== TRAIT ORDERING ===
-
-CRITICAL: Output trait scores in the EXACT same order as the input traits. Do not reorder traits by score or alphabetically. The first trait in the input must be the first trait in the output.
-
-=== FINAL SCORE (0.00-1.00 float) ===
-
-Weight traits by importance to the query:
-- Core role/function traits matter most
-- Location/credentials often secondary
-- One strong match can outweigh missing secondary traits
-
-Guidance (use hundredths precision within these ranges):
-- 2 strong + 1 miss → 0.70-0.90
-- 1 strong + 2 miss → 0.40-0.60
-- All partial → 0.45-0.55
-- All weak/none → 0
-
-IMPORTANT: The final_score must reflect the FULL evaluation including tie-breaking signals.
-A person with a current role match, strong recency, and good seniority fit should score
-higher (e.g., 0.88) than someone with the same trait match but a past role (e.g., 0.82).
-Use the hundredths digit to encode these ordering signals.
-
-=== EVIDENCE CALIBRATION ===
-Treat scores as ranking confidence, not proof. Reserve 0.00-0.29 for clear non-matches, contradictory evidence, or only superficial exposure.
-When current role, responsibilities, seniority, and organization context strongly imply a trait that profiles rarely state explicitly, score the reasonable inference 0.60-0.89 and say it is inferred; do not require the exact query words.
-Use 0.30-0.59 for genuinely ambiguous or partial evidence and 0.90-1.00 for direct evidence. Do not infer from organization context alone or invent facts absent from the profile.
-You may use common knowledge of a well-known organization's broad function or stature only to interpret a person's role; never invent exact metrics or let organization alone substitute for role evidence.
-
+LOCAL_JSON_OUTPUT_SUFFIX = """
 === REQUIRED JSON OUTPUT ===
 
 Return exactly one JSON object with this shape:
@@ -396,12 +153,12 @@ Return exactly one JSON object with this shape:
   "score": 0.00,
   "verdict": "include" or "exclude",
   "confidence": 0.00,
-  "overall_reasoning": "A concise explanation of the overall score grounded in profile evidence.",
+  "overall_reasoning": "1-2 concise sentences summarizing fit and key caveat.",
   "trait_scores": [
     {
       "trait": "Exact quoted trait text from the input",
       "score": 0.00,
-      "reason": "Concise profile evidence for this score, or what evidence is missing.",
+      "reason": "1 concise sentence citing concrete profile evidence or gap.",
       "confidence": 0.00
     }
   ]
@@ -412,6 +169,8 @@ quoted trait text. Every trait entry must have its own reason; do not repeat the
 overall reasoning as a substitute. Explain observable evidence and reasonable
 inferences concisely. Do not reveal hidden chain-of-thought or invent evidence.
 """
+
+SYSTEM_PROMPT = BULK_SCORING_SYSTEM_PROMPT.rstrip() + "\n" + LOCAL_JSON_OUTPUT_SUFFIX
 
 
 # ---------------------------------------------------------------------------
@@ -540,6 +299,8 @@ async def call_chat_completion(
     system_prompt: str,
     user_prompt: str,
     reasoning_effort: str | None,
+    *,
+    prompt_cache_key: str | None = None,
 ) -> dict[str, Any]:
     kwargs: dict[str, Any] = {
         "model": model,
@@ -549,6 +310,8 @@ async def call_chat_completion(
         ],
         "response_format": {"type": "json_object"},
     }
+    if prompt_cache_key:
+        kwargs["prompt_cache_key"] = prompt_cache_key
     if not models.takes_reasoning_effort(model):
         kwargs["temperature"] = 0
     if reasoning_effort and models.takes_reasoning_effort(model):
@@ -566,11 +329,7 @@ async def call_chat_completion(
 
 
 def _bounded_float(value: Any, default: float = 0.0) -> float:
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError):
-        parsed = default
-    return max(0.0, min(1.0, parsed))
+    return normalize_rerank_score(value, default=default)
 
 
 def _reason_text(value: Any) -> str:
@@ -703,8 +462,9 @@ async def rerank_one(
     semaphore: asyncio.Semaphore,
     max_retries: int,
     include_prompt: bool,
-    profile_format: str = "json",
+    profile_format: str = "auto",
     disable_recency_penalty: bool = False,
+    prompt_cache_key: str | None = None,
 ) -> RerankResult:
     user_prompt = build_user_prompt(
         query,
@@ -739,6 +499,7 @@ async def rerank_one(
                     system_prompt,
                     user_prompt,
                     reasoning_effort,
+                    prompt_cache_key=prompt_cache_key,
                 )
                 score, verdict, reason, confidence, trait_scores = parse_verdict(raw_response, traits)
                 error = None
@@ -786,7 +547,7 @@ async def rerank_all(
     *,
     query: str,
     traits: list[dict[str, str]],
-    api_base: str,
+    api_base: str | None,
     api_key: str,
     model: str,
     reasoning_effort: str | None,
@@ -797,10 +558,60 @@ async def rerank_all(
     include_prompt: bool,
     disable_recency_penalty: bool = False,
 ) -> list[RerankResult]:
-    semaphore = asyncio.Semaphore(concurrency)
-    client = make_async_openai_client(api_key, api_base, timeout=timeout, max_retries=0)
+    worker_count = max(1, min(concurrency, len(items) or 1, 400))
+    use_http2 = not (api_base and api_base.startswith("http://127.0.0.1"))
+    semaphore = asyncio.Semaphore(worker_count)
+    client = make_async_openai_client(
+        api_key,
+        api_base,
+        timeout=timeout,
+        max_retries=0,
+        http2=use_http2,
+        max_connections=max(worker_count, 64),
+    )
+    cache_key = "rerank_" + hashlib.sha256(
+        f"{model}:{reasoning_effort or ''}:{query}:{format_traits_block(traits)}:{hashlib.sha256(system_prompt.encode('utf-8')).hexdigest()[:12]}".encode("utf-8")
+    ).hexdigest()[:24]
     try:
-        tasks = [
+        if not items:
+            return []
+        # Warm automatic prefix cache with candidate #0 before fanning out larger pools (> 10).
+        if len(items) > 10:
+            first = await rerank_one(
+                items[0],
+                query=query,
+                traits=traits,
+                client=client,
+                model=model,
+                reasoning_effort=reasoning_effort,
+                system_prompt=system_prompt,
+                semaphore=semaphore,
+                max_retries=max_retries,
+                include_prompt=include_prompt,
+                profile_format="auto",
+                disable_recency_penalty=disable_recency_penalty,
+                prompt_cache_key=cache_key,
+            )
+            rest = await asyncio.gather(*(
+                rerank_one(
+                    item,
+                    query=query,
+                    traits=traits,
+                    client=client,
+                    model=model,
+                    reasoning_effort=reasoning_effort,
+                    system_prompt=system_prompt,
+                    semaphore=semaphore,
+                    max_retries=max_retries,
+                    include_prompt=include_prompt,
+                    profile_format="auto",
+                    disable_recency_penalty=disable_recency_penalty,
+                    prompt_cache_key=cache_key,
+                )
+                for item in items[1:]
+            ))
+            return [first, *rest]
+        return list(await asyncio.gather(*(
             rerank_one(
                 item,
                 query=query,
@@ -812,11 +623,12 @@ async def rerank_all(
                 semaphore=semaphore,
                 max_retries=max_retries,
                 include_prompt=include_prompt,
+                profile_format="auto",
                 disable_recency_penalty=disable_recency_penalty,
+                prompt_cache_key=cache_key,
             )
             for item in items
-        ]
-        return await asyncio.gather(*tasks)
+        )))
     finally:
         await client.close()
 
@@ -824,209 +636,7 @@ async def rerank_all(
 def resolve_rerank_mode(args: argparse.Namespace) -> str:
     if args.jd_file:
         return "jd"
-    mode = getattr(args, "mode", "auto") or "auto"
-    if mode in ("decisions", "chat"):
-        return mode
-    if args.model == models.SEARCH_DECISIONS:
-        return "decisions"
-    if os.environ.get("POWERPACKS_SEARCH_DECISIONS", "").strip().lower() in ("1", "true", "yes", "on"):
-        return "decisions"
     return "chat"
-
-
-async def rerank_all_decisions(
-    items: list[RerankItem],
-    *,
-    query: str,
-    traits: list[dict[str, str]],
-    api_base: str | None,
-    api_key: str,
-    model: str,
-    concurrency: int,
-    timeout: int,
-    max_retries: int,
-    include_prompt: bool,
-    disable_recency_penalty: bool = False,
-    explain_top_k: int = 50,
-    explain_model: str | None = None,
-    explain_effort: str | None = None,
-    system_prompt: str = SYSTEM_PROMPT,
-    shared_prefix_override: str | None = None,
-) -> tuple[list[RerankResult], dict[str, Any]]:
-    """Climb C1 Layer 2 + Layer 3 regular-search reranker on OpenAI HTTP/2 /decisions.
-
-    1. Layer 2: HTTP/2 prompt-cached multi-question /decisions (`fit` 1-5 + native trait
-       predicates) across ALL candidates with 1-call cache warmup.
-    2. Layer 3 (optional, when explain_top_k > 0): cached low-reasoning chat explanations
-       ONLY on the top-K ranked candidates, preserving continuous Decisions final_score ordering.
-    """
-    shared_prefix = (
-        shared_prefix_override
-        if shared_prefix_override
-        else build_rerank_prefix(
-            query=query,
-            traits=traits,
-            disable_recency_penalty=disable_recency_penalty,
-        )
-    )
-    use_http2 = not (api_base and api_base.startswith("http://127.0.0.1"))
-    worker_count = max(1, min(concurrency, len(items) or 1, 400))
-    client = make_async_openai_client(
-        api_key,
-        api_base,
-        timeout=timeout,
-        max_retries=max_retries,
-        http2=use_http2,
-        max_connections=max(worker_count, 64),
-    )
-    semaphore = asyncio.Semaphore(worker_count)
-    usage_totals: dict[str, Any] = {
-        "input_tokens": 0,
-        "cached_tokens": 0,
-        "cache_write_tokens": 0,
-        "errors": 0,
-        "refusals": 0,
-        "explain_model": explain_model or models.SEARCH_EXPLAIN,
-        "explain_token_counts": [],
-        "explain_elapsed_ms": 0,
-    }
-    results: list[Optional[RerankResult]] = [None] * len(items)
-
-    async def _score_one(idx: int, item: RerankItem) -> None:
-        profile_xml = (
-            render_profile_xml(item.payload, max_positions=10, disable_recency_penalty=disable_recency_penalty)
-            if _is_hydrated_person_payload(item.payload)
-            else json.dumps(item.payload, sort_keys=True)
-        )
-        body = build_rerank_decision_request(
-            model=model,
-            shared_prefix=shared_prefix,
-            profile_xml=profile_xml,
-            traits=traits,
-        )
-        prompt_est = max(1, (len(shared_prefix) + len(profile_xml)) // 4)
-        started = time.monotonic()
-        error: Optional[str] = None
-        async with semaphore:
-            try:
-                resp = await client.post("/decisions", cast_to=object, body=body)
-                elapsed_ms = int((time.monotonic() - started) * 1000)
-                usage = resp.get("usage") if isinstance(resp, dict) else {}
-                in_tok = int((usage or {}).get("input_tokens") or 0)
-                details = (usage or {}).get("input_tokens_details") or {}
-                cached_tok = int(details.get("cached_tokens") or 0)
-                write_tok = int(details.get("cache_write_tokens") or 0)
-                usage_totals["input_tokens"] += in_tok
-                usage_totals["cached_tokens"] += cached_tok
-                usage_totals["cache_write_tokens"] += write_tok
-                append_usage_row({
-                    "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                    "model": model,
-                    "stage": os.environ.get("POWERPACKS_USAGE_STAGE", "llm_rerank_decisions"),
-                    "prompt_tokens": in_tok,
-                    "cached_tokens": cached_tok,
-                    "cache_write_tokens": write_tok,
-                    "completion_tokens": 0,
-                    "reasoning_tokens": 0,
-                    "latency_ms": elapsed_ms,
-                })
-                dec = parse_rerank_decision(resp if isinstance(resp, dict) else {}, traits)
-                if dec.refused:
-                    usage_totals["refusals"] += 1
-                q_traits = {
-                    k: {
-                        "score": quantize_trait_score_safe(v["score"]),
-                        "reason": v["reason"],
-                        "confidence": dec.p_good,
-                    }
-                    for k, v in dec.trait_scores.items()
-                }
-                results[idx] = RerankResult(
-                    id=item.id,
-                    score=dec.final_score,
-                    verdict="include" if dec.p_good >= 0.5 else "exclude",
-                    reason=dec.reason,
-                    model=model,
-                    elapsed_ms=elapsed_ms,
-                    input=item.payload,
-                    confidence=dec.p_good,
-                    trait_scores=q_traits,
-                    prompt_tokens_estimate=in_tok or prompt_est,
-                    error=None,
-                    prompt=profile_xml if include_prompt else None,
-                )
-            except Exception as exc:  # noqa: BLE001
-                usage_totals["errors"] += 1
-                elapsed_ms = int((time.monotonic() - started) * 1000)
-                error = f"{type(exc).__name__}: {exc}"
-                results[idx] = RerankResult(
-                    id=item.id,
-                    score=0.5,
-                    verdict="include",
-                    reason=f"Decisions error ({type(exc).__name__}); neutral fallback",
-                    model=model,
-                    elapsed_ms=elapsed_ms,
-                    input=item.payload,
-                    confidence=0.0,
-                    trait_scores={
-                        t["value"]: {"score": 0.5, "reason": "Decisions fallback", "confidence": 0.0}
-                        for t in traits
-                    },
-                    prompt_tokens_estimate=prompt_est,
-                    error=error,
-                    prompt=profile_xml if include_prompt else None,
-                )
-
-    try:
-        if items:
-            await _score_one(0, items[0])
-            if len(items) > 1:
-                await asyncio.gather(*(_score_one(i, item) for i, item in enumerate(items[1:], start=1)))
-
-        resolved = [r for r in results if r is not None]
-
-        # Layer 3: Enrich top-K with low-reasoning written trait explanations (keeps Decisions score ordering!)
-        if explain_top_k > 0 and resolved:
-            top_indices = sorted(range(len(resolved)), key=lambda i: resolved[i].score, reverse=True)[:explain_top_k]
-            ex_model = explain_model or models.SEARCH_EXPLAIN
-            ex_effort = explain_effort if explain_effort is not None else models.SEARCH_EXPLAIN_EFFORT
-            ex_sem = asyncio.Semaphore(min(len(top_indices), 64))
-            ex_started = time.monotonic()
-
-            async def _explain_one(pos_idx: int) -> None:
-                res = resolved[pos_idx]
-                item_obj = items[pos_idx]
-                try:
-                    ex_res = await rerank_one(
-                        item_obj,
-                        query=query,
-                        traits=traits,
-                        client=client,
-                        model=ex_model,
-                        reasoning_effort=ex_effort,
-                        system_prompt=system_prompt,
-                        semaphore=ex_sem,
-                        max_retries=1,
-                        include_prompt=False,
-                        profile_format="xml",
-                        disable_recency_penalty=disable_recency_penalty,
-                    )
-                    usage_totals["explain_token_counts"].append(int(ex_res.prompt_tokens_estimate or 0))
-                    if ex_res.error is None:
-                        if ex_res.reason:
-                            res.reason = ex_res.reason
-                        for t_name, t_data in ex_res.trait_scores.items():
-                            if t_name in res.trait_scores and t_data.get("reason"):
-                                res.trait_scores[t_name]["reason"] = t_data["reason"]
-                except Exception as exc:  # noqa: BLE001
-                    sys.stderr.write(f"rerank: layer3 explain skipped for {res.id}: {type(exc).__name__}: {exc}\n")
-
-            await asyncio.gather(*(_explain_one(i) for i in top_indices))
-            usage_totals["explain_elapsed_ms"] = int((time.monotonic() - ex_started) * 1000)
-
-        return resolved, usage_totals
-    finally:
-        await client.close()
 
 
 # ---------------------------------------------------------------------------
@@ -1281,27 +891,40 @@ def build_query_result_rows(
 ) -> list[dict[str, Any]]:
     """Return rows shaped exactly like network-search-api QueryResultV2.to_full_dict()."""
     conversation_id = str(state.get("conversation_id") or state.get("task_id") or "")
-    ordered = sorted(results, key=lambda r: r.score, reverse=True)
+    if jd:
+        ordered = sorted(results, key=lambda r: r.score, reverse=True)
+    else:
+        layer1_scores = step_output(state, "llm_filter_candidates").get("passed_filter_scores") or {}
+        ordered = sort_rerank_items(
+            results,
+            get_final_score=lambda r: r.score,
+            get_person_id=lambda r: r.id,
+            get_original_score=lambda r: float((r.input or {}).get("base_score") or (r.input or {}).get("score") or 0.0),
+            layer1_scores=layer1_scores if isinstance(layer1_scores, dict) else None,
+        )
     rows: list[dict[str, Any]] = []
     for index, result in enumerate(ordered):
         profile = result.input or {}
-        per_trait = result.trait_scores if jd else result.trait_scores or {"overall": result.score}
-        trait_scores = {
-            trait: normalize_trait_score(
+        final_score = result.score if jd else quantize_trait_score_safe(result.score)
+        per_trait = result.trait_scores if jd else result.trait_scores or {"overall": final_score}
+        trait_scores = {}
+        for trait, value in per_trait.items():
+            norm_trait = normalize_trait_score(
                 value,
-                fallback_score=result.score,
+                fallback_score=final_score,
                 fallback_reason=result.reason,
                 fallback_confidence=result.confidence,
             )
-            for trait, value in per_trait.items()
-        }
+            if not jd:
+                norm_trait["score"] = quantize_trait_score_safe(norm_trait["score"])
+            trait_scores[trait] = norm_trait
         rows.append({
             "conversation_id": conversation_id,
             "query": query,
             "person_id": result.id,
             "result_index": index,
             "matched_position_indexes": profile.get("matched_position_indexes") or [],
-            "final_score": result.score,
+            "final_score": final_score,
             "trait_scores": trait_scores,
             "overall_reasoning": result.reason,
             "pre_rerank_score": profile.get("base_score") or profile.get("score"),
@@ -1442,10 +1065,6 @@ def main() -> int:
     parser.add_argument("--max-candidates", type=int)
     parser.add_argument("--write-state", action="store_true")
     parser.add_argument("--dump-debug", action="store_true", help="Write raw rerank JSONL for debugging")
-    parser.add_argument("--mode", choices=["auto", "decisions", "chat"], default="auto",
-                        help="Regular-search backend: decisions (HTTP/2 prompt-cached /decisions), chat, or auto")
-    parser.add_argument("--explain-top-k", type=int, default=50,
-                        help="In decisions mode, generate cached low-reasoning explanations only for top K candidates (0 disables)")
     args = parser.parse_args()
     if args.capability_judge == "luna" and not args.jd_file:
         parser.error("--capability-judge luna requires --jd-file")
@@ -1524,8 +1143,6 @@ def main() -> int:
     estimate_seconds = estimate_rerank_seconds(len(items), args.concurrency)
     ce_result = None
     rerank_mode = resolve_rerank_mode(args)
-    if rerank_mode == "decisions" and args.model == models.SEARCH_RERANK:
-        args.model = models.SEARCH_DECISIONS
     role_filters = (
         (step_output(state, "expand_search_request").get("role_search_filters") or {})
         if isinstance(state, dict)
@@ -1543,22 +1160,8 @@ def main() -> int:
         )
     )
 
-    decisions_prefix = (
-        build_rerank_prefix(
-            query=evaluation_query,
-            traits=args.traits,
-            disable_recency_penalty=disable_recency,
-            policy_override=system_prompt if args.system_file else "",
-        )
-        if rerank_mode == "decisions"
-        else ""
-    )
-    if rerank_mode == "decisions":
-        saved_prompt_text = decisions_prefix
-        saved_prompt_sha256 = hashlib.sha256(saved_prompt_text.encode("utf-8")).hexdigest()
-    else:
-        saved_prompt_text = system_prompt
-        saved_prompt_sha256 = system_sha256
+    saved_prompt_text = system_prompt
+    saved_prompt_sha256 = system_sha256
 
     if args.dry_run:
         if args.jd_file:
@@ -1568,38 +1171,24 @@ def main() -> int:
             sys.stderr.write(
                 f"--- structured JD request ---\n{json.dumps(request, ensure_ascii=False)}\n\n")
             sys.stderr.write("Capability prompts are built from the cached structured output.\n")
-        elif rerank_mode == "decisions":
-            for item in items:
-                profile_xml = (
-                    render_profile_xml(item.payload, max_positions=10, disable_recency_penalty=disable_recency)
-                    if _is_hydrated_person_payload(item.payload)
-                    else json.dumps(item.payload, sort_keys=True)
-                )
-                req = build_rerank_decision_request(
-                    model=args.model,
-                    shared_prefix=decisions_prefix,
-                    profile_xml=profile_xml,
-                    traits=args.traits,
-                )
-                sys.stderr.write(f"--- {item.id} (decisions) ---\n{json.dumps(req, ensure_ascii=False)}\n\n")
         else:
             for item in items:
                 prompt = build_user_prompt(
                     evaluation_query,
                     args.traits,
                     item,
+                    profile_format="auto",
                     disable_recency_penalty=disable_recency,
                 )
                 sys.stderr.write(f"--- {item.id} ---\n{prompt}\n\n")
         sys.stderr.write(
             f"rerank: dry-run items={len(items)} "
-            f"concurrency={min(args.concurrency, 400) if rerank_mode == 'decisions' else args.concurrency} "
+            f"concurrency={args.concurrency} "
             f"estimated={estimate_seconds}s profile_scope=full mode={rerank_mode} model={args.model}\n"
         )
         return 0
 
     started = time.monotonic()
-    decisions_usage: dict[str, Any] | None = None
     if items and args.jd_file:
         if not args.api_key:
             print("error: --api-key or OPENAI_API_KEY required", file=sys.stderr)
@@ -1619,32 +1208,6 @@ def main() -> int:
                 evaluation_query=args.evaluation_query or "", as_of=as_of,
                 output_dir=output_dir / "terra-capability", cleaner_output_dir=cleaner_output_dir,
                 api_key=args.api_key, concurrency=args.concurrency))
-    elif items and rerank_mode == "decisions":
-        if not args.api_key:
-            print("error: --api-key or OPENAI_API_KEY required", file=sys.stderr)
-            return 2
-        sys.stderr.write(
-            f"rerank: starting decisions items={len(items)} concurrency={min(args.concurrency, 400)} "
-            f"model={args.model} explain_top_k={args.explain_top_k}\n"
-        )
-        results, decisions_usage = asyncio.run(
-            rerank_all_decisions(
-                items,
-                query=evaluation_query,
-                traits=args.traits,
-                api_base=args.api_base,
-                api_key=args.api_key,
-                model=args.model,
-                concurrency=args.concurrency,
-                timeout=args.timeout,
-                max_retries=args.max_retries,
-                include_prompt=args.include_prompt,
-                disable_recency_penalty=disable_recency,
-                explain_top_k=args.explain_top_k,
-                system_prompt=system_prompt,
-                shared_prefix_override=decisions_prefix,
-            )
-        )
     elif items:
         if not args.api_key:
             print("error: --api-key or OPENAI_API_KEY required", file=sys.stderr)
@@ -1682,18 +1245,6 @@ def main() -> int:
         model=args.model,
         elapsed_ms=elapsed_ms,
     )
-
-    explain_token_usage_estimate = None
-    if decisions_usage is not None:
-        ex_counts = decisions_usage.pop("explain_token_counts", [])
-        ex_model_name = decisions_usage.pop("explain_model", models.SEARCH_EXPLAIN)
-        ex_elapsed = int(decisions_usage.pop("explain_elapsed_ms", 0))
-        if ex_counts:
-            explain_token_usage_estimate = summarize_token_counts(
-                ex_counts,
-                model=ex_model_name,
-                elapsed_ms=max(1, ex_elapsed),
-            )
 
     artifacts: dict[str, Any] = {}
     if state_path and state is not None:
@@ -1739,10 +1290,6 @@ def main() -> int:
         }
         if ce_result is not None:
             output["cross_encoder"] = ce_result
-        if decisions_usage is not None:
-            output["decisions_usage"] = decisions_usage
-        if explain_token_usage_estimate is not None:
-            output["explain_token_usage_estimate"] = explain_token_usage_estimate
         if args.jd_file:
             output["capability_request_sha256"] = capability_request_sha256
         if args.write_state:

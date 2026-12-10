@@ -131,6 +131,8 @@ class PlainSearchPipelineTests(unittest.TestCase):
         with duckdb.connect(str(db)) as conn:
             conn.execute("CREATE TABLE local_person_profiles(person_id VARCHAR, source_channels VARCHAR[], interaction_counts JSON, total_interactions BIGINT)")
         ids = [f"synthetic-{index}" for index in range(1434)]
+        expected_ids = ids[:800]
+        expected_count = len(expected_ids)
         profiles = [{"person_id": pid, "name": "Jordan Bravo", "education": [], "positions": [
             {"title": "Engineer", "description": "Built storage systems"}]} for pid in [*ids, "rejected"]]
         profiles_path.write_text("\n".join(map(json.dumps, profiles)) + "\n")
@@ -155,25 +157,23 @@ class PlainSearchPipelineTests(unittest.TestCase):
             saved = pipeline.read_json(ledger_path)
             rows = results_io.read_jsonl(Path(saved["artifacts"]["jsonl"]))
             if forced_rerun:
-                self.assertEqual((card.status, card.candidates), ("completed", 1434))
-                self.assertEqual([row.person_id for row in search.ponds[0].candidates], list(reversed(ids)))
+                self.assertEqual((card.status, card.candidates), ("completed", expected_count))
+                self.assertEqual([row.person_id for row in search.ponds[0].candidates], list(reversed(expected_ids)))
                 self.assertTrue(all(row["final_score"] != "" for row in rows))
                 self.assertNotIn("screened, not ranked yet", stderr.getvalue())
                 self.assertNotIn("results_io", stages)
             else:
-                self.assertEqual((card.status, card.candidates), ("running", 1434))
-                self.assertEqual([row.person_id for row in search.ponds[0].candidates], ids)
+                self.assertEqual((card.status, card.candidates), ("running", expected_count))
+                self.assertEqual([row.person_id for row in search.ponds[0].candidates], expected_ids)
                 self.assertFalse(pipeline.done(saved, "persist_search_results"))
                 self.assertTrue(all(row["final_score"] == "" for row in rows))
-                self.assertIn("1434 screened, not ranked yet", stderr.getvalue())
-            self.assertEqual([item.id for item in items], ids)
+                self.assertIn(f"{expected_count} screened, not ranked yet", stderr.getvalue())
+            self.assertEqual([item.id for item in items], expected_ids)
             if ranking_fails:
                 raise RuntimeError("Ranking unavailable")
             return [reranker.RerankResult(id=item.id, score=index / len(items), verdict="pass",
                     reason="Relevant work", model="synthetic", elapsed_ms=0, input=item.payload)
-                    for index, item in enumerate(items)], {
-                "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "errors": 0, "refusals": 0,
-            }
+                    for index, item in enumerate(items)]
 
         def child(command, **kwargs):
             stage = Path(command[1]).stem
@@ -203,7 +203,7 @@ class PlainSearchPipelineTests(unittest.TestCase):
                     new_callable=mock.AsyncMock,
                     return_value=([], scores, {"input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "errors": 0, "refusals": 0}),
                 ) as filtered, \
-                mock.patch.object(reranker, "rerank_all_decisions", side_effect=rank) as ranked, \
+                mock.patch.object(reranker, "rerank_all", side_effect=rank) as ranked, \
                 mock.patch.object(httpx.Client, "send", side_effect=AssertionError("No network")) as sync_send, \
                 mock.patch.object(httpx.AsyncClient, "send", side_effect=AssertionError("No network")) as async_send, \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
@@ -230,9 +230,9 @@ class PlainSearchPipelineTests(unittest.TestCase):
         async_send.assert_not_called()
         if ranking_fails:
             card, = model.load_catalog(catalog_root)
-            self.assertEqual((card.status, card.candidates), ("failed", 1434))
+            self.assertEqual((card.status, card.candidates), ("failed", expected_count))
             search = model.load_search(catalog_root, run_dir.name)
-            self.assertEqual([row.person_id for row in search.ponds[0].candidates], ids)
+            self.assertEqual([row.person_id for row in search.ponds[0].candidates], expected_ids)
             self.assertIn("Ranking unavailable", json.loads(stdout.getvalue())["error"])
             self.assertFalse(pipeline.done(pipeline.read_json(ledger_path), "persist_search_results"))
             return
@@ -241,8 +241,8 @@ class PlainSearchPipelineTests(unittest.TestCase):
         if not forced_rerun:
             self.assertLess(stages.index("results_io"), stages.index("llm_rerank_candidates"))
         card, = model.load_catalog(catalog_root)
-        self.assertEqual((card.status, card.candidates), ("completed", 1434))
+        self.assertEqual((card.status, card.candidates), ("completed", expected_count))
         search = model.load_search(catalog_root, run_dir.name)
-        self.assertEqual([row.person_id for row in search.ponds[0].candidates], list(reversed(ids)))
+        self.assertEqual([row.person_id for row in search.ponds[0].candidates], list(reversed(expected_ids)))
         self.assertTrue(pipeline.done(pipeline.read_json(ledger_path), "persist_search_results"))
-        self.assertIn("1434 ranked", stderr.getvalue())
+        self.assertIn(f"{expected_count} ranked", stderr.getvalue())

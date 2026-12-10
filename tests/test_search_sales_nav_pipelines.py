@@ -136,8 +136,8 @@ class SearchNetworkPipelineTests(unittest.TestCase):
         self.assertEqual(search.DEFAULT_FILTER_CONCURRENCY, args.filter_concurrency)
         self.assertEqual("gpt-5.6-luna", args.filter_model)
         self.assertEqual("none", args.filter_reasoning_effort)
-        self.assertEqual("gpt-5.6-luna", args.model)
-        self.assertEqual("medium", args.reasoning_effort)
+        self.assertEqual("gpt-6-luna", args.model)
+        self.assertEqual("low", args.reasoning_effort)
 
     def test_llm_approval_message_sets_time_expectation(self):
         src = inspect.getsource(search.run_pipeline)

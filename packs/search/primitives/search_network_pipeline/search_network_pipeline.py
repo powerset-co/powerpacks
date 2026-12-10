@@ -904,23 +904,14 @@ def latest_step(state: Path, step_id: str) -> dict[str, Any]:
     return {}
 
 
-def _c1_decisions_mode_args(args, *, is_filter: bool) -> list[str]:
-    """Select C1 Decisions mode for regular local searches while isolating Track C2 JD runs."""
+def _filter_mode_args(args) -> list[str]:
+    """Select Layer 1 Decisions screening for regular local searches while isolating Track C2 JD runs."""
     if getattr(args, "jd_file", None):
-        return ["--mode", "chat"] if is_filter else []
-    env_flag = os.environ.get("POWERPACKS_SEARCH_DECISIONS", "1").strip().lower()
-    if env_flag in ("0", "false", "no", "off"):
         return ["--mode", "chat"]
-    if is_filter:
-        if getattr(args, "filter_system_file", None):
-            return ["--mode", "chat"]
-        if getattr(args, "filter_model", models.SEARCH_FILTER) not in (models.SEARCH_FILTER, models.SEARCH_DECISIONS):
-            return ["--mode", "chat"]
-    else:
-        if getattr(args, "rerank_system_file", None):
-            return ["--mode", "chat"]
-        if getattr(args, "model", models.SEARCH_RERANK) not in (models.SEARCH_RERANK, models.SEARCH_DECISIONS):
-            return ["--mode", "chat"]
+    if getattr(args, "filter_system_file", None):
+        return ["--mode", "chat"]
+    if getattr(args, "filter_model", models.SEARCH_FILTER) not in (models.SEARCH_FILTER, models.SEARCH_DECISIONS):
+        return ["--mode", "chat"]
     return ["--mode", "decisions"]
 
 
@@ -1075,8 +1066,8 @@ def run_pipeline(args) -> dict[str, Any]:
         rerank_prompt_args += cross_encoder_child_args(args)
         llm_steps=[]
         if not _screened_by_luna(args):
-            llm_steps.append(("llm_filter_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_filter_candidates/llm_filter_candidates.py"),"--state",str(state),"--profile-scope","auto","--batch-size",str(args.filter_batch_size),"--concurrency",str(args.filter_concurrency),"--model",args.filter_model,"--reasoning-effort",args.filter_reasoning_effort,*_c1_decisions_mode_args(args,is_filter=True),*eval_args,*filter_prompt_args,"--write-state"]))
-        llm_steps.append(("llm_rerank_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_rerank_candidates/llm_rerank_candidates.py"),"--state",str(state),"--concurrency",str(args.rerank_concurrency),"--model",args.model,"--reasoning-effort",args.reasoning_effort,*_c1_decisions_mode_args(args,is_filter=False),*eval_args,*rerank_prompt_args,"--write-state"]))
+            llm_steps.append(("llm_filter_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_filter_candidates/llm_filter_candidates.py"),"--state",str(state),"--profile-scope","auto","--batch-size",str(args.filter_batch_size),"--concurrency",str(args.filter_concurrency),"--model",args.filter_model,"--reasoning-effort",args.filter_reasoning_effort,*_filter_mode_args(args),*eval_args,*filter_prompt_args,"--write-state"]))
+        llm_steps.append(("llm_rerank_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_rerank_candidates/llm_rerank_candidates.py"),"--state",str(state),"--concurrency",str(args.rerank_concurrency),"--model",args.model,"--reasoning-effort",args.reasoning_effort,*eval_args,*rerank_prompt_args,"--write-state"]))
         for step,cmd in llm_steps:
             replace_judge = judge_changed and step == "llm_rerank_candidates"
             if done(l,step) and not (args.force or getattr(args,"force_llm",False) or replace_judge):
@@ -1177,8 +1168,8 @@ def run_pipeline_local(args) -> dict[str, Any]:
         rerank_prompt_args += cross_encoder_child_args(args)
         llm_steps=[]
         if not _screened_by_luna(args):
-            llm_steps.append(("llm_filter_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_filter_candidates/llm_filter_candidates.py"),"--state",str(state),"--profile-scope","auto","--model",args.filter_model,"--reasoning-effort",args.filter_reasoning_effort,*_c1_decisions_mode_args(args,is_filter=True),*eval_args,*filter_prompt_args,"--write-state"]))
-        llm_steps.append(("llm_rerank_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_rerank_candidates/llm_rerank_candidates.py"),"--state",str(state),"--model",args.model,"--reasoning-effort",args.reasoning_effort,*_c1_decisions_mode_args(args,is_filter=False),*eval_args,*rerank_prompt_args,"--write-state"]))
+            llm_steps.append(("llm_filter_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_filter_candidates/llm_filter_candidates.py"),"--state",str(state),"--profile-scope","auto","--model",args.filter_model,"--reasoning-effort",args.filter_reasoning_effort,*_filter_mode_args(args),*eval_args,*filter_prompt_args,"--write-state"]))
+        llm_steps.append(("llm_rerank_candidates",[sys.executable,str(ROOT/"packs/search/primitives/llm_rerank_candidates/llm_rerank_candidates.py"),"--state",str(state),"--model",args.model,"--reasoning-effort",args.reasoning_effort,*eval_args,*rerank_prompt_args,"--write-state"]))
         for step,cmd in llm_steps:
             replace_judge = judge_changed and step == "llm_rerank_candidates"
             if not (done(l,step) and not (args.force or getattr(args,"force_llm",False) or replace_judge)):
@@ -1476,7 +1467,7 @@ def add_run(p):
     p.add_argument("--execute-approved",action="store_true",help="User already approved the search preview; run retrieval, hydration, LLM filter/rerank, and persistence without a second gate")
     p.add_argument("--confirm-llm",action="store_true",help="Backward-compatible alias for approving the LLM filter/rerank stage")
     p.add_argument("--model",default=models.SEARCH_RERANK)
-    p.add_argument("--reasoning-effort",default=models.SEARCH_RERANK_EFFORT,help="LLM rerank reasoning effort; default is medium")
+    p.add_argument("--reasoning-effort",default=models.SEARCH_RERANK_EFFORT,help="LLM rerank reasoning effort; default is low")
     p.add_argument("--filter-model",default=models.SEARCH_FILTER)
     p.add_argument("--filter-reasoning-effort",default=models.SEARCH_FILTER_EFFORT,help="LLM filter reasoning effort; default is none")
     p.add_argument("--filter-batch-size",type=int,default=DEFAULT_FILTER_BATCH_SIZE,help="LLM filter candidates per request; default is 2")

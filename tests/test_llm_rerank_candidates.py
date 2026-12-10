@@ -101,9 +101,12 @@ def _make_mock_handler(state: dict[str, Any]):
                 # CANDIDATE JSON section of the prompt (not query/traits)
                 # so tests can isolate per-item scoring.
                 user_prompt = body["messages"][1]["content"]
-                marker = "Candidate (JSON):"
-                idx = user_prompt.find(marker)
-                candidate_section = user_prompt[idx + len(marker) :] if idx >= 0 else ""
+                candidate_section = ""
+                for marker in ("Candidate (XML):", "Candidate (JSON):"):
+                    idx = user_prompt.find(marker)
+                    if idx >= 0:
+                        candidate_section = user_prompt[idx + len(marker) :]
+                        break
                 # Score = 0.9 if "openai" in candidate, else 0.4
                 score = 0.9 if "openai" in candidate_section.lower() else 0.4
                 verdict = "include" if score >= 0.5 else "exclude"
@@ -633,7 +636,7 @@ class DryRunTests(unittest.TestCase):
 
 
 class PromptContractTests(unittest.TestCase):
-    def test_defaults_use_luna_medium(self) -> None:
+    def test_defaults_use_gpt6_luna_low(self) -> None:
         import importlib.util
 
         spec = importlib.util.spec_from_file_location("llm_rerank_candidates_defaults", RERANK_PY)
@@ -641,8 +644,8 @@ class PromptContractTests(unittest.TestCase):
         sys.modules["llm_rerank_candidates_defaults"] = mod
         spec.loader.exec_module(mod)  # type: ignore[union-attr]
 
-        self.assertEqual(models.SEARCH_RERANK, "gpt-5.6-luna")
-        self.assertEqual(models.SEARCH_RERANK_EFFORT, "medium")
+        self.assertEqual(models.SEARCH_RERANK, "gpt-6-luna")
+        self.assertEqual(models.SEARCH_RERANK_EFFORT, "low")
 
     def test_prompt_calibrates_inference_without_domain_examples(self) -> None:
         import importlib.util
@@ -652,12 +655,14 @@ class PromptContractTests(unittest.TestCase):
         sys.modules["llm_rerank_candidates_calibration"] = mod
         spec.loader.exec_module(mod)  # type: ignore[union-attr]
 
-        calibration = mod.SYSTEM_PROMPT.split("=== EVIDENCE CALIBRATION ===", 1)[1]
-        self.assertIn("Treat scores as ranking confidence, not proof", calibration)
-        self.assertIn("reasonable inference 0.60-0.89", calibration)
-        self.assertIn("never invent exact metrics", calibration)
-        for domain_example in ("investor", "venture capital", "check size", "a16z"):
-            self.assertNotIn(domain_example, calibration.lower())
+        prompt = mod.SYSTEM_PROMPT
+        self.assertIn("Treat scores as ranking confidence", prompt)
+        self.assertIn("0.60-0.89", prompt)
+        self.assertIn("never invent or recall private metrics from memory", prompt)
+        self.assertIn("NEVER call a `(past)` role \"current\"", prompt)
+        self.assertIn("NEVER mention internal rules, scoring caps, rubrics", prompt)
+        for domain_example in ("venture capital", "check size", "a16z"):
+            self.assertNotIn(domain_example, prompt.lower())
 
     def test_prompt_penalizes_over_senior_ic_query_matches(self) -> None:
         import importlib.util
@@ -668,12 +673,12 @@ class PromptContractTests(unittest.TestCase):
         spec.loader.exec_module(mod)  # type: ignore[union-attr]
 
         prompt = mod.SYSTEM_PROMPT
-        self.assertIn("the hiring target band, not as a loose \"or above\" signal", prompt)
-        self.assertIn("Explicit seniority examples: junior, mid-level, senior, staff, principal", prompt)
-        self.assertIn("Do NOT upgrade CTOs, VPs, founders, directors", prompt)
-        self.assertIn("should score low (normally", prompt)
-        self.assertIn("Staff/principal are not synonyms for \"senior\"", prompt)
-        self.assertIn("Only use broad seniority equivalence when the query omits seniority entirely", prompt)
+        self.assertIn("treat it as the target hiring band", prompt)
+        self.assertIn("junior, mid, senior, staff, principal", prompt)
+        self.assertIn("do NOT give high scores to CTOs, VPs, Founders, Directors", prompt)
+        self.assertIn("score 0.05-0.30", prompt)
+        self.assertIn("Staff/Principal are distinct from \"Senior\"", prompt)
+        self.assertIn("When the query does NOT specify seniority", prompt)
 
     def test_prompt_requires_displayable_overall_and_per_trait_reasoning(self) -> None:
         import importlib.util
