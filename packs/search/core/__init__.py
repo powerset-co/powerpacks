@@ -82,6 +82,14 @@ from .location import (
 )
 from .prefilter import can_shortcut_base_ids, intersect_candidate_ids
 from .prior import compute_person_prior
+from .rerank_core import (
+    BULK_SCORING_HUMAN_PROMPT,
+    BULK_SCORING_SYSTEM_PROMPT,
+    build_bulk_scoring_human_prompt,
+    normalize_rerank_score,
+    rerank_tiebreak_sort_key,
+    sort_rerank_items,
+)
 from .retriever import (
     FilterOnlyOutput,
     FilterOnlyRunResult,
@@ -115,6 +123,8 @@ __all__ = [
     "AMBIGUOUS_STATE_ABBREVS",
     "ANTI_PATTERNS",
     "AUSTRALIA_STATE_ABBREV_TO_FULL",
+    "BULK_SCORING_HUMAN_PROMPT",
+    "BULK_SCORING_SYSTEM_PROMPT",
     "CANADA_PROVINCE_ABBREV_TO_FULL",
     "CANONICAL_MACRO_REGIONS",
     "COUNTRY_ALIASES",
@@ -157,6 +167,7 @@ __all__ = [
     "blend_jd_screen_and_domain",
     "blend_prior_scores",
     "bounded_jd_profile_evidence",
+    "build_bulk_scoring_human_prompt",
     "build_filter_decision_request",
     "build_filter_prefix",
     "build_jd_screen_request",
@@ -196,6 +207,7 @@ __all__ = [
     "normalize_domain_query",
     "normalize_location_fields",
     "normalize_location_raw",
+    "normalize_rerank_score",
     "normalize_role_track",
     "normalize_text",
     "normalize_trait_specs",
@@ -206,6 +218,7 @@ __all__ = [
     "quantize_trait_score_safe",
     "recent_positions",
     "render_profile_xml",
+    "rerank_tiebreak_sort_key",
     "resolve_city_alias",
     "resolve_metro_alias",
     "resolve_prior_mode",
@@ -214,6 +227,7 @@ __all__ = [
     "run_verticals",
     "should_exclude_candidate",
     "sort_company_name_candidates",
+    "sort_rerank_items",
     "truncate_company_description",
     "unambiguous_metro_areas_for_city",
 ]

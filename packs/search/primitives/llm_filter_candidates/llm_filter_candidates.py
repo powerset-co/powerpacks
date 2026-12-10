@@ -608,14 +608,14 @@ def resolve_filter_mode(args: argparse.Namespace, state: dict[str, Any] | None =
     mode = getattr(args, "mode", "auto") or "auto"
     if mode in ("decisions", "chat"):
         return mode
-    # Track C2 isolation: never auto-switch JD/capability searches or explicit custom chat prompts to C1 Decisions
+    # Track C2 isolation: never auto-switch JD/capability searches to regular-search Decisions.
     if state is not None and is_jd_state(state):
         return "chat"
-    if args.model == models.SEARCH_DECISIONS:
-        return "decisions"
-    if os.environ.get("POWERPACKS_SEARCH_DECISIONS", "").strip().lower() in ("1", "true", "yes", "on"):
-        return "decisions"
-    return "chat"
+    if getattr(args, "system_file", None):
+        return "chat"
+    if args.model not in (models.SEARCH_FILTER, models.SEARCH_DECISIONS):
+        return "chat"
+    return "decisions"
 
 
 async def score_decisions(
@@ -911,7 +911,8 @@ def cmd_filter(args: argparse.Namespace) -> None:
     passed = [pid for pid in ids if pid not in scores or scores[pid]["score"] >= effective_threshold]
     filtered = [pid for pid in ids if pid in scores and scores[pid]["score"] < effective_threshold]
 
-    # Optional Layer 1 -> Layer 2 cap (default 1,500 in Decisions mode; fail-open errors sort AFTER scored passes)
+    # Layer 1 -> Layer 2 cap (default 800 in Decisions mode; fail-open errors sort AFTER scored passes).
+    # Overflow rows get score=0.0 so they never count as "good" results downstream.
     raw_max_keep = getattr(args, "max_keep", None)
     max_keep = DEFAULT_FILTER_MAX_KEEP if (raw_max_keep is None and filter_mode == "decisions") else raw_max_keep
     if max_keep and max_keep > 0 and len(passed) > max_keep:
@@ -926,7 +927,31 @@ def cmd_filter(args: argparse.Namespace) -> None:
         )
         overflow = passed_ranked[max_keep:]
         passed = passed_ranked[:max_keep]
+        for pid in overflow:
+            prev = scores.get(pid)
+            prev_reason = (prev or {}).get("reason", "")
+            overflow_reason = (
+                f"Below Layer 1 top-{max_keep} cutoff ({prev_reason})"
+                if prev_reason
+                else f"Below Layer 1 top-{max_keep} cutoff"
+            )
+            scores[pid] = {
+                **(prev or {}),
+                "person_id": pid,
+                "score": 0.0,
+                "reason": overflow_reason[:240],
+            }
         filtered.extend(overflow)
+
+    # Persist Layer 1 continuous ordinal (norm_score) ONLY for real, non-fallback passing candidates
+    # so Layer 2 reranking can use it for zero-cost intra-5%-band tie-breaking.
+    passed_filter_scores = {
+        pid: float(scores[pid]["norm_score"])
+        for pid in passed
+        if pid in scores
+        and not bool(scores[pid].get("is_fallback"))
+        and scores[pid].get("norm_score") is not None
+    }
 
     score_rows = [scores[pid] for pid in filter_ids if pid in scores] + [scores[pid] for pid in layer0_excluded]
     filtered_rows = [scores[pid] for pid in filtered if pid in scores]
@@ -977,6 +1002,7 @@ def cmd_filter(args: argparse.Namespace) -> None:
         "filtered_count": len(filtered),
         "token_usage_estimate": token_usage_estimate,
         "passed_candidate_ids": passed,
+        "passed_filter_scores": passed_filter_scores,
         "filtered_candidate_ids": filtered,
         "filtered_results": {pid: scores[pid] for pid in filtered if pid in scores},
         "artifacts": artifacts,

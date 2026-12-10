@@ -146,9 +146,9 @@ FILTER_QUESTION: dict[str, Any] = {
 RERANK_ORDINAL_QUESTION: dict[str, Any] = FILTER_QUESTION
 
 MAX_PREDICATE_TRAITS = 12
-DEFAULT_FILTER_THRESHOLD = 0.25  # High-recall P(3|4|5) gate for Layer 1 (5k -> 1.5k)
-DEFAULT_FILTER_MAX_KEEP = 1500
-DEFAULT_BLEND_ALPHA = 0.70  # C1.3 winner: 0.70 * norm_ord + 0.30 * mean_trait
+DEFAULT_FILTER_THRESHOLD = 0.25  # High-recall P(3|4|5) gate for Layer 1 (5k -> 800)
+DEFAULT_FILTER_MAX_KEEP = 800
+DEFAULT_BLEND_ALPHA = 0.70  # Retained until network-search-api stops importing build_rerank_*
 TRAIT_SCORE_QUANTUM = 0.05
 
 
