@@ -102,7 +102,7 @@ def _make_mock_handler(state: dict[str, Any]):
                 # so tests can isolate per-item scoring.
                 user_prompt = body["messages"][1]["content"]
                 candidate_section = ""
-                for marker in ("Candidate (XML):", "Candidate (JSON):"):
+                for marker in ("People to evaluate:", "Candidate (XML):", "Candidate (JSON):"):
                     idx = user_prompt.find(marker)
                     if idx >= 0:
                         candidate_section = user_prompt[idx + len(marker) :]

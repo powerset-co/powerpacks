@@ -351,7 +351,8 @@ class LocalParityMockTests(unittest.TestCase):
             profile_format="xml",
             disable_recency_penalty=True,
         )
-        self.assertIn("Candidate (XML):", xml_recency_on)
+        self.assertIn('Search query: "backend engineers"', xml_recency_on)
+        self.assertIn("People to evaluate:", xml_recency_on)
         self.assertIn("<recency_weight>0.20</recency_weight>", xml_recency_on)
         self.assertIn("<recency_weight>1.00</recency_weight>", xml_recency_off)
 
@@ -649,9 +650,12 @@ class LocalParityMockTests(unittest.TestCase):
                 self.assertEqual(r_out["reasoning_effort"], models.SEARCH_RERANK_EFFORT)
                 # Both quantized to 0.90; Layer 1 ordinal puts p_ada (#0) ahead of p_cara (#1)!
                 self.assertEqual(r_out["ranked_candidate_ids"], ["p_ada", "p_cara"])
+                self.assertEqual(r_out["errors"], 0)
                 self.assertEqual(stats["chat_calls"], 2)
                 saved_r_prompt = Path(r_out["artifacts"]["system_prompt"]).read_text(encoding="utf-8")
                 self.assertIn("EXPLANATION QUALITY RULES", saved_r_prompt)
+                self.assertIn('"final_score"', saved_r_prompt)
+                self.assertIn('"trait_name"', saved_r_prompt)
         finally:
             server.shutdown()
             server.server_close()
@@ -665,7 +669,18 @@ class LocalParityMockTests(unittest.TestCase):
         )
 
         self.assertEqual(DEFAULT_FILTER_MAX_KEEP, 800)
+        # Scores slightly above 1.0 (e.g. unclipped 0.95 + 0.10 = 1.05) MUST clamp to 1.0, not / 100!
+        self.assertEqual(normalize_rerank_score(1.01), 1.0)
+        self.assertEqual(normalize_rerank_score(1.05), 1.0)
+        self.assertEqual(normalize_rerank_score(1.10), 1.0)
+        self.assertEqual(normalize_rerank_score(1.50), 1.0)
+        self.assertEqual(normalize_rerank_score(1.99), 1.0)
+        # Percentage-scale scores [2, 100] rescale by / 100; > 100 clamps to 1.0
+        self.assertEqual(normalize_rerank_score(5.0), 0.05)
+        self.assertEqual(normalize_rerank_score(85.0), 0.85)
         self.assertEqual(normalize_rerank_score(95.0), 0.95)
+        self.assertEqual(normalize_rerank_score(100.0), 1.0)
+        self.assertEqual(normalize_rerank_score(101.0), 1.0)
         self.assertEqual(normalize_rerank_score(0.87), 0.87)
         self.assertEqual(normalize_rerank_score(float("nan"), default=0.5), 0.5)
         self.assertEqual(normalize_rerank_score(-2.0), 0.0)
@@ -695,6 +710,127 @@ class LocalParityMockTests(unittest.TestCase):
             layer1_scores={"p_b": 0.80, "p_a": 0.80, "p_c": 0.95},
         )
         self.assertEqual([x["id"] for x in ordered], ["p_top", "p_c", "p_b", "p_a", "p_y", "p_z"])
+
+    def test_rerank_http500_retry_retry_after_fallback_and_warmup_cache_key(self) -> None:
+        import asyncio
+        import httpx
+        from unittest.mock import AsyncMock, patch
+        from openai import InternalServerError
+
+        ok_resp = {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {"final_score": 0.89, "overall_reasoning": "Strong backend fit."}
+                        )
+                    }
+                }
+            ]
+        }
+        err_500 = InternalServerError(
+            "temporary",
+            response=httpx.Response(
+                500,
+                headers={"Retry-After": "0.01"},
+                request=httpx.Request("POST", "https://example.invalid/v1/chat/completions"),
+            ),
+            body=None,
+        )
+
+        async def _run() -> None:
+            # 1. Transient HTTP 500 retries (honoring Retry-After) and succeeds on attempt 2.
+            sleeps: list[float] = []
+
+            async def _fake_sleep(delay: float) -> None:
+                sleeps.append(delay)
+
+            with (
+                patch.object(lrc, "call_chat_completion", new=AsyncMock(side_effect=[err_500, ok_resp])) as call_mock,
+                patch.object(lrc.asyncio, "sleep", side_effect=_fake_sleep),
+            ):
+                res = await lrc.rerank_one(
+                    lrc.RerankItem(0, {"id": "p1"}),
+                    query="engineer",
+                    traits=[],
+                    client=AsyncMock(),
+                    model="gpt-6-luna",
+                    reasoning_effort="low",
+                    system_prompt=lrc.SYSTEM_PROMPT,
+                    semaphore=asyncio.Semaphore(1),
+                    max_retries=3,
+                    include_prompt=False,
+                )
+            self.assertIsNone(res.error)
+            self.assertEqual(res.score, 0.89)
+            self.assertEqual(call_mock.await_count, 2)
+            self.assertEqual(sleeps, [0.01])
+
+            # 2. Exhausted HTTP 500 falls back to neutral 0.5 (not silent zero) with visible error.
+            with (
+                patch.object(lrc, "call_chat_completion", new=AsyncMock(side_effect=err_500)),
+                patch.object(lrc.asyncio, "sleep", new=AsyncMock()),
+            ):
+                failed = await lrc.rerank_one(
+                    lrc.RerankItem(0, {"id": "p_err"}),
+                    query="engineer",
+                    traits=[],
+                    client=AsyncMock(),
+                    model="gpt-6-luna",
+                    reasoning_effort="low",
+                    system_prompt=lrc.SYSTEM_PROMPT,
+                    semaphore=asyncio.Semaphore(1),
+                    max_retries=1,
+                    include_prompt=False,
+                )
+            self.assertIsNotNone(failed.error)
+            self.assertEqual(failed.score, 0.5)
+            self.assertIn("Error during scoring:", failed.reason)
+
+            # 3. Pools > 10 warm up candidate 0 serially before fanout and forward one prompt_cache_key.
+            events: list[tuple[str, str, str | None]] = []
+
+            async def _fake_call(client, model, system_prompt, user_prompt, reasoning_effort, *, prompt_cache_key=None):
+                pid = "unknown"
+                for line in user_prompt.splitlines():
+                    if '"id":' in line:
+                        pid = line.split('"id":')[1].strip().strip('", ')
+                        break
+                events.append(("start", pid, prompt_cache_key))
+                await asyncio.sleep(0)
+                events.append(("end", pid, prompt_cache_key))
+                return ok_resp
+
+            fake_client = AsyncMock()
+            items = [lrc.RerankItem(i, {"id": f"p{i}"}) for i in range(12)]
+            with (
+                patch.object(lrc, "make_async_openai_client", return_value=fake_client),
+                patch.object(lrc, "call_chat_completion", side_effect=_fake_call),
+            ):
+                out = await lrc.rerank_all(
+                    items,
+                    query="backend engineers",
+                    traits=[{"value": "Backend engineer", "temporal": "all", "meaning": "role"}],
+                    api_base=None,
+                    api_key="fake",
+                    model="gpt-6-luna",
+                    reasoning_effort="low",
+                    system_prompt=lrc.SYSTEM_PROMPT,
+                    concurrency=6,
+                    timeout=5,
+                    max_retries=1,
+                    include_prompt=False,
+                )
+            self.assertEqual(len(out), 12)
+            self.assertEqual(events[0][:2], ("start", "p0"))
+            self.assertEqual(events[1][:2], ("end", "p0"))
+            keys = {ev[2] for ev in events}
+            self.assertEqual(len(keys), 1)
+            only_key = next(iter(keys))
+            self.assertTrue(only_key and only_key.startswith("rerank_"))
+            fake_client.close.assert_awaited_once()
+
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":

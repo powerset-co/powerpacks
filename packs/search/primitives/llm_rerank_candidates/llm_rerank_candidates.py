@@ -81,6 +81,7 @@ from packs.search.core.decisions_rerank import (  # noqa: E402
 )
 from packs.search.core.rerank_core import (  # noqa: E402
     BULK_SCORING_SYSTEM_PROMPT,
+    build_bulk_scoring_human_prompt,
     normalize_rerank_score,
     sort_rerank_items,
 )
@@ -150,13 +151,13 @@ LOCAL_JSON_OUTPUT_SUFFIX = """
 
 Return exactly one JSON object with this shape:
 {
-  "score": 0.00,
+  "final_score": 0.00,
   "verdict": "include" or "exclude",
   "confidence": 0.00,
   "overall_reasoning": "1-2 concise sentences summarizing fit and key caveat.",
   "trait_scores": [
     {
-      "trait": "Exact quoted trait text from the input",
+      "trait_name": "Exact quoted trait text from the input",
       "score": 0.00,
       "reason": "1 concise sentence citing concrete profile evidence or gap.",
       "confidence": 0.00
@@ -260,16 +261,14 @@ def build_user_prompt(
             max_positions=10,
             disable_recency_penalty=disable_recency_penalty,
         )
-        return f"""Query: {query}
-
-Expected traits:
-{traits_block}
-
-Candidate (XML):
-{profile_block}
-
-Return the JSON verdict object only.
-"""
+        return (
+            build_bulk_scoring_human_prompt(
+                traits_block,
+                profile_block,
+                query=query,
+            ).rstrip()
+            + "\n\nReturn the JSON verdict object only.\n"
+        )
     payload_json = json.dumps(item.payload, sort_keys=True, indent=2)
     return f"""Query: {query}
 
@@ -417,10 +416,13 @@ def parse_verdict(
     raw_score_values = []
     for value in raw_by_trait.values():
         raw_score = value.get("score") if isinstance(value, dict) else value
+        if raw_score is None:
+            continue
         try:
-            raw_score_values.append(float(raw_score))
+            float(raw_score)
         except (TypeError, ValueError):
             continue
+        raw_score_values.append(_bounded_float(raw_score))
     score_raw = parsed.get("score", parsed.get("final_score", parsed.get("overall_trait_score")))
     if score_raw is None and raw_score_values:
         score_raw = sum(raw_score_values) / len(raw_score_values)
@@ -448,6 +450,23 @@ def parse_verdict(
 # ---------------------------------------------------------------------------
 # Async fan-out
 # ---------------------------------------------------------------------------
+
+
+def _retry_delay_seconds(attempt: int, exc: Exception) -> float:
+    """Compute retry backoff, honoring numeric Retry-After headers when present."""
+    base = 0.5 * (2**attempt)
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if headers is not None:
+        raw_after = headers.get("retry-after") or headers.get("Retry-After")
+        if raw_after is not None:
+            try:
+                parsed = float(str(raw_after).strip())
+                if parsed > 0:
+                    return min(parsed, 30.0)
+            except ValueError:
+                pass
+    return base
 
 
 async def rerank_one(
@@ -482,8 +501,8 @@ async def rerank_one(
     )
     started = time.monotonic()
     error: Optional[str] = None
-    score = 0.0
-    verdict = "exclude"
+    score = 0.5
+    verdict = "include"
     reason = ""
     raw_response: dict[str, Any] = {}
     confidence = 0.0
@@ -506,17 +525,15 @@ async def rerank_one(
                 break
             except APIStatusError as e:
                 status_code = int(getattr(e, "status_code", 0) or 0)
-                if status_code in (429, 502, 503, 504) and attempt < max_retries:
-                    backoff = 0.5 * (2**attempt)
-                    await asyncio.sleep(backoff)
+                if (status_code in (408, 429) or status_code >= 500) and attempt < max_retries:
+                    await asyncio.sleep(_retry_delay_seconds(attempt, e))
                     attempt += 1
                     continue
                 error = f"http {status_code}: {e.message}"
                 break
             except (APIConnectionError, APITimeoutError, TimeoutError, asyncio.TimeoutError) as e:
                 if attempt < max_retries:
-                    backoff = 0.5 * (2**attempt)
-                    await asyncio.sleep(backoff)
+                    await asyncio.sleep(_retry_delay_seconds(attempt, e))
                     attempt += 1
                     continue
                 error = f"network: {e}"
@@ -524,6 +541,9 @@ async def rerank_one(
             except Exception as e:  # noqa: BLE001
                 error = f"{type(e).__name__}: {e}"
                 break
+
+    if error is not None and not reason:
+        reason = f"Error during scoring: {error}"
 
     elapsed_ms = int((time.monotonic() - started) * 1000)
     return RerankResult(
@@ -572,63 +592,32 @@ async def rerank_all(
     cache_key = "rerank_" + hashlib.sha256(
         f"{model}:{reasoning_effort or ''}:{query}:{format_traits_block(traits)}:{hashlib.sha256(system_prompt.encode('utf-8')).hexdigest()[:12]}".encode("utf-8")
     ).hexdigest()[:24]
+
+    async def _score_one(item: RerankItem) -> RerankResult:
+        return await rerank_one(
+            item,
+            query=query,
+            traits=traits,
+            client=client,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            system_prompt=system_prompt,
+            semaphore=semaphore,
+            max_retries=max_retries,
+            include_prompt=include_prompt,
+            disable_recency_penalty=disable_recency_penalty,
+            prompt_cache_key=cache_key,
+        )
+
     try:
         if not items:
             return []
         # Warm automatic prefix cache with candidate #0 before fanning out larger pools (> 10).
         if len(items) > 10:
-            first = await rerank_one(
-                items[0],
-                query=query,
-                traits=traits,
-                client=client,
-                model=model,
-                reasoning_effort=reasoning_effort,
-                system_prompt=system_prompt,
-                semaphore=semaphore,
-                max_retries=max_retries,
-                include_prompt=include_prompt,
-                profile_format="auto",
-                disable_recency_penalty=disable_recency_penalty,
-                prompt_cache_key=cache_key,
-            )
-            rest = await asyncio.gather(*(
-                rerank_one(
-                    item,
-                    query=query,
-                    traits=traits,
-                    client=client,
-                    model=model,
-                    reasoning_effort=reasoning_effort,
-                    system_prompt=system_prompt,
-                    semaphore=semaphore,
-                    max_retries=max_retries,
-                    include_prompt=include_prompt,
-                    profile_format="auto",
-                    disable_recency_penalty=disable_recency_penalty,
-                    prompt_cache_key=cache_key,
-                )
-                for item in items[1:]
-            ))
+            first = await _score_one(items[0])
+            rest = await asyncio.gather(*(_score_one(item) for item in items[1:]))
             return [first, *rest]
-        return list(await asyncio.gather(*(
-            rerank_one(
-                item,
-                query=query,
-                traits=traits,
-                client=client,
-                model=model,
-                reasoning_effort=reasoning_effort,
-                system_prompt=system_prompt,
-                semaphore=semaphore,
-                max_retries=max_retries,
-                include_prompt=include_prompt,
-                profile_format="auto",
-                disable_recency_penalty=disable_recency_penalty,
-                prompt_cache_key=cache_key,
-            )
-            for item in items
-        )))
+        return list(await asyncio.gather(*(_score_one(item) for item in items)))
     finally:
         await client.close()
 
@@ -1246,6 +1235,9 @@ def main() -> int:
         elapsed_ms=elapsed_ms,
     )
 
+    ok = sum(1 for r in results if r.error is None)
+    failed = len(results) - ok
+
     artifacts: dict[str, Any] = {}
     if state_path and state is not None:
         out_dir = artifact_dir(state_path, state) / "llm_rerank_candidates"
@@ -1283,6 +1275,7 @@ def main() -> int:
             "concurrency": args.concurrency,
             "estimated_seconds": estimate_seconds,
             "ranked_count": len(results),
+            "errors": failed,
             "ranked_candidate_ids": ordered_ids,
             "profile_scope": "full",
             "token_usage_estimate": token_usage_estimate,
@@ -1298,8 +1291,6 @@ def main() -> int:
     else:
         write_results(results, args.out_path)
 
-    ok = sum(1 for r in results if r.error is None)
-    failed = len(results) - ok
     sys.stderr.write(
         f"rerank: items={len(results)} concurrency={args.concurrency} "
         f"ok={ok} failed={failed} elapsed={elapsed:.2f}s estimated={estimate_seconds}s\n"

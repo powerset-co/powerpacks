@@ -156,8 +156,10 @@ def build_bulk_scoring_human_prompt(
 def normalize_rerank_score(value: Any, default: float = 0.0) -> float:
     """Normalize a raw model score into [0.0, 1.0].
 
-    Guards against accidental 0..100 percentage emissions (e.g. 95.0 -> 0.95)
-    as well as non-numeric or NaN/Inf values.
+    Values slightly above 1.0 (``(1.0, 2.0)``, e.g. an unclipped ``0.95 + 0.10 = 1.05``
+    career-depth bonus) clamp to ``1.0`` instead of being divided by 100.
+    Percentage-scale emissions in ``[2.0, 100.0]`` (e.g. ``95.0 -> 0.95``) are rescaled
+    by ``/ 100.0``. Non-numeric or NaN/Inf values fall back to ``default``.
     """
     try:
         parsed = float(value)
@@ -165,7 +167,9 @@ def normalize_rerank_score(value: Any, default: float = 0.0) -> float:
         return max(0.0, min(1.0, float(default)))
     if not math.isfinite(parsed):
         return max(0.0, min(1.0, float(default)))
-    if 1.0 < parsed <= 100.0:
+    if 1.0 < parsed < 2.0:
+        return 1.0
+    if 2.0 <= parsed <= 100.0:
         parsed = parsed / 100.0
     return max(0.0, min(1.0, parsed))
 
