@@ -14,6 +14,8 @@ shares, and the first ten of them, from the people search "1st degree, connectio
 nothing shows in the person's profile views). First-degree connections (Connections.csv) are skipped in a batch; the drawer's one person is not. Answers
 are kept CACHE_DAYS in MUTUALS; a failed request is not kept, so the next ask tries again.
 
+`alumni`: pages of a school's People tab filtered to a graduation year (and optionally a job
+function or region), the same request the site makes; one request per page of ten.
 `sales-nav companies|titles <query>`: Sales Navigator's typeahead ids for a filter.
 `sales-nav search`: salesApiLeadSearch with the cloud's filters (relationship, current
 company, current title, region, seniority, function, keywords), a page of up to 25 leads
@@ -260,6 +262,49 @@ def mutuals(urls: list[str], *, folder: Path = FOLDER, usage_path: Path = USAGE,
             "requests_today": spent_today(usage_path), "day_cap": DAY_CAP}
 
 
+# ── school alumni (the school page's People tab) ───────────────────────────────
+
+ALUMNI_PAGE = 10
+
+
+def alumni_request(school_id: int, year: int, *, start: int = 0, function: str | None = None,
+                   geo: str | None = None) -> dict[str, str]:
+    """One page of a school's alumni who finished in `year`, as the school's People tab asks for it.
+    LinkedIn shows at most about 1,000 people per filter set, so a big class is read in slices
+    (a job function, a region)."""
+    params = [f"educationEndYear:List({year})", "resultType:List(ORGANIZATION_ALUMNI)", f"schoolFilter:List({school_id})"]
+    if function:
+        params.append(f"currentFunction:List({function})")
+    if geo:
+        params.append(f"geoUrn:List({geo})")
+    query = f"(flagshipSearchIntent:ORGANIZATIONS_PEOPLE_ALUMNI,queryParameters:({','.join(params)}),includeFiltersInResponse:false)"
+    slice_name = "/".join(x for x in (str(school_id), str(year), function or "", geo or "") if x)
+    return {"name": f"alumni {slice_name} {start}", "url": f"{ORIGIN}/voyager/api/search/dash/clusters?decorationId={CLUSTERS}"
+                                                           f"&origin=FACETED_SEARCH&q=all&query={query}&start={start}&count={ALUMNI_PAGE}"}
+
+
+def alumni(pages: list[dict[str, Any]], *, usage_path: Path = USAGE, profile_dir: Path = BROWSER_PROFILE,
+           runner=run_streaming_command) -> dict[str, Any]:
+    """Several alumni pages in one browser run, as many as today's budget allows. Each page is
+    {school_id, year, start, function?, geo?}; each answer carries the slice total and its people."""
+    allowed = budget(len(pages), usage_path)
+    plan = [alumni_request(p["school_id"], p["year"], start=p.get("start", 0), function=p.get("function"), geo=p.get("geo"))
+            for p in pages[:allowed]]
+    status, answers = "completed", []
+    try:
+        answers = run_plan(plan, profile_dir=profile_dir, usage_path=usage_path, runner=runner)
+    except SlowDown as stop:
+        status, answers = f"slow_down: {stop}", stop.answers
+    results = []
+    for page, answer in zip(pages, answers):
+        if answer["status"] == 200:
+            results.append({**page, **mutuals_from(answer)})
+        else:
+            results.append({**page, "error": f"HTTP {answer['status']}"})
+    return {"primitive": "linkedin_session", "command": "alumni", "status": status, "pages": results,
+            "not_run": len(pages) - len(answers), "requests_today": spent_today(usage_path), "day_cap": DAY_CAP}
+
+
 # ── Sales Navigator (port of shared/sales_nav_client.py) ───────────────────────
 
 def _q(value: Any) -> str:
@@ -436,6 +481,12 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     m = commands.add_parser("mutuals", help=f"mutual connections for up to {BATCH_CAP} LinkedIn profile URLs")
     m.add_argument("urls", nargs="+")
+    a = commands.add_parser("alumni", help="one page of a school's alumni by graduation year")
+    a.add_argument("--school-id", type=int, required=True, help="the school's LinkedIn organization id")
+    a.add_argument("--year", type=int, required=True)
+    a.add_argument("--start", type=int, default=0)
+    a.add_argument("--function", help="current job function id (8=Engineering)")
+    a.add_argument("--geo", help="LinkedIn geo id")
     s = commands.add_parser("sales-nav", help="Sales Navigator: companies, titles, search")
     actions = s.add_subparsers(dest="action", required=True)
     for action in ("companies", "titles"):
@@ -461,6 +512,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "mutuals":
             payload = mutuals(args.urls, folder=args.folder, profile_dir=args.profile_dir)
+        elif args.command == "alumni":
+            page = {"school_id": args.school_id, "year": args.year, "start": args.start, "function": args.function, "geo": args.geo}
+            payload = alumni([page], profile_dir=args.profile_dir)
         else:
             payload = sales_nav(args.action, args, profile_dir=args.profile_dir)
     except (RuntimeError, ValueError, SlowDown) as error:
