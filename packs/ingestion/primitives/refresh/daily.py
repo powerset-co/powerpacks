@@ -30,6 +30,7 @@ The Codex and Claude scheduled tasks (tasks.py) stay for anyone who wants them; 
 longer offers or installs them.
 
 Changelog:
+  2026-12-11: iMessage counts as connected once Full Disk Access lets Messages be read, not only once `imessage.contacts.csv` exists, so Refresh now imports iMessage connected after onboarding.
   2026-12-07: the refresh is on by default: an install with no saved settings is set to weekly on
     Monday at 9:00 AM when the server starts. Settings saved earlier, on or off, are kept.
   2026-11-18: a refresh that did not fail ends by uploading the network to the cloud, on installs
@@ -475,9 +476,10 @@ def _read(path: Path) -> str:
 
 
 def connected_sources(root: Path) -> list[SourceName]:
-    """The sources set up on this Mac: each has data from an earlier import, or for LinkedIn a saved
-    sign-in (a first read that died before writing Connections.csv is still LinkedIn to refresh)."""
-    from packs.ingestion.primitives.accounts.accounts import MSGVAULT_HOME
+    """The sources set up on this Mac: each has data from an earlier import, or a saved sign-in /
+    permission (LinkedIn's cookies, macOS Full Disk Access for Messages), so Refresh now brings in
+    a source connected after onboarding too."""
+    from packs.ingestion.primitives.accounts.accounts import MSGVAULT_HOME, _messages_readable
     from packs.ingestion.primitives.discover.linkedin.connections import BROWSER_PROFILE
     from packs.ingestion.primitives.discover.messages.wacli.paths import DEFAULT_STORE
     from packs.ingestion.primitives.setup.automations.accounts import stored_mailboxes
@@ -487,7 +489,7 @@ def connected_sources(root: Path) -> list[SourceName]:
         found.append("linkedin")
     if stored_mailboxes(MSGVAULT_HOME):
         found.append("gmail")
-    if (root / IMESSAGE_CONTACTS).is_file():
+    if (root / IMESSAGE_CONTACTS).is_file() or _messages_readable():
         found.append("imessage")
     store = DEFAULT_STORE if DEFAULT_STORE.is_absolute() else root / DEFAULT_STORE
     if (store / "wacli.db").is_file():

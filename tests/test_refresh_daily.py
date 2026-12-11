@@ -309,6 +309,18 @@ class ConnectedSourcesTests(unittest.TestCase):
             (profile / "Default/Cookies").write_bytes(b"")
             self.assertIn("linkedin", daily.connected_sources(root))
 
+    def test_readable_imessage_is_connected_before_any_contacts_csv(self):
+        # Full Disk Access granted after onboarding has no imessage.contacts.csv yet; Refresh now must include it.
+        root, home = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        with patch("packs.ingestion.primitives.discover.linkedin.connections.BROWSER_PROFILE", home / "linkedin"), \
+                patch("packs.ingestion.primitives.setup.automations.accounts.stored_mailboxes", return_value=[]), \
+                patch("packs.ingestion.primitives.accounts.accounts._messages_readable", return_value=False):
+            self.assertNotIn("imessage", daily.connected_sources(root))
+        with patch("packs.ingestion.primitives.discover.linkedin.connections.BROWSER_PROFILE", home / "linkedin"), \
+                patch("packs.ingestion.primitives.setup.automations.accounts.stored_mailboxes", return_value=[]), \
+                patch("packs.ingestion.primitives.accounts.accounts._messages_readable", return_value=True):
+            self.assertIn("imessage", daily.connected_sources(root))
+
 
 class RenewTests(unittest.TestCase):
     def test_every_mailbox_that_needs_a_sign_in_is_signed_back_in_once(self):
