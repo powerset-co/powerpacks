@@ -72,3 +72,33 @@ class ChromeProfilesTest(unittest.TestCase):
         self.assertFalse((target / "Default" / "Sessions").exists())
         (backup,) = target.parent.glob("linkedin.bkup-*")
         self.assertEqual((backup / "old").read_text(), "kept")
+
+    def test_picking_a_google_only_profile_keeps_an_existing_linkedin_sign_in(self) -> None:
+        linkedin = self.root / "browser-profiles" / "linkedin"
+        google = self.root / "browser-profiles" / "google-oauth"
+        use_chrome_profile("Default", data=self.data, app=self.app, targets=(linkedin, google))
+        (linkedin / "marker").write_text("signed-in")
+
+        use_chrome_profile("Profile 1", data=self.data, app=self.app, targets=(linkedin, google))
+
+        # LinkedIn keeps its signed-in profile; Google switches to Profile 1.
+        self.assertEqual((linkedin / "marker").read_text(), "signed-in")
+        self.assertEqual(copied_from(linkedin), "Default")
+        self.assertEqual(copied_from(google), "Profile 1")
+        self.assertEqual(list(linkedin.parent.glob("linkedin.bkup-*")), [])
+        from unittest.mock import patch
+        with patch("packs.ingestion.primitives.setup.automations.chrome_profiles.BROWSER_PROFILE", linkedin), \
+             patch("packs.ingestion.primitives.setup.automations.chrome_profiles.DEFAULT_BROWSER_PROFILE", google):
+            self.assertEqual(copied_from(), "Profile 1")
+
+    def test_picking_a_linkedin_only_profile_keeps_an_existing_google_sign_in(self) -> None:
+        linkedin = self.root / "browser-profiles" / "linkedin"
+        google = self.root / "browser-profiles" / "google-oauth"
+        use_chrome_profile("Profile 1", data=self.data, app=self.app, targets=(linkedin, google))
+        (google / "marker").write_text("google-signed-in")
+
+        use_chrome_profile("Default", data=self.data, app=self.app, targets=(linkedin, google))
+
+        self.assertEqual(copied_from(linkedin), "Default")
+        self.assertEqual((google / "marker").read_text(), "google-signed-in")
+        self.assertEqual(copied_from(google), "Profile 1")

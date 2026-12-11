@@ -549,6 +549,20 @@ it("shows Try again when a mailbox added to a signed-in Gmail stops, not Connect
   expect(within(gmail).queryByText("Gmail sign-in stopped.")).toBeNull()
 })
 
+it("shows LinkedIn Connected when signed in, even if an earlier connect record stopped", async () => {
+  state.signed = { ...NONE, linkedin: true }
+  state.connect = {
+    ...NOTHING,
+    step: "linkedin_login",
+    status: "failed",
+    message: "LinkedIn sign-in stopped.",
+  }
+  mount()
+  const linkedin = row("LinkedIn")
+  expect(await within(linkedin).findByText("Connected")).toBeTruthy()
+  expect(within(linkedin).queryByRole("button", { name: "LinkedIn: Try again" })).toBeNull()
+})
+
 it("shows a sign-in that was under way when the screen opened once its run ends", async () => {
   state.connect = {
     ...NOTHING,

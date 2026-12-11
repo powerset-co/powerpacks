@@ -68,18 +68,40 @@ def chrome_profiles(data: Path = CHROME_DATA, app: Path = CHROME_APP) -> list[Ch
                   key=lambda profile: not profile.linkedin)
 
 
-def copied_from(target: Path = BROWSER_PROFILE) -> str | None:
+_SESSION_COOKIES: dict[str, tuple[str, str, str]] = {
+    BROWSER_PROFILE.name: ("linkedin", "linkedin.com", "li_at"),
+    DEFAULT_BROWSER_PROFILE.name: ("google", "google.com", "SID"),
+}
+
+
+def copied_from(target: Path | None = None) -> str | None:
     """The Chrome profile folder the sign-in browser was copied from, or None before any copy."""
-    marker = target.expanduser() / COPIED_FROM
-    return json.loads(marker.read_text(encoding="utf-8"))["folder"] if marker.is_file() else None
+    candidates = (target,) if target is not None else (BROWSER_PROFILE, DEFAULT_BROWSER_PROFILE)
+    markers = [path.expanduser() / COPIED_FROM for path in candidates if (path.expanduser() / COPIED_FROM).is_file()]
+    if not markers:
+        return None
+    newest = max(markers, key=lambda path: path.stat().st_mtime_ns)
+    return json.loads(newest.read_text(encoding="utf-8"))["folder"]
+
+
+def _keep_existing(target: Path, profile: ChromeProfile) -> bool:
+    """Keep an already signed-in profile when the picked Chrome profile lacks that service's session."""
+    spec = _SESSION_COOKIES.get(target.name)
+    if spec is None:
+        return False
+    attr, host, cookie = spec
+    return not getattr(profile, attr) and has_cookie(target / "Default" / "Cookies", host, cookie)
 
 
 def use_chrome_profile(folder: str, *, data: Path = CHROME_DATA, app: Path = CHROME_APP,
                        targets: tuple[Path, ...] = (BROWSER_PROFILE, DEFAULT_BROWSER_PROFILE)) -> None:
-    """Copy one of chrome_profiles into each sign-in profile; what was there moves to a .bkup."""
+    """Copy one of chrome_profiles into each sign-in profile; what was there moves to a .bkup.
+    An already signed-in profile is kept when the picked Chrome profile lacks that session."""
     profile = next(profile for profile in chrome_profiles(data, app) if profile.folder == folder)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     for target in (path.expanduser() for path in targets):
+        if _keep_existing(target, profile):
+            continue
         if target.exists():
             target.rename(target.with_name(f"{target.name}.bkup-{stamp}"))
         shutil.copytree(data.expanduser() / folder, target / "Default", ignore=LEFT_BEHIND, symlinks=True)

@@ -164,19 +164,21 @@ class LinkedInConnections:
     """Scrape new connections and keep the CSV newest-first; login() only signs in."""
 
     def __init__(self, *, csv_path: Path = CONNECTIONS_CSV, profile_dir: Path = BROWSER_PROFILE,
-                 login_timeout_seconds: int = LOGIN_TIMEOUT_SECONDS) -> None:
+                 login_timeout_seconds: int = LOGIN_TIMEOUT_SECONDS, allow_login: bool = True) -> None:
         self.csv_path = csv_path
         self.profile_dir = profile_dir.expanduser()
         self.login_timeout_seconds = login_timeout_seconds
+        self.allow_login = allow_login
         self.record_path = csv_path.with_name(SCRAPE_RECORD.name)
 
     def _browser(self, *args: str, timeout: int, on_progress: Callable[[dict], None] | None = None) -> dict[str, Any]:
         deps = ensure_chromium()
         if deps["status"] != "ok":
             return {"status": "failed", "message": deps["message"]}
+        no_login = ("--no-login", "1") if not self.allow_login else ()
         result = run_streaming_command(
             ["node", str(BROWSER_SCRIPT), "--profile-dir", str(self.profile_dir),
-             "--timeout-seconds", str(self.login_timeout_seconds), *args],
+             "--timeout-seconds", str(self.login_timeout_seconds), *no_login, *args],
             timeout=timeout, env={**os.environ, "NODE_PATH": deps["node_path"]}, on_progress=on_progress)
         return parse_json_fragment(result.stdout) if result.stdout.strip() else {
             "status": "error", "message": command_error(result)}
@@ -189,8 +191,9 @@ class LinkedInConnections:
         return payload if payload["status"] == "needs_user_action" else {"status": "failed", "message": payload["message"]}
 
     def _export(self, mode: str) -> dict[str, Any]:
+        budget = self.login_timeout_seconds if self.allow_login else 0
         return self._browser("--export", mode, "--export-dir", str(self.csv_path.parent),
-                             timeout=self.login_timeout_seconds + EXPORT_SECONDS)
+                             timeout=budget + EXPORT_SECONDS)
 
     def _import_archive(self, path: Path, existing: list[dict[str, str]], known: set[str],
                         previous: dict[str, Any]) -> dict[str, Any] | None:
@@ -221,6 +224,8 @@ class LinkedInConnections:
         previous = read_json(self.record_path, {}) or {}
         if previous.get("stopped") == "stalled":
             exported = self._export("fetch")
+            if exported["status"] == "needs_user_action":
+                return exported
             if exported["status"] == "ok" and exported["export"] == "downloaded":
                 imported = self._import_archive(Path(exported["path"]), existing, known, previous)
                 if imported:
@@ -246,11 +251,12 @@ class LinkedInConnections:
             json.dump(sorted(known), handle)
         self.csv_path.parent.mkdir(parents=True, exist_ok=True)
         try:
+            budget = self.login_timeout_seconds if self.allow_login else 0
             payload = self._browser(
                 "--known-file", handle.name, "--stop-after-known", "0" if backfill else str(KNOWN_OVERLAP),
                 "--max-loads", str(max_loads), "--max-requests", str(LOADS_PER_RUN), "--start", str(start),
                 "--screenshot", str(self.csv_path.with_name(PAGE_SHOT.name)),
-                timeout=self.login_timeout_seconds + max_loads * SECONDS_PER_LOAD, on_progress=on_progress)
+                timeout=budget + max_loads * SECONDS_PER_LOAD, on_progress=on_progress)
         finally:
             os.unlink(handle.name)
         if payload["status"] == "needs_user_action":

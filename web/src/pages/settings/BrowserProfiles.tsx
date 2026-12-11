@@ -18,7 +18,12 @@ export function BrowserProfiles() {
     setError(null)
     setCopying(folder)
     copyChromeProfile(folder)
-      .then(() => client.refetchQueries({ queryKey: ["chrome-profiles"] }))
+      .then(() =>
+        Promise.all([
+          client.refetchQueries({ queryKey: ["chrome-profiles"] }),
+          client.invalidateQueries({ queryKey: ["signed-in"] }),
+        ]),
+      )
       .catch((caught: unknown) => setError(errorText(caught)))
       .finally(() => setCopying(null))
   }
