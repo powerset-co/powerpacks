@@ -1166,6 +1166,49 @@ class SourceOnboardingTests(unittest.TestCase):
         scrape.assert_not_called()
         self.assertEqual((result['step'], result['status']), ('linkedin_login', 'waiting'))
 
+    def test_desktop_refresh_reuses_saved_linkedin_session_without_re_running_login(self):
+        seen_allow_login = []
+        original_init = LinkedInConnections.__init__
+
+        def record_init(instance, *args, **kwargs):
+            seen_allow_login.append(kwargs.get('allow_login', True))
+            original_init(instance, *args, **kwargs)
+
+        with patch('packs.powerset.primitives.install.workflow.DESKTOP', True), \
+             patch('packs.powerset.primitives.install.workflow.signed_in', return_value=self.ready('linkedin')), \
+             patch.object(LinkedInConnections, '__init__', autospec=True, side_effect=record_init), \
+             patch.object(LinkedInConnections, 'login', return_value={'status': 'completed'}) as login, \
+             patch.object(LinkedInConnections, 'run', return_value={
+                 'status': 'completed', 'outcome': 'read', 'read': 2, 'total': 2, 'connections': 2, 'added': 0}) as scrape:
+            result = SourceOnboarding(self.root, sources=('linkedin',), refresh=True).run()
+        login.assert_not_called()
+        scrape.assert_called_once()
+        self.assertEqual(seen_allow_login, [False])
+        self.assertEqual(result['steps']['linkedin_login']['status'], 'completed')
+        self.assertEqual(result['steps']['linkedin']['status'], 'completed')
+        self.assertEqual(result['event'], 'sources.ready')
+
+    def test_desktop_connect_still_runs_interactive_linkedin_login(self):
+        with patch('packs.powerset.primitives.install.workflow.DESKTOP', True), \
+             patch.object(LinkedInConnections, 'login', return_value={'status': 'completed'}) as login:
+            result = SourceOnboarding(self.root, sources=('linkedin',), record='connect').connect()
+        login.assert_called_once()
+        self.assertEqual(result['event'], 'sources.connected')
+
+    def test_desktop_signed_out_linkedin_sync_skips_instead_of_blocking_other_sources(self):
+        with patch('packs.powerset.primitives.install.workflow.DESKTOP', True), \
+             patch('packs.powerset.primitives.install.workflow.signed_in',
+                   return_value=self.ready('linkedin', 'imessage')), \
+             patch.object(IMessageExtractor, 'check', return_value={'status': 'ok'}), \
+             patch.object(SourceOnboarding, '_messages_sync', return_value=True) as messages_sync, \
+             patch.object(LinkedInConnections, 'run', return_value={
+                 'status': 'needs_user_action', 'signed_out': True,
+                 'message': 'LinkedIn is signed out. Sign in on Accounts.'}):
+            result = SourceOnboarding(self.root, sources=('linkedin', 'imessage'), refresh=True).run()
+        messages_sync.assert_called_once_with(Source.IMESSAGE)
+        self.assertEqual(result['steps']['linkedin']['status'], 'skipped')
+        self.assertEqual(result['event'], 'sources.ready')
+
 
 if __name__ == '__main__':
     unittest.main()

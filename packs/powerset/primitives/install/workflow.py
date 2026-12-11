@@ -5,6 +5,8 @@ and the LinkedIn login continue in this process; missing setup or failed
 primitives stop the flow. It never starts enrichment, provider calls, or uploads.
 
 Changelog:
+  2026-12-10: under the desktop app, setup and refresh reuse the saved LinkedIn session directly
+    instead of running a second LinkedIn login check or popping Chrome if the session lapsed.
   2026-11-06: a refresh syncs each Gmail mailbox from its own last sync (msgvault's resume marker,
     as the Accounts Sync button does) instead of rescanning the setup's year with --noresume.
   2026-11-04: under the desktop app, Gmail syncs the mailboxes signed in now even when another's
@@ -466,6 +468,11 @@ class SourceOnboarding:
         return bool(record.get("complete")) and (self.root / CONNECTIONS_CSV).is_file() and not self.refresh
 
     def _linkedin_login(self) -> bool:
+        # Under the desktop app, Connect already signed LinkedIn in (and signed_in() checked it);
+        # setup and refresh reuse that saved session directly instead of running Chrome twice.
+        if DESKTOP and self.status.name != "connect":
+            self._write("linkedin.login.done")
+            return True
         self._write("linkedin.login.checking")
         payload = LinkedInConnections(csv_path=self.root / CONNECTIONS_CSV).login()
         return self._result(payload, "linkedin.login.done", failed="linkedin.login.failed",
@@ -476,10 +483,15 @@ class SourceOnboarding:
             self._write("linkedin.sync.current")
             return True
         self._write("linkedin.reading")
-        result = LinkedInConnections(csv_path=self.root / CONNECTIONS_CSV).run(
+        result = LinkedInConnections(csv_path=self.root / CONNECTIONS_CSV, allow_login=not DESKTOP).run(
             on_count=lambda read, total: self._write(
                 "linkedin.reading.count" if total is not None else "linkedin.reading.read", read=read, total=total,
                 details={"read": read, "total": total}))
+        # Under the desktop app, a lapsed LinkedIn session never opens Chrome or blocks other
+        # sources; connections_browser.js cleared the dead cookie so Accounts and Tasks report it.
+        if DESKTOP and result["status"] == "needs_user_action":
+            self._write("source.skipped", step=InstallStep.LINKEDIN)
+            return True
         return self._result(result, f"linkedin.done.{result.get('outcome')}", failed="linkedin.failed",
                             waiting="linkedin.waiting",
                             **{key: result[key] for key in ("connections", "added", "read", "total") if key in result})
