@@ -18,6 +18,7 @@ sign-in writes it (msgvault's tokens, macOS's Full Disk Access, wacli's link, th
 sign-in browser's LinkedIn session).
 
 Changelog:
+  2026-12-11: `_imessage_account` reads `chat.db` through the same fresh child process as `_messages_readable` so granting Full Disk Access with "Later" no longer leaves Accounts reporting "Needs Full Disk Access."
   2026-11-04: shorter Gmail notes, one wording for every source's staleness; Accounts' card points to Scheduled tasks for a reconnect.
   2026-11-04: `signed_in` also names the mailboxes signed in now (`healthy_mailboxes`), so a refresh
               syncs those while an expired one waits for its reconnect instead of stopping all of Gmail.
@@ -71,10 +72,14 @@ STALE_SYNC_DAYS = 2
 STALE_LINKEDIN_DAYS = 30
 
 MSGVAULT_HOME = DEFAULT_MSGVAULT_DB.parent
-# Seconds from Chrome's cookie epoch (1601-01-01) to Unix time's.
-# Reads Messages' store, or exits non-zero: run in a child process (_messages_readable).
-_MESSAGES_PROBE = ("import sqlite3, sys; sqlite3.connect(f'file:{sys.argv[1]}?mode=ro', uri=True)"
-                   ".execute('SELECT COUNT(*) FROM sqlite_master').fetchone()")
+# Reads Messages' count and newest date, or exits non-zero: run in a fresh child process
+# (_messages_stats), because macOS caches a Full Disk Access denial per process until restart.
+_MESSAGES_PROBE = (
+    "import json, sqlite3, sys; "
+    "row = sqlite3.connect(f'file:{sys.argv[1]}?mode=ro', uri=True)"
+    ".execute('SELECT COUNT(*), MAX(date) FROM message').fetchone(); "
+    "print(json.dumps(list(row)))"
+)
 IMESSAGE_MANIFEST = MESSAGES_OUT_DIR / "imessage.manifest.json"
 WHATSAPP_MANIFEST = MESSAGES_OUT_DIR / "whatsapp.contacts.csv.manifest.json"
 GMAIL_MANIFEST = DEFAULT_DISCOVER_DIR / "gmail" / "manifest.json"
@@ -135,11 +140,24 @@ def _linkedin_session() -> bool:
     return has_cookie(BROWSER_PROFILE.expanduser() / "Default" / "Cookies", "linkedin.com", "li_at")
 
 
+def _messages_stats() -> tuple[int, int | None] | None:
+    """Messages count and newest Apple timestamp, read in a fresh child process: macOS answers a
+    process once, so only a new one sees a permission granted since."""
+    completed = subprocess.run([sys.executable, "-c", _MESSAGES_PROBE, str(DEFAULT_CHAT_DB)],
+                               capture_output=True, text=True)
+    if completed.returncode != 0:
+        return None
+    try:
+        messages, latest = json.loads(completed.stdout)
+    except (ValueError, TypeError):
+        return None
+    return int(messages), latest
+
+
 def _messages_readable() -> bool:
     """Whether macOS lets Powerpacks read Messages (Full Disk Access), asked in a fresh child
     process: macOS answers a process once, so only a new one sees a permission granted since."""
-    return subprocess.run([sys.executable, "-c", _MESSAGES_PROBE, str(DEFAULT_CHAT_DB)],
-                          capture_output=True).returncode == 0
+    return _messages_stats() is not None
 
 
 def _whatsapp_linked() -> bool:
@@ -270,12 +288,11 @@ def _imessage_account() -> Account:
     manifest = _read_json(IMESSAGE_MANIFEST)
     contacts = manifest.get("counts", {}).get("contacts", 0)
     imported_at = manifest.get("completed_at")
-    try:
-        with sqlite3.connect(f"file:{DEFAULT_CHAT_DB}?mode=ro", uri=True) as conn:
-            messages, latest = conn.execute("SELECT COUNT(*), MAX(date) FROM message").fetchone()
-    except sqlite3.Error:
+    stats = _messages_stats()
+    if stats is None:
         return Account("imessage", "iMessage", "error", "Needs Full Disk Access.",
                        0, contacts, None, imported_at)
+    messages, latest = stats
     health, note = _import_health(imported_at)
     return Account("imessage", "iMessage", health, note, messages, contacts,
                    apple_timestamp_to_iso(latest), imported_at)
