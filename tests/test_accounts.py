@@ -176,6 +176,27 @@ class AccountsJobsTest(unittest.TestCase):
         api._sync("imessage", lambda: [SourceResult("imessage", "needs_you", "Full Disk Access is off.")])
         self.assertEqual(api.jobs["imessage"], Job("failed", "Full Disk Access is off."))
 
+    def test_whatsapp_logout_endpoint_calls_wacli_logout_and_handles_failure(self):
+        from packs.ingestion.primitives.discover.messages.wacli.runtime import PrimitiveFailed
+
+        api = AccountsApi()
+        api.jobs["whatsapp"] = Job("failed", "old")
+
+        def post_logout():
+            handler = Mock(headers={"Content-Length": "0"}, rfile=io.BytesIO(b""), wfile=io.BytesIO())
+            self.assertTrue(api.post(handler, urlparse("/accounts/api/whatsapp-logout")))
+            return handler.send_response.call_args[0][0], json.loads(handler.wfile.getvalue())
+
+        with patch.object(api_module.wacli_auth, "logout_report", return_value={"status": "ok"}) as logout:
+            status, payload = post_logout()
+        logout.assert_called_once_with(api_module.DEFAULT_STORE)
+        self.assertEqual((status, payload), (200, {"status": "logged_out"}))
+        self.assertNotIn("whatsapp", api.jobs)
+
+        with patch.object(api_module.wacli_auth, "logout_report", side_effect=PrimitiveFailed("wacli missing")):
+            status, payload = post_logout()
+        self.assertEqual((status, payload), (500, {"error": "wacli missing"}))
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -298,3 +319,39 @@ class MessagesReadableTest(unittest.TestCase):
             self.assertEqual(accounts._import_health(four_days_ago), ("ok", "Up to date"))
         with patch.object(daily, "read_settings", return_value=daily.Settings(enabled=True, frequency="daily")):
             self.assertEqual(accounts._import_health(four_days_ago), ("warning", "No sync in the last 2 days"))
+
+    def test_whatsapp_account_reports_error_when_live_link_drops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            db = store / "wacli.db"
+            with closing(sqlite3.connect(db)) as conn:
+                conn.execute("CREATE TABLE messages (ts INTEGER)")
+                conn.execute("INSERT INTO messages VALUES (1760000000)")
+                conn.commit()
+            manifest = store / "whatsapp.contacts.csv.manifest.json"
+            manifest.write_text(json.dumps({
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+                "counts": {"contacts": 12},
+                "auth": {"authenticated_after": True},
+            }))
+            with patch.object(accounts, "DEFAULT_STORE", store), \
+                 patch.object(accounts, "WHATSAPP_MANIFEST", manifest), \
+                 patch.object(accounts, "_whatsapp_linked", return_value=False):
+                account = accounts._whatsapp_account()
+            self.assertEqual(account.health, "error")
+            self.assertIn("unlinked", account.note.lower())
+            self.assertEqual((account.messages, account.contacts), (1, 12))
+
+    def test_linkedin_account_reports_error_when_session_lapses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = Path(tmp) / "Connections.csv"
+            csv_path.write_text(
+                "First Name,Last Name,URL,Email Address,Company,Position,Connected On\n"
+                "Alex,Rivera,https://www.linkedin.com/in/alex,,Acme,Engineer,01 Jan 2026\n"
+            )
+            with patch.object(accounts, "LINKEDIN_EXPORT", csv_path), \
+                 patch.object(accounts, "_linkedin_session", return_value=False):
+                account = accounts._linkedin_account()
+            self.assertEqual(account.health, "error")
+            self.assertIn("signed out", account.note.lower())
+            self.assertEqual(account.contacts, 1)

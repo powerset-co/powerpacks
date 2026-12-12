@@ -34,6 +34,11 @@ export function connectSource(source: ConnectSource, emails?: string[]): Promise
   return installAction("connect", { source, emails })
 }
 
+/** Stop an in-progress Connect sign-in so another source can run. */
+export function cancelConnect(): Promise<void> {
+  return installAction("cancel")
+}
+
 /** Link WhatsApp by phone number when the QR won't scan: the waiting link stops its QR and asks
  *  WhatsApp for a pairing code, which fetchConnection then carries. */
 export function linkWhatsappByPhone(phone: string): Promise<void> {

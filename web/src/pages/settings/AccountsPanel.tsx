@@ -6,7 +6,8 @@ import { CheckIcon, Spinner } from "@/components/shared"
 import type { ConnectionRowProps } from "@/components/shared/ConnectionRow"
 import { Button } from "@/components/ui/button"
 import { fetchAccount } from "@/lib/api/account"
-import { continueSetup, fetchConnection, type SetupAnswer } from "@/lib/api/install"
+import { unlinkWhatsapp } from "@/lib/api/accounts"
+import { cancelConnect, continueSetup, fetchConnection, type SetupAnswer } from "@/lib/api/install"
 import { errorText } from "@/lib/api/http"
 import { isDesktop } from "@/lib/desktop"
 import { readStored, writeStored } from "@/lib/storage"
@@ -57,6 +58,7 @@ export function AccountsPanel({
     return SOURCES.find((key) => key === source) ?? "imessage"
   })
   const [startError, setStartError] = useState<string | null>(null)
+  const [unlinking, setUnlinking] = useState(false)
   // How Deep Context works opens the first time Accounts does.
   const [howItWorks, setHowItWorks] = useState(
     () => readStored("local", HOW_IT_WORKS_KEY, (raw) => (raw === true ? true : null)) === null,
@@ -111,13 +113,28 @@ export function AccountsPanel({
     const connecting = Object.values(items).some((entry) => entry.state === "working")
     // A sign-in, a sync or Enrich under way holds every other account's Connect.
     const held = item.state === "needed" && (connecting || syncing || active || starting)
-    // A Gmail mailbox whose sign-in is gone: the row says so; Scheduled tasks reconnects it.
-    const expired = accounts?.accounts.some((entry) => entry.source === "gmail" && entry.health === "error")
+    const sourceAccounts = (key: ConnectRow) =>
+      accounts?.accounts.filter((entry) => entry.source === key) ?? []
+    const hadData = (key: ConnectRow) =>
+      sourceAccounts(key).some(
+        (entry) => entry.last_sync_at !== null || entry.messages > 0 || entry.contacts > 0,
+      )
+    // Any previously connected source whose sign-in/permission lapsed shows "Needs sign-in".
+    const needsRelink = (key: ConnectRow) => {
+      const row = items[key]
+      const entries = sourceAccounts(key)
+      if (entries.some((entry) => entry.health === "error")) {
+        return key === "gmail" ? row.state === "ready" || hadData(key) : row.state !== "working" && hadData(key)
+      }
+      return row.state === "needed" && hadData(key)
+    }
+    const selectedNeedsRelink = needsRelink(selected)
+    const showDetails = connected || hadData(selected)
     const list = (keys: readonly ConnectRow[]) => (
       <div className="flex flex-col gap-1">
         {keys.map((key) => {
           const row = items[key]
-          const warn = key === "gmail" && row.state === "ready" && expired
+          const warn = needsRelink(key)
           return (
             <button
               key={key}
@@ -137,12 +154,12 @@ export function AccountsPanel({
                 <span className="mt-1 block text-[11px] text-muted-foreground">{SUBTITLE[key]}</span>
               </span>
               {/* One outline pill for every state; only its icon is coloured: a green check once
-                  connected, a yellow alert while a Gmail mailbox needs signing in, a spinner while it works. */}
+                  connected, a yellow alert when a source needs signing in again, a spinner while it works. */}
               <span
                 data-status={warn ? "needs" : row.state}
                 className={cn(
                   "flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]",
-                  row.state === "ready"
+                  row.state === "ready" || warn
                     ? "border-line-strong text-foreground"
                     : "border-line text-muted-foreground",
                 )}
@@ -257,10 +274,21 @@ export function AccountsPanel({
                 </div>
                 {gmailWorking && selected === "gmail" ? (
                   <>
-                    <p className="m-0 flex items-center gap-2 text-xs">
-                      <Spinner />
-                      {gmailWorking.message}
-                    </p>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <p className="m-0 flex items-center gap-2">
+                        <Spinner />
+                        {gmailWorking.message}
+                      </p>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          void cancelConnect().catch((caught: unknown) => setStartError(errorText(caught)))
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
                     <PageShot
                       url="/api/install/gmail-page"
                       address="console.cloud.google.com"
@@ -276,13 +304,15 @@ export function AccountsPanel({
                     disabled={(item.action.disabled ?? false) || !isDesktop() || active || starting}
                     onClick={item.action.onClick}
                   >
-                    {selected === "imessage" ? (
-                      "Open System Settings"
-                    ) : (
-                      <>
-                        {item.action.label} {item.title}
-                      </>
-                    )}
+                    {selected === "imessage"
+                      ? "Open System Settings"
+                      : item.action.label === "Try again"
+                        ? "Try again"
+                        : selectedNeedsRelink
+                          ? selected === "whatsapp"
+                            ? "Relink WhatsApp"
+                            : `Reconnect ${item.title}`
+                          : `${item.action.label} ${item.title}`}
                   </Button>
                 ) : null}
                 {held ? (
@@ -292,7 +322,30 @@ export function AccountsPanel({
                       : "Wait for the sync to finish to connect this one."}
                   </p>
                 ) : null}
-                {connected ? item.details : null}
+                {showDetails ? item.details : null}
+                {connected && selected === "whatsapp" && isDesktop() ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="self-start"
+                    disabled={unlinking || connecting || syncing || active || starting}
+                    onClick={() => {
+                      setStartError(null)
+                      setUnlinking(true)
+                      void unlinkWhatsapp()
+                        .then(() =>
+                          Promise.all([
+                            client.invalidateQueries({ queryKey: ["accounts"] }),
+                            client.invalidateQueries({ queryKey: ["signed-in"] }),
+                          ]),
+                        )
+                        .catch((caught: unknown) => setStartError(errorText(caught)))
+                        .finally(() => setUnlinking(false))
+                    }}
+                  >
+                    {unlinking ? "Resetting link…" : "Reset WhatsApp link"}
+                  </Button>
+                ) : null}
                 {!connected && selected === "linkedin" ? (
                   <p className="text-xs leading-relaxed text-muted-foreground">
                     Sign in to LinkedIn in the window that opens. The next sync reads your connections.

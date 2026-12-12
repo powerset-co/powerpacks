@@ -523,7 +523,8 @@ export function Connect({
           else void connect(name)
         },
         disabled:
-          locked || (name === "gmail" && (!email.includes("@") || (known.length === 0 && !termsAccepted))),
+          locked ||
+          (name === "gmail" && known.length === 0 && (!email.includes("@") || !termsAccepted)),
       },
       children: (
         <>
@@ -542,8 +543,8 @@ export function Connect({
                 {command}
               </code>
             </>
-          ) : name === "whatsapp" && "stopped" in at ? (
-            // WhatsApp's stop and its reason (an expired code, a refused scan), with no command to run.
+          ) : "stopped" in at ? (
+            // Any source's stop and its reason (expired code, refused scan, Gmail OAuth failure), with no command to run.
             <>
               <Line bad>{at.line}</Line>
               {at.detail ? <Line>{at.detail}</Line> : null}
