@@ -394,8 +394,9 @@ class RenewTests(unittest.TestCase):
                 patch.object(accounts, "check_accounts_payload", return_value=check), \
                 patch.object(accounts, "add_account") as signed:
             daily.renew_gmail()
-        self.assertEqual([(call.args[1], call.kwargs["force"]) for call in signed.call_args_list],
-                         [("casey@example.com", True), ("jordan@example.com", False)])
+        self.assertEqual([(call.args[1], call.kwargs["force"], call.kwargs["non_interactive"])
+                          for call in signed.call_args_list],
+                         [("casey@example.com", True, True), ("jordan@example.com", False, True)])
 
 
 class ApiTests(unittest.TestCase):

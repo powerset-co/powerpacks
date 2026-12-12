@@ -26,6 +26,7 @@ REF_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 OVERLAY_PATHS = ("packs", "bin", "web/dist")
 TEST_MARKER = Path(".powerpacks/desktop/test-commit.json")
 SOURCE_VERSION = Path(".powerpacks/desktop/source-version")
+BUNDLE_VERSION = Path("/Applications/Powerpacks.app/Contents/Resources/powerpacks.version")
 
 
 def validate_ref(ref: str) -> str:
@@ -97,6 +98,15 @@ def apply_ref(root: Path, ref: str, *, archive_bytes: bytes | None = None) -> di
         "updated": updated,
         "applied_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
     }
+    sv_path = root / SOURCE_VERSION
+    if sv_path.is_file() and BUNDLE_VERSION.is_file():
+        current_sv = sv_path.read_text(encoding="utf-8").strip()
+        bundle_sv = BUNDLE_VERSION.read_text(encoding="utf-8").strip()
+        if current_sv and bundle_sv and current_sv != bundle_sv:
+            record["warning"] = (
+                "Installed Powerpacks.app bundle version differs from source-version; "
+                "restart Powerpacks once before re-applying so source.rs does not overwrite the overlay."
+            )
     marker.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     return record
 

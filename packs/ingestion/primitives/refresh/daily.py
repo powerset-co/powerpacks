@@ -516,7 +516,8 @@ def renew_gmail() -> None:
         return
     check = accounts.check_accounts_payload(MSGVAULT_HOME, emails)
     for email in check["accounts_to_authorize"]:
-        accounts.add_account(MSGVAULT_HOME, email, "", headless=False, force=email in check["expired_accounts"])
+        accounts.add_account(MSGVAULT_HOME, email, "", headless=False, force=email in check["expired_accounts"],
+                             non_interactive=True)
 
 
 def _manifest_error(manifest: dict, step: dict | None = None) -> str:

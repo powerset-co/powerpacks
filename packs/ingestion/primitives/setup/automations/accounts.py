@@ -279,11 +279,13 @@ def msgvault_account_authorize_command(home: Path, email: str, *, force: bool) -
 
 
 def add_account(home: Path, email: str, app_name: str, *, headless: bool, force: bool,
-                on_progress: Callable[[dict], None] | None = None) -> dict[str, Any]:
-    """Authorize with the saved Google session, handing sign-in to the user."""
+                on_progress: Callable[[dict], None] | None = None,
+                non_interactive: bool = False) -> dict[str, Any]:
+    """Authorize with the saved Google session, handing sign-in to the user unless `non_interactive`."""
     progress(f"Authorizing msgvault account {email}...")
     if not headless:
-        result = oauth_browser.authorize_account(home, email, app_name, force=force, on_progress=on_progress)
+        result = oauth_browser.authorize_account(home, email, app_name, force=force, on_progress=on_progress,
+                                                 non_interactive=non_interactive)
         if result["status"] == "ok":
             progress("msgvault account authorized.")
             set_mailbox_removed(home, email, False)

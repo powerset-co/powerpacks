@@ -133,6 +133,9 @@ async function authorize(request, { launchChrome, progress, returnFocus }) {
         continue;
       }
       if (action.kind === "human") {
+        if (request.nonInteractive) {
+          return { status: "needs_user_action", message: "Google sign-in is needed to reconnect this mailbox." };
+        }
         progress("sign_in");
         await context.close();
         context = await launchChrome(request.profileDir, false);
