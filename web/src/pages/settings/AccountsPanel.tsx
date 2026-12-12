@@ -124,7 +124,9 @@ export function AccountsPanel({
       const row = items[key]
       const entries = sourceAccounts(key)
       if (entries.some((entry) => entry.health === "error")) {
-        return key === "gmail" ? row.state === "ready" || hadData(key) : row.state !== "working" && hadData(key)
+        return key === "gmail"
+          ? row.state === "ready" || hadData(key)
+          : row.state !== "working" && hadData(key)
       }
       return row.state === "needed" && hadData(key)
     }
@@ -304,15 +306,21 @@ export function AccountsPanel({
                     disabled={(item.action.disabled ?? false) || !isDesktop() || active || starting}
                     onClick={item.action.onClick}
                   >
-                    {selected === "imessage"
-                      ? "Open System Settings"
-                      : item.action.label === "Try again"
-                        ? "Try again"
-                        : selectedNeedsRelink
-                          ? selected === "whatsapp"
-                            ? "Relink WhatsApp"
-                            : `Reconnect ${item.title}`
-                          : `${item.action.label} ${item.title}`}
+                    {selected === "imessage" ? (
+                      "Open System Settings"
+                    ) : item.action.label === "Try again" ? (
+                      "Try again"
+                    ) : selectedNeedsRelink ? (
+                      selected === "whatsapp" ? (
+                        "Relink WhatsApp"
+                      ) : (
+                        <>Reconnect {item.title}</>
+                      )
+                    ) : (
+                      <>
+                        {item.action.label} {item.title}
+                      </>
+                    )}
                   </Button>
                 ) : null}
                 {held ? (

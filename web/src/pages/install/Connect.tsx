@@ -523,8 +523,7 @@ export function Connect({
           else void connect(name)
         },
         disabled:
-          locked ||
-          (name === "gmail" && known.length === 0 && (!email.includes("@") || !termsAccepted)),
+          locked || (name === "gmail" && known.length === 0 && (!email.includes("@") || !termsAccepted)),
       },
       children: (
         <>

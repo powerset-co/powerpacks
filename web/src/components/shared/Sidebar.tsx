@@ -175,10 +175,7 @@ function Item({ page, rail, alert = false }: { page: Page; rail: boolean; alert?
       {alert && (
         <span
           aria-label="Needs sign-in"
-          className={cn(
-            "size-2 shrink-0 rounded-full bg-warn",
-            rail ? "absolute top-2 right-2" : "ml-auto",
-          )}
+          className={cn("size-2 shrink-0 rounded-full bg-warn", rail ? "absolute top-2 right-2" : "ml-auto")}
         />
       )}
     </NavLink>
