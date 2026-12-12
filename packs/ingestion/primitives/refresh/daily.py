@@ -30,6 +30,7 @@ The Codex and Claude scheduled tasks (tasks.py) stay for anyone who wants them; 
 longer offers or installs them.
 
 Changelog:
+  2026-12-11: iMessage counts as connected once Full Disk Access lets Messages be read, not only once `imessage.contacts.csv` exists, so Refresh now imports iMessage connected after onboarding.
   2026-12-07: the refresh is on by default: an install with no saved settings is set to weekly on
     Monday at 9:00 AM when the server starts. Settings saved earlier, on or off, are kept.
   2026-11-18: a refresh that did not fail ends by uploading the network to the cloud, on installs
@@ -104,9 +105,15 @@ LOGBOOK_TIMEOUT_SECONDS = 30 * 60
 # A missed run waits for the next one instead when that is this close.
 CATCH_UP_WINDOW = timedelta(hours=6)
 SOURCES: tuple[SourceName, ...] = ("linkedin", "gmail", "imessage", "whatsapp")
-# The install step that holds each source's import.
+# The install steps that hold each source's sync and import.
 IMPORT_STEP: dict[SourceName, str] = {"linkedin": "linkedin", "gmail": "gmail_import",
                                       "imessage": "imessage_import", "whatsapp": "whatsapp_import"}
+SOURCE_SYNC_STEPS: dict[SourceName, tuple[str, ...]] = {
+    "linkedin": ("linkedin",),
+    "gmail": ("gmail_sync", "gmail_import"),
+    "imessage": ("imessage_import",),
+    "whatsapp": ("whatsapp_sync", "whatsapp_import"),
+}
 ACCOUNTS_HREF = "/accounts?source="
 # Scheduled tasks (/tasks), which reconnects each expired Gmail mailbox in place.
 REFRESH_HREF = "/tasks"
@@ -475,9 +482,10 @@ def _read(path: Path) -> str:
 
 
 def connected_sources(root: Path) -> list[SourceName]:
-    """The sources set up on this Mac: each has data from an earlier import, or for LinkedIn a saved
-    sign-in (a first read that died before writing Connections.csv is still LinkedIn to refresh)."""
-    from packs.ingestion.primitives.accounts.accounts import MSGVAULT_HOME
+    """The sources set up on this Mac: each has data from an earlier import, or a saved sign-in /
+    permission (LinkedIn's cookies, macOS Full Disk Access for Messages), so Refresh now brings in
+    a source connected after onboarding too."""
+    from packs.ingestion.primitives.accounts.accounts import MSGVAULT_HOME, _messages_readable
     from packs.ingestion.primitives.discover.linkedin.connections import BROWSER_PROFILE
     from packs.ingestion.primitives.discover.messages.wacli.paths import DEFAULT_STORE
     from packs.ingestion.primitives.setup.automations.accounts import stored_mailboxes
@@ -487,7 +495,7 @@ def connected_sources(root: Path) -> list[SourceName]:
         found.append("linkedin")
     if stored_mailboxes(MSGVAULT_HOME):
         found.append("gmail")
-    if (root / IMESSAGE_CONTACTS).is_file():
+    if (root / IMESSAGE_CONTACTS).is_file() or _messages_readable():
         found.append("imessage")
     store = DEFAULT_STORE if DEFAULT_STORE.is_absolute() else root / DEFAULT_STORE
     if (store / "wacli.db").is_file():
@@ -511,8 +519,24 @@ def renew_gmail() -> None:
         accounts.add_account(MSGVAULT_HOME, email, "", headless=False, force=email in check["expired_accounts"])
 
 
+def _manifest_error(manifest: dict, step: dict | None = None) -> str:
+    """The real error behind a failed step when recorded, else the step's or manifest's message."""
+    if isinstance(step, dict) and step.get("error"):
+        return str(step["error"]).strip()
+    action = manifest.get("action")
+    details = action.get("details") if isinstance(action, dict) else None
+    if isinstance(details, dict):
+        detail = str(details.get("error") or details.get("message") or "").strip()
+        if detail:
+            return detail
+    if isinstance(step, dict) and step.get("message"):
+        return str(step["message"]).strip()
+    return str(manifest.get("message") or "").strip()
+
+
 def problems_after(connected: list[SourceName], manifest: dict, *, gmail: dict[str, str],
-                   linkedin: bool, imessage: bool, whatsapp: bool, run_id: int | None = None) -> list[Problem]:
+                   linkedin: bool, imessage: bool, whatsapp: bool, run_id: int | None = None,
+                   cloud_error: str = "") -> list[Problem]:
     """What the person must do, from each connected source's sign-in after the run and the run's record."""
     found: list[Problem] = []
     expired = sorted(email for email, state in gmail.items() if state in ("missing_token", "reauthorization_required"))
@@ -527,24 +551,36 @@ def problems_after(connected: list[SourceName], manifest: dict, *, gmail: dict[s
                              "Fix Messages", ACCOUNTS_HREF + "imessage"))
     if "whatsapp" in connected and not whatsapp:
         found.append(Problem("whatsapp", "WhatsApp unlinked this Mac",
-                             "Scan the QR code again on Accounts to keep WhatsApp in sync.",
+                             "Link WhatsApp again on Accounts to keep WhatsApp in sync.",
                              "Link WhatsApp", ACCOUNTS_HREF + "whatsapp"))
     if "linkedin" in connected and not linkedin:
         found.append(Problem("linkedin", "LinkedIn signed out",
                              "Sign in to LinkedIn again on Accounts so new connections are read.",
                              "Sign in to LinkedIn", ACCOUNTS_HREF + "linkedin"))
+    steps = manifest.get("steps") or {}
     if manifest.get("status") in ("failed", "waiting"):
         stopped = manifest["status"] == "failed"
-        # What stopped this run, saved with it: the failed step's own line, else the record's.
-        failed_steps = [step for step in (manifest.get("steps") or {}).values()
-                        if isinstance(step, dict) and step.get("status") == "failed" and step.get("message")]
-        message = str(failed_steps[0]["message"] if failed_steps else manifest.get("message") or "")
+        # What stopped this run, saved with it: the failed step's real error, else its line.
+        failed_steps = [step for step in steps.values()
+                        if isinstance(step, dict) and step.get("status") == "failed"]
+        message = _manifest_error(manifest, failed_steps[0] if failed_steps else None)
         # The install record's generic stop line speaks of installing; a refresh says it in its own words.
         if not message or message.startswith("Installation stopped"):
             message = STOPPED_DETAIL if stopped else "Open Scheduled tasks to see what it needs."
         found.append(Problem("refresh", "The refresh stopped" if stopped else "The refresh needs you",
                              message, "Open Scheduled tasks",
                              REFRESH_HREF if run_id is None else f"{REFRESH_HREF}?run={run_id}"))
+    else:
+        # When one source failed mid-sync and the rest of the refresh completed, report that source's error.
+        for source in connected:
+            failed = [steps[name] for name in SOURCE_SYNC_STEPS[source]
+                      if isinstance(steps.get(name), dict) and steps[name].get("status") == "failed"]
+            if failed:
+                detail = str(failed[0].get("error") or failed[0].get("message") or STOPPED_DETAIL).strip()
+                found.append(Problem(source, f"{source.capitalize()} sync failed", detail,
+                                     "Open Accounts", ACCOUNTS_HREF + source))
+    if cloud_error:
+        found.append(Problem("cloud", "Cloud upload failed", cloud_error, "Refresh now", REFRESH_HREF))
     return found
 
 
@@ -552,8 +588,9 @@ def sources_after(connected: list[SourceName], manifest: dict, mailboxes: tuple[
     steps = manifest.get("steps") or {}
     result: list[SourceRun] = []
     for source in connected:
+        states = [(steps.get(name) or {}).get("status", "") for name in SOURCE_SYNC_STEPS[source]]
         state = (steps.get(IMPORT_STEP[source]) or {}).get("status", "")
-        status = "synced" if state == "completed" else "failed" if state == "failed" else "skipped"
+        status = "failed" if "failed" in states else "synced" if state == "completed" else "skipped"
         result.append(SourceRun(source, status, list(mailboxes) if source == "gmail" and status == "synced" else []))
     return result
 
@@ -586,21 +623,25 @@ def powerset_signed_in(root: Path) -> bool:
     return True
 
 
-def sync_to_cloud(root: Path) -> None:
+def sync_to_cloud(root: Path) -> str:
     """A Powerset team install uploads the refreshed network to the cloud (sync_cloud.py sends only
-    what changed). Other installs upload nothing. A failed upload is printed to the run's log and
-    never fails the refresh: the next refresh sends what this one did not."""
+    what changed). Other installs upload nothing. Returns '' on success or skip, else an error line."""
     from packs.shared.web import account
 
     if not account.is_team(account.read(root).get("email")):
-        return
+        return ""
     try:
         completed = subprocess.run([project_python(root), CLOUD_SYNC, "--root", str(root)], cwd=root,
                                    stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                    timeout=CLOUD_SYNC_TIMEOUT_SECONDS)
         print("cloud sync:", completed.stdout, completed.stderr, sep="\n", flush=True)
-    except Exception as caught:  # noqa: BLE001 - the refresh itself succeeded
+        if completed.returncode != 0:
+            lines = (completed.stderr or completed.stdout).strip().splitlines()
+            return lines[-1] if lines else f"sync_cloud exited {completed.returncode}"
+        return ""
+    except Exception as caught:  # noqa: BLE001 - recorded on the run
         print(f"cloud sync did not run: {type(caught).__name__}: {caught}", flush=True)
+        return f"{type(caught).__name__}: {caught}"
 
 
 def run_once(root: Path, run_id: int) -> Run:
@@ -640,6 +681,11 @@ def run_once(root: Path, run_id: int) -> Run:
             error = "An import was already running, so this refresh didn't start."
         elif completed.returncode < 0:
             error = "The import was stopped before it finished (another import started)."
+        elif completed.returncode != 0:
+            manifest_after = InstallStatus(root).read()
+            if manifest_after.get("status") not in ("failed", "waiting"):
+                lines = (completed.stderr or completed.stdout).strip().splitlines()
+                error = lines[-1] if lines else f"onboard exited {completed.returncode}"
     except Exception as caught:  # noqa: BLE001 - recorded on the run
         traceback.print_exc()
         error = f"{type(caught).__name__}: {caught}"
@@ -649,14 +695,14 @@ def run_once(root: Path, run_id: int) -> Run:
     manifest = InstallStatus(root).read() if not error else {"status": "failed", "message": error, "steps": {}}
     signins = gmail_signins()
     after = signed_in(signins, sources=tuple(connected))
-    problems = problems_after(connected, manifest, gmail=signins if "gmail" in connected else {},
-                              linkedin=after.linkedin, imessage=after.imessage, whatsapp=after.whatsapp,
-                              run_id=run_id)
     sources = sources_after(connected, manifest, ready.healthy_mailboxes if ready else ())
     failed = manifest.get("status") == "failed" or bool(error)
+    waiting = manifest.get("status") == "waiting"
+    cloud_error = sync_to_cloud(root) if not failed and not waiting else ""
+    problems = problems_after(connected, manifest, gmail=signins if "gmail" in connected else {},
+                              linkedin=after.linkedin, imessage=after.imessage, whatsapp=after.whatsapp,
+                              run_id=run_id, cloud_error=cloud_error)
     status: Status = "failed" if failed else "needs_you" if problems else "ok"
-    if not failed:
-        sync_to_cloud(root)
     _update(root, run_id, status=status, finished_at=_iso(now()), sources=sources, problems=problems,
             people_after=_count_people(root / PEOPLE_CSV),
             index_rebuilt=int(_read(root / INDEX_FINGERPRINT) != fingerprint and bool(_read(root / INDEX_FINGERPRINT))),

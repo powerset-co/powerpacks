@@ -26,6 +26,7 @@ it("checks the linked profile and copies another one picked", async () => {
   })
   vi.stubGlobal("fetch", fetchMock)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const invalidate = vi.spyOn(client, "invalidateQueries")
   render(
     <QueryClientProvider client={client}>
       <BrowserProfiles />
@@ -41,4 +42,5 @@ it("checks the linked profile and copies another one picked", async () => {
     "/accounts/api/chrome-profile",
     expect.objectContaining({ method: "POST" }),
   )
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["signed-in"] })
 })

@@ -18,6 +18,7 @@ sign-in writes it (msgvault's tokens, macOS's Full Disk Access, wacli's link, th
 sign-in browser's LinkedIn session).
 
 Changelog:
+  2026-12-11: `_imessage_account` reads `chat.db` through the same fresh child process as `_messages_readable` so granting Full Disk Access with "Later" no longer leaves Accounts reporting "Needs Full Disk Access."
   2026-11-04: shorter Gmail notes, one wording for every source's staleness; Accounts' card points to Scheduled tasks for a reconnect.
   2026-11-04: `signed_in` also names the mailboxes signed in now (`healthy_mailboxes`), so a refresh
               syncs those while an expired one waits for its reconnect instead of stopping all of Gmail.
@@ -65,16 +66,21 @@ Health = Literal["ok", "warning", "error", "off"]
 # auth-check verdicts (setup/automations/accounts.py CHECK_BUCKETS).
 SignIn = Literal["healthy", "missing_token", "reauthorization_required", "transient_error"]
 
-# A daily refresh that has not landed for this long is worth a warning.
+# Staleness window follows the scheduled refresh frequency (daily -> 2d, weekly -> 9d, monthly -> 35d).
 STALE_SYNC_DAYS = 2
+STALE_DAYS_BY_FREQUENCY: dict[str, int] = {"daily": 2, "weekly": 9, "monthly": 35}
 # LinkedIn has no sync: the user re-downloads Connections.csv now and then.
 STALE_LINKEDIN_DAYS = 30
 
 MSGVAULT_HOME = DEFAULT_MSGVAULT_DB.parent
-# Seconds from Chrome's cookie epoch (1601-01-01) to Unix time's.
-# Reads Messages' store, or exits non-zero: run in a child process (_messages_readable).
-_MESSAGES_PROBE = ("import sqlite3, sys; sqlite3.connect(f'file:{sys.argv[1]}?mode=ro', uri=True)"
-                   ".execute('SELECT COUNT(*) FROM sqlite_master').fetchone()")
+# Reads Messages' count and newest date, or exits non-zero: run in a fresh child process
+# (_messages_stats), because macOS caches a Full Disk Access denial per process until restart.
+_MESSAGES_PROBE = (
+    "import json, sqlite3, sys; "
+    "row = sqlite3.connect(f'file:{sys.argv[1]}?mode=ro', uri=True)"
+    ".execute('SELECT COUNT(*), MAX(date) FROM message').fetchone(); "
+    "print(json.dumps(list(row)))"
+)
 IMESSAGE_MANIFEST = MESSAGES_OUT_DIR / "imessage.manifest.json"
 WHATSAPP_MANIFEST = MESSAGES_OUT_DIR / "whatsapp.contacts.csv.manifest.json"
 GMAIL_MANIFEST = DEFAULT_DISCOVER_DIR / "gmail" / "manifest.json"
@@ -135,11 +141,24 @@ def _linkedin_session() -> bool:
     return has_cookie(BROWSER_PROFILE.expanduser() / "Default" / "Cookies", "linkedin.com", "li_at")
 
 
+def _messages_stats() -> tuple[int, int | None] | None:
+    """Messages count and newest Apple timestamp, read in a fresh child process: macOS answers a
+    process once, so only a new one sees a permission granted since."""
+    completed = subprocess.run([sys.executable, "-c", _MESSAGES_PROBE, str(DEFAULT_CHAT_DB)],
+                               capture_output=True, text=True)
+    if completed.returncode != 0:
+        return None
+    try:
+        messages, latest = json.loads(completed.stdout)
+    except (ValueError, TypeError):
+        return None
+    return int(messages), latest
+
+
 def _messages_readable() -> bool:
     """Whether macOS lets Powerpacks read Messages (Full Disk Access), asked in a fresh child
     process: macOS answers a process once, so only a new one sees a permission granted since."""
-    return subprocess.run([sys.executable, "-c", _MESSAGES_PROBE, str(DEFAULT_CHAT_DB)],
-                          capture_output=True).returncode == 0
+    return _messages_stats() is not None
 
 
 def _whatsapp_linked() -> bool:
@@ -198,7 +217,7 @@ def _gmail_accounts(signins: dict[str, SignIn] | None) -> list[Account]:
         return [Account("gmail", "Gmail", "off", "Not connected", 0, 0, None, None)]
     rows = _gmail_rows(DEFAULT_MSGVAULT_DB, emails)
     contacts = _gmail_contacts()
-    return [_gmail_account(row, signins[row.email], contacts.get(row.email, 0)) for row in rows]
+    return [_gmail_account(row, signins[row.email.lower()], contacts.get(row.email.lower(), 0)) for row in rows]
 
 
 def _gmail_rows(db: Path, emails: tuple[str, ...]) -> list[_GmailRow]:
@@ -231,7 +250,7 @@ def _gmail_rows(db: Path, emails: tuple[str, ...]) -> list[_GmailRow]:
 
 def _gmail_contacts() -> dict[str, int]:
     manifest = _read_json(GMAIL_MANIFEST)
-    return {child["account_email"]: child["contacts"] for child in manifest.get("children", [])}
+    return {child["account_email"].lower(): child["contacts"] for child in manifest.get("children", [])}
 
 
 def _gmail_account(row: _GmailRow, signin: SignIn, contacts: int) -> Account:
@@ -256,8 +275,9 @@ def _gmail_health(row: _GmailRow, signin: SignIn) -> tuple[Health, str]:
     if row.last_run_status == "failed":
         # Signed in, so it's the sync to retry, not the sign-in.
         return "warning", f"Last sync failed: {row.last_run_error or 'unknown error'}"
-    if _days_since(row.last_sync_at) > STALE_SYNC_DAYS:
-        return "warning", "No sync in the last 2 days"
+    stale_days = _stale_sync_days()
+    if _days_since(row.last_sync_at) > stale_days:
+        return "warning", f"No sync in the last {stale_days} days"
     if signin == "transient_error":
         return "warning", "Couldn't reach Google to check the sign-in."
     return "ok", "Up to date"
@@ -270,12 +290,11 @@ def _imessage_account() -> Account:
     manifest = _read_json(IMESSAGE_MANIFEST)
     contacts = manifest.get("counts", {}).get("contacts", 0)
     imported_at = manifest.get("completed_at")
-    try:
-        with sqlite3.connect(f"file:{DEFAULT_CHAT_DB}?mode=ro", uri=True) as conn:
-            messages, latest = conn.execute("SELECT COUNT(*), MAX(date) FROM message").fetchone()
-    except sqlite3.Error:
+    stats = _messages_stats()
+    if stats is None:
         return Account("imessage", "iMessage", "error", "Needs Full Disk Access.",
                        0, contacts, None, imported_at)
+    messages, latest = stats
     health, note = _import_health(imported_at)
     return Account("imessage", "iMessage", health, note, messages, contacts,
                    apple_timestamp_to_iso(latest), imported_at)
@@ -327,11 +346,21 @@ def _linkedin_account() -> Account:
 # ---------------------------------------------------------------- shared
 
 
+def _stale_sync_days() -> int:
+    from packs.ingestion.primitives.refresh.daily import read_settings
+
+    settings = read_settings(Path.cwd())
+    if not settings.enabled:
+        return STALE_SYNC_DAYS
+    return STALE_DAYS_BY_FREQUENCY.get(settings.frequency, STALE_SYNC_DAYS)
+
+
 def _import_health(imported_at: str | None) -> tuple[Health, str]:
     if imported_at is None:
         return "off", "Not imported yet"
-    if _days_since(imported_at) > STALE_SYNC_DAYS:
-        return "warning", "No sync in the last 2 days"
+    stale_days = _stale_sync_days()
+    if _days_since(imported_at) > stale_days:
+        return "warning", f"No sync in the last {stale_days} days"
     return "ok", "Up to date"
 
 

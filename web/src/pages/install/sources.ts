@@ -62,8 +62,10 @@ export function standing(
       pairCode: own.action?.pair_code,
       qrFailed: own.action?.qr_failed,
     }
-  // Stopped: failed, or waiting with nothing left running (a password, a closed window). It comes
-  // before the sign-in answer: a Gmail mailbox added to a signed-in one can stop.
+  // Single-account sources: a live session supersedes an older stopped connect record.
+  if (source !== "gmail" && signed?.[source]) return { state: "ready" }
+  // Stopped: failed, or waiting with nothing left running (a password, a closed window). For Gmail
+  // this comes before the sign-in answer: a mailbox added to a signed-in one can stop.
   if (own && (own.status === "failed" || own.status === "waiting"))
     return {
       state: "needed",
