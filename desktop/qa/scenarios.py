@@ -809,6 +809,145 @@ def accounts_linkedin_session(app: App) -> None:
         app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
 
 
+FAKE_RELINK_STATE = """(() => {
+  if (!window.__qaFetch) window.__qaFetch = window.fetch;
+  window.__qaWhatsappLinked = false;
+  window.__qaLogoutCalls = 0;
+  const json = (body) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+  const now = new Date().toISOString();
+  window.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.startsWith('/accounts/api/whatsapp-logout')) {
+      window.__qaLogoutCalls += 1;
+      window.__qaWhatsappLinked = false;
+      return json({ status: 'logged_out' });
+    }
+    if (url.startsWith('/accounts/api/signed-in')) {
+      return json({
+        linkedin: false,
+        gmail: true,
+        imessage: false,
+        whatsapp: window.__qaWhatsappLinked,
+        mailboxes: ['casey@example.com'],
+        healthy_mailboxes: ['casey@example.com'],
+      });
+    }
+    if (url.startsWith('/accounts/api/accounts')) {
+      return json({
+        accounts: [
+          { source: 'gmail', name: 'casey@example.com', health: 'ok', note: 'Up to date', messages: 1200, contacts: 85, latest_message_at: now, last_sync_at: now },
+          { source: 'imessage', name: 'iMessage', health: 'error', note: 'Needs Full Disk Access.', messages: 0, contacts: 0, latest_message_at: null, last_sync_at: null },
+          {
+            source: 'whatsapp',
+            name: 'WhatsApp',
+            health: window.__qaWhatsappLinked ? 'ok' : 'error',
+            note: window.__qaWhatsappLinked ? 'Up to date' : 'WhatsApp unlinked this Mac. Link it again on Accounts.',
+            messages: 580,
+            contacts: 95,
+            latest_message_at: now,
+            last_sync_at: now,
+          },
+          {
+            source: 'linkedin',
+            name: 'LinkedIn',
+            health: 'error',
+            note: 'LinkedIn signed out. Sign in again to keep connections in sync.',
+            messages: 0,
+            contacts: 412,
+            latest_message_at: null,
+            last_sync_at: now,
+          },
+        ],
+        jobs: {},
+        scheduled: 'weekly on Monday at 9:00 AM',
+      });
+    }
+    if (url.startsWith('/api/install/connect')) {
+      return json({ step: 'runtime', status: 'waiting', installer_pid: 0, message: '', steps: {}, action: null });
+    }
+    if (url.startsWith('/accounts/api/chrome-profiles')) {
+      return json({ profiles: [], linked: null });
+    }
+    return window.__qaFetch(input, init);
+  };
+  return true;
+})()"""
+
+
+def accounts_relink_states(app: App) -> None:
+    """Lapsed LinkedIn and WhatsApp sessions flag Accounts in the sidebar, show amber Needs sign-in
+    pills while preserving stats/details, and offer Reconnect/Relink and Reset WhatsApp link."""
+    try:
+        app.go("/people", {"css": "main"}, PAGE)
+        app.js("(localStorage.setItem('accounts.howItWorks', 'true'), true)")
+        app.js(FAKE_RELINK_STATE)
+        app.go("/accounts?source=linkedin", {"text": "Your connections"}, PAGE)
+        app.wait_for(
+            "document.querySelector('[data-nav=\"accounts\"]')?.getAttribute('data-needs-attention') === 'true'",
+            PAGE,
+            "Sidebar flags Accounts with amber attention dot",
+        )
+        app.wait_for(
+            "[...document.querySelectorAll('button')].some((b) => b.textContent.includes('LinkedIn') && b.textContent.includes('Needs sign-in'))",
+            PAGE,
+            "LinkedIn row shows Needs sign-in pill",
+        )
+        app.wait_for(
+            "[...document.querySelectorAll('button')].some((b) => b.textContent.includes('WhatsApp') && b.textContent.includes('Needs sign-in'))",
+            PAGE,
+            "WhatsApp row shows Needs sign-in pill",
+        )
+        app.wait_for(
+            "[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Reconnect LinkedIn') && document.body.textContent.includes('412')",
+            CLICK,
+            "Lapsed LinkedIn shows Reconnect LinkedIn and preserves 412 contacts",
+        )
+        app.picture("accounts-relink-linkedin")
+        app.click({"text": "WhatsApp", "exact": True})
+        app.wait_for(
+            "[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Relink WhatsApp') && document.body.textContent.includes('580')",
+            CLICK,
+            "Lapsed WhatsApp shows Relink WhatsApp and preserves 580 messages",
+        )
+        app.picture("accounts-relink-whatsapp")
+        app.js("(window.__qaWhatsappLinked = true, true)")
+        app.go("/people", {"css": "main"}, PAGE)
+        app.go("/accounts?source=whatsapp", {"text": "Reset WhatsApp link"}, PAGE)
+        app.click({"text": "Reset WhatsApp link", "exact": True})
+        app.wait_for(
+            "window.__qaLogoutCalls === 1",
+            CLICK,
+            "Reset WhatsApp link calls /accounts/api/whatsapp-logout",
+        )
+    finally:
+        app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
+
+
+def accounts_sidebar_attention(app: App) -> None:
+    """In browser mode too, Sidebar flags Accounts with data-needs-attention when a previously
+    synced source has health=error, and AccountsSettings drops the old LinkedIn download link."""
+    try:
+        app.go("/people", {"css": "main"}, PAGE)
+        app.js(FAKE_RELINK_STATE)
+        app.go("/accounts", {"text": "LinkedIn", "exact": True}, PAGE)
+        app.wait_for(
+            "document.querySelector('[data-nav=\"accounts\"]')?.getAttribute('data-needs-attention') === 'true'",
+            PAGE,
+            "Sidebar flags Accounts with amber attention dot",
+        )
+        app.click({"text": "LinkedIn", "exact": True})
+        app.wait_for(
+            "document.body.textContent.includes('LinkedIn signed out') && document.body.textContent.includes('412')",
+            CLICK,
+            "LinkedIn card shows signed-out note and 412 connections",
+        )
+        if app.shows({"text": "Download from LinkedIn"}):
+            raise Failed("LinkedIn card still shows outdated Download from LinkedIn link")
+        app.picture("accounts-sidebar-attention")
+    finally:
+        app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
+
+
 SCENARIOS = {
     "people-open": people_open,
     "people-menus": people_menus,
@@ -835,6 +974,8 @@ SCENARIOS = {
     "accounts-refresh-prompt": accounts_refresh_prompt,
     "linkedin-session-standing": linkedin_session_standing,
     "accounts-linkedin-session": accounts_linkedin_session,
+    "accounts-relink-states": accounts_relink_states,
+    "accounts-sidebar-attention": accounts_sidebar_attention,
     "accounts-gmail-remove": accounts_gmail_remove,
     "tasks-gmail-stale": tasks_gmail_stale,
     "chat-access-pill": chat_access_pill,
@@ -842,4 +983,4 @@ SCENARIOS = {
 }
 
 # Need the desktop bridge (chat and desktop AccountsPanel run only in the app): left out of a --browser run.
-NATIVE_ONLY = {"search-set-picker", "accounts-linkedin-session"}
+NATIVE_ONLY = {"search-set-picker", "accounts-linkedin-session", "accounts-relink-states"}

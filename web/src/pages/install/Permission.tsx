@@ -32,7 +32,7 @@ export function Permission() {
         <div className="flex min-h-8 items-center gap-2 pl-10">
           <ArrowUp size={24} className="shrink-0 text-primary" aria-hidden="true" />
           <p className="m-0 flex-1 text-xs text-muted-foreground">
-            Drag Powerpacks into the list, then turn it on.
+            Drag Powerpacks into the list, then turn it on. If macOS asks to Quit &amp; Reopen, click Later.
           </p>
         </div>
         <div className="flex items-center gap-2">

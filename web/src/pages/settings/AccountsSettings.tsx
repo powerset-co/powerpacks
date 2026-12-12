@@ -21,7 +21,6 @@ import { ConnectionRow } from "@/components/shared/ConnectionRow"
 
 // While a sync or sign-in runs, re-read the accounts (and their jobs) this often.
 const JOB_POLL_MS = 2_000
-const LINKEDIN_EXPORT_URL = "https://www.linkedin.com/mypreferences/d/download-my-data"
 
 function busy(job: Job | undefined): boolean {
   return job?.state === "running"
@@ -181,22 +180,11 @@ function AccountDetails({ account, job }: AccountDetailsProps) {
 }
 
 /** What a card asks of the person: a Gmail mailbox reconnects (when its sign-in expired) or is
- *  removed right here; a stale LinkedIn export goes to LinkedIn's download. Syncing is Scheduled
- *  tasks' (Refresh now and the daily run), so no card syncs on its own. */
+ *  removed right here. Syncing is Scheduled tasks' (Refresh now and the weekly run). */
 function CardAction({ account }: { account: Account }) {
   if (account.source === "gmail")
     return <MailboxActions email={account.name} expired={account.health === "error"} />
-  if (account.source !== "linkedin" || account.health !== "warning") return null
-  return (
-    <a
-      href={LINKEDIN_EXPORT_URL}
-      target="_blank"
-      rel="noreferrer"
-      className="text-xs font-semibold text-info no-underline hover:underline"
-    >
-      Download from LinkedIn
-    </a>
-  )
+  return null
 }
 
 /** Reconnect opens Google's sign-in and syncs once it lands; Remove stops listing and syncing the
