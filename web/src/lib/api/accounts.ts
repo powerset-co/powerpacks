@@ -76,3 +76,8 @@ export function reconnectGmail(email: string): Promise<void> {
 export function removeGmail(email: string): Promise<void> {
   return post("/accounts/api/remove", { email }, "Couldn't remove that mailbox.")
 }
+
+/** Clears a stale or revoked WhatsApp device link so the user can link again cleanly. */
+export function unlinkWhatsapp(): Promise<void> {
+  return post("/accounts/api/whatsapp-logout", {}, "Couldn't reset the WhatsApp link.")
+}

@@ -547,14 +547,14 @@ it("keeps an expired mailbox connected, its reconnect left to Scheduled tasks, t
   )
 })
 
-it("shows Try again when a mailbox added to a signed-in Gmail stops, not Connected", async () => {
+it("shows Try again and the stop reason when a mailbox added to a signed-in Gmail stops, not Connected", async () => {
   state.signed = { ...NONE, gmail: true, mailboxes: ["casey@example.com"] }
   state.connect = { ...NOTHING, step: "gmail_login", status: "failed", message: "Gmail sign-in stopped." }
   mount()
   const gmail = row("Gmail")
   expect(await within(gmail).findByRole("button", { name: "Gmail: Try again" })).toBeTruthy()
   expect(within(gmail).queryByText("Connected")).toBeNull()
-  expect(within(gmail).queryByText("Gmail sign-in stopped.")).toBeNull()
+  expect(within(gmail).getByText("Gmail sign-in stopped.")).toBeTruthy()
 })
 
 it("shows LinkedIn Connected when signed in, even if an earlier connect record stopped", async () => {

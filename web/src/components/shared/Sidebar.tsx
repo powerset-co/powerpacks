@@ -6,6 +6,7 @@ import { useFeatures } from "@/lib/features"
 import { useQuery } from "@tanstack/react-query"
 
 import { ACCOUNT_KEY, fetchAccount } from "@/lib/api/account"
+import { fetchAccounts } from "@/lib/api/accounts"
 import { AGENT, PAGES, type Page, type PageKey } from "@/lib/nav"
 import { COLLAPSED_KEY, DEFAULT_WIDTH, MAX_WIDTH, MIN_WIDTH, WIDTH_KEY } from "@/lib/sidebar"
 import { readStored, writeStored } from "@/lib/storage"
@@ -64,6 +65,17 @@ export function Sidebar() {
   const features = useFeatures()
   // The Team page is the Powerset team's: shown to a signed-in @powerset.co account.
   const account = useQuery({ queryKey: ACCOUNT_KEY, queryFn: ({ signal }) => fetchAccount(signal) })
+  const accounts = useQuery({
+    queryKey: ["accounts", "sidebar"],
+    queryFn: ({ signal }) => fetchAccounts(signal),
+    retry: false,
+  })
+  const accountsNeedAttention =
+    accounts.data?.accounts.some(
+      (entry) =>
+        entry.health === "error" &&
+        (entry.source === "gmail" || entry.last_sync_at !== null || entry.messages > 0 || entry.contacts > 0),
+    ) ?? false
   const onTeam = account.data?.email?.toLowerCase().endsWith("@powerset.co") ?? false
   const [collapsed, setCollapsed] = useState(
     () => readStored("local", COLLAPSED_KEY, (raw) => (typeof raw === "boolean" ? raw : null)) ?? false,
@@ -134,7 +146,7 @@ export function Sidebar() {
       <ul className="m-0 flex shrink-0 list-none flex-col gap-0.5 p-2">
         {PAGES.filter((page) => page.key !== "team" || (onTeam && features.team)).map((page) => (
           <li key={page.key}>
-            <Item page={page} rail={rail} />
+            <Item page={page} rail={rail} alert={page.key === "accounts" && accountsNeedAttention} />
           </li>
         ))}
       </ul>
@@ -144,21 +156,31 @@ export function Sidebar() {
   )
 }
 
-function Item({ page, rail }: { page: Page; rail: boolean }) {
+function Item({ page, rail, alert = false }: { page: Page; rail: boolean; alert?: boolean }) {
   const Icon = ICONS[page.key]
   return (
     <NavLink
       to={page.href}
       data-nav={page.key}
-      title={rail ? page.label : undefined}
+      data-needs-attention={alert ? "true" : undefined}
+      title={rail ? (alert ? `${page.label} — needs sign-in` : page.label) : undefined}
       className={cn(
-        "flex h-9 items-center gap-2.5 rounded-[var(--radius-s)] px-2.5 text-[13px] font-medium text-muted-foreground no-underline transition-colors duration-fast ease-out hover:bg-secondary hover:text-foreground",
+        "relative flex h-9 items-center gap-2.5 rounded-[var(--radius-s)] px-2.5 text-[13px] font-medium text-muted-foreground no-underline transition-colors duration-fast ease-out hover:bg-secondary hover:text-foreground",
         "aria-[current=page]:bg-surface-2 aria-[current=page]:font-semibold aria-[current=page]:text-foreground",
         rail && "justify-center px-0",
       )}
     >
       <Icon className="size-[18px] shrink-0" />
       {!rail && <span className="truncate">{page.label}</span>}
+      {alert && (
+        <span
+          aria-label="Needs sign-in"
+          className={cn(
+            "size-2 shrink-0 rounded-full bg-warn",
+            rail ? "absolute top-2 right-2" : "ml-auto",
+          )}
+        />
+      )}
     </NavLink>
   )
 }

@@ -29,15 +29,19 @@ const idle: InstallStatus = {
   prose: { page: {} },
 }
 let record: InstallStatus,
+  connectRecord: InstallStatus,
   connected: boolean,
   whatsapp: boolean,
+  extraAccounts: Record<string, unknown>[],
   synced: string | null,
   invoke: ReturnType<typeof vi.fn>
 let jobs: Record<string, { state: "running" | "done" | "failed"; step: string }>
 beforeEach(() => {
   record = idle
+  connectRecord = { ...idle, event: "setup.ready", step: "runtime", status: "waiting" }
   connected = true
   whatsapp = false
+  extraAccounts = []
   synced = "2026-10-01T00:00:00Z"
   jobs = {}
   // Accounts has been opened before, so How Deep Context works stays closed.
@@ -67,7 +71,7 @@ beforeEach(() => {
           : url === "/api/install"
             ? record
             : url === "/api/install/connect"
-              ? { ...idle, event: "setup.ready", step: "runtime", status: "waiting" }
+              ? connectRecord
               : url === "/accounts/api/signed-in"
                 ? {
                     linkedin: connected,
@@ -78,20 +82,23 @@ beforeEach(() => {
                   }
                 : url === "/accounts/api/accounts"
                   ? {
-                      accounts: connected
-                        ? [
-                            {
-                              source: "gmail",
-                              name: "jordan@example.com",
-                              health: "ok",
-                              note: "Up to date",
-                              messages: 120,
-                              contacts: 40,
-                              latest_message_at: null,
-                              last_sync_at: synced,
-                            },
-                          ]
-                        : [],
+                      accounts: [
+                        ...(connected
+                          ? [
+                              {
+                                source: "gmail",
+                                name: "jordan@example.com",
+                                health: "ok",
+                                note: "Up to date",
+                                messages: 120,
+                                contacts: 40,
+                                latest_message_at: null,
+                                last_sync_at: synced,
+                              },
+                            ]
+                          : []),
+                        ...extraAccounts,
+                      ],
                       jobs,
                       scheduled: "daily at 6:00 AM",
                     }
@@ -266,4 +273,78 @@ it("shows no refresh prompt once every connected source has been imported, or no
   mount()
   await waitFor(() => expect(status(/Gmail/)).toContain("Not connected"))
   expect(screen.queryByRole("region", PROMPT)).toBeNull()
+})
+
+it("shows Needs sign-in, keeps stats visible, and labels reconnect for lapsed LinkedIn and WhatsApp", async () => {
+  connected = false
+  extraAccounts = [
+    {
+      source: "linkedin",
+      name: "LinkedIn",
+      health: "error",
+      note: "LinkedIn signed out. Sign in again to keep connections in sync.",
+      messages: 0,
+      contacts: 412,
+      latest_message_at: null,
+      last_sync_at: "2026-12-01T00:00:00Z",
+    },
+    {
+      source: "whatsapp",
+      name: "WhatsApp",
+      health: "error",
+      note: "WhatsApp unlinked this Mac. Link it again on Accounts.",
+      messages: 580,
+      contacts: 95,
+      latest_message_at: null,
+      last_sync_at: "2026-12-01T00:00:00Z",
+    },
+  ]
+  mount("/accounts?source=linkedin")
+  await waitFor(() => expect(status(/^LinkedIn/)).toContain("Needs sign-in"))
+  expect(status(/^WhatsApp/)).toContain("Needs sign-in")
+  expect(await screen.findByRole("button", { name: "Reconnect LinkedIn" })).toBeTruthy()
+  expect(screen.getByText("412")).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: /^WhatsApp/ }))
+  expect(await screen.findByRole("button", { name: "Relink WhatsApp" })).toBeTruthy()
+  expect(screen.getByText("580")).toBeTruthy()
+})
+
+it("offers Reset WhatsApp link when WhatsApp is connected and Cancel while Gmail is connecting", async () => {
+  whatsapp = true
+  extraAccounts = [
+    {
+      source: "whatsapp",
+      name: "WhatsApp",
+      health: "ok",
+      note: "Up to date",
+      messages: 200,
+      contacts: 40,
+      latest_message_at: null,
+      last_sync_at: "2026-12-10T00:00:00Z",
+    },
+  ]
+  mount("/accounts?source=whatsapp")
+  const reset = await screen.findByRole("button", { name: "Reset WhatsApp link" })
+  fireEvent.click(reset)
+  await waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith(
+      "/accounts/api/whatsapp-logout",
+      expect.objectContaining({ method: "POST" }),
+    ),
+  )
+
+  cleanup()
+  connectRecord = {
+    ...idle,
+    step: "gmail_login",
+    status: "running",
+    installer_pid: 999,
+    message: "Waiting for Google sign-in",
+  }
+  mount("/accounts?source=gmail")
+  const cancel = await screen.findByRole("button", { name: "Cancel" })
+  fireEvent.click(cancel)
+  await waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith("/api/install/cancel", expect.objectContaining({ method: "POST" })),
+  )
 })

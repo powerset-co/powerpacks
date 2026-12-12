@@ -6,7 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { Sidebar } from "./Sidebar"
 
 const auth = vi.hoisted(() => ({ fetchAccount: vi.fn(), signIn: vi.fn(), sendAppFeedback: vi.fn() }))
+const accountsApi = vi.hoisted(() => ({ fetchAccounts: vi.fn() }))
 vi.mock("@/lib/api/account", () => ({ ...auth, ACCOUNT_KEY: ["account"] }))
+vi.mock("@/lib/api/accounts", () => accountsApi)
 vi.mock("@/lib/api/feedback", () => ({ signIn: auth.signIn, sendAppFeedback: auth.sendAppFeedback }))
 vi.mock("@/lib/desktop", () => ({ isDesktop: () => true }))
 vi.mock("@/lib/api/update", () => ({
@@ -40,6 +42,7 @@ function mount() {
 
 beforeEach(() => {
   auth.fetchAccount.mockResolvedValue({ signed_in: false, email: null, name: null, picture: null })
+  accountsApi.fetchAccounts.mockResolvedValue({ accounts: [], jobs: {}, scheduled: null })
   install.fetchInstall.mockResolvedValue({
     status: "waiting",
     message: "Connect Gmail in your browser",
@@ -110,4 +113,50 @@ it("lets a finished import be dismissed, and stays dismissed for that run", asyn
   mount()
   await waitFor(() => expect(screen.getByRole("link", { name: "People" })).toBeTruthy())
   expect(screen.queryByText("Import done")).toBeNull()
+})
+
+it("flags Accounts in the sidebar when a connected source needs sign-in, not on a fresh install", async () => {
+  accountsApi.fetchAccounts.mockResolvedValue({
+    accounts: [
+      {
+        source: "imessage",
+        name: "iMessage",
+        health: "error",
+        note: "Needs Full Disk Access.",
+        messages: 0,
+        contacts: 0,
+        latest_message_at: null,
+        last_sync_at: null,
+      },
+    ],
+    jobs: {},
+    scheduled: null,
+  })
+  mount()
+  const accountsLink = await screen.findByRole("link", { name: /Accounts/ })
+  await waitFor(() => expect(accountsApi.fetchAccounts).toHaveBeenCalled())
+  expect(accountsLink.getAttribute("data-needs-attention")).toBeNull()
+
+  cleanup()
+  accountsApi.fetchAccounts.mockResolvedValue({
+    accounts: [
+      {
+        source: "linkedin",
+        name: "LinkedIn",
+        health: "error",
+        note: "LinkedIn signed out.",
+        messages: 0,
+        contacts: 412,
+        latest_message_at: null,
+        last_sync_at: "2026-12-01T00:00:00Z",
+      },
+    ],
+    jobs: {},
+    scheduled: null,
+  })
+  mount()
+  await waitFor(() =>
+    expect(screen.getByRole("link", { name: /Accounts/ }).getAttribute("data-needs-attention")).toBe("true"),
+  )
+  expect(screen.getByLabelText("Needs sign-in")).toBeTruthy()
 })
