@@ -284,8 +284,8 @@ def add_account(home: Path, email: str, app_name: str, *, headless: bool, force:
     """Authorize with the saved Google session, handing sign-in to the user unless `non_interactive`."""
     progress(f"Authorizing msgvault account {email}...")
     if not headless:
-        result = oauth_browser.authorize_account(home, email, app_name, force=force, on_progress=on_progress,
-                                                 non_interactive=non_interactive)
+        extra = {"non_interactive": True} if non_interactive else {}
+        result = oauth_browser.authorize_account(home, email, app_name, force=force, on_progress=on_progress, **extra)
         if result["status"] == "ok":
             progress("msgvault account authorized.")
             set_mailbox_removed(home, email, False)
