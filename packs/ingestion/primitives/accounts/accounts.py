@@ -66,8 +66,9 @@ Health = Literal["ok", "warning", "error", "off"]
 # auth-check verdicts (setup/automations/accounts.py CHECK_BUCKETS).
 SignIn = Literal["healthy", "missing_token", "reauthorization_required", "transient_error"]
 
-# A daily refresh that has not landed for this long is worth a warning.
+# Staleness window follows the scheduled refresh frequency (daily -> 2d, weekly -> 9d, monthly -> 35d).
 STALE_SYNC_DAYS = 2
+STALE_DAYS_BY_FREQUENCY: dict[str, int] = {"daily": 2, "weekly": 9, "monthly": 35}
 # LinkedIn has no sync: the user re-downloads Connections.csv now and then.
 STALE_LINKEDIN_DAYS = 30
 
@@ -216,7 +217,7 @@ def _gmail_accounts(signins: dict[str, SignIn] | None) -> list[Account]:
         return [Account("gmail", "Gmail", "off", "Not connected", 0, 0, None, None)]
     rows = _gmail_rows(DEFAULT_MSGVAULT_DB, emails)
     contacts = _gmail_contacts()
-    return [_gmail_account(row, signins[row.email], contacts.get(row.email, 0)) for row in rows]
+    return [_gmail_account(row, signins[row.email.lower()], contacts.get(row.email.lower(), 0)) for row in rows]
 
 
 def _gmail_rows(db: Path, emails: tuple[str, ...]) -> list[_GmailRow]:
@@ -249,7 +250,7 @@ def _gmail_rows(db: Path, emails: tuple[str, ...]) -> list[_GmailRow]:
 
 def _gmail_contacts() -> dict[str, int]:
     manifest = _read_json(GMAIL_MANIFEST)
-    return {child["account_email"]: child["contacts"] for child in manifest.get("children", [])}
+    return {child["account_email"].lower(): child["contacts"] for child in manifest.get("children", [])}
 
 
 def _gmail_account(row: _GmailRow, signin: SignIn, contacts: int) -> Account:
@@ -274,8 +275,9 @@ def _gmail_health(row: _GmailRow, signin: SignIn) -> tuple[Health, str]:
     if row.last_run_status == "failed":
         # Signed in, so it's the sync to retry, not the sign-in.
         return "warning", f"Last sync failed: {row.last_run_error or 'unknown error'}"
-    if _days_since(row.last_sync_at) > STALE_SYNC_DAYS:
-        return "warning", "No sync in the last 2 days"
+    stale_days = _stale_sync_days()
+    if _days_since(row.last_sync_at) > stale_days:
+        return "warning", f"No sync in the last {stale_days} days"
     if signin == "transient_error":
         return "warning", "Couldn't reach Google to check the sign-in."
     return "ok", "Up to date"
@@ -344,11 +346,21 @@ def _linkedin_account() -> Account:
 # ---------------------------------------------------------------- shared
 
 
+def _stale_sync_days() -> int:
+    from packs.ingestion.primitives.refresh.daily import read_settings
+
+    settings = read_settings(Path.cwd())
+    if not settings.enabled:
+        return STALE_SYNC_DAYS
+    return STALE_DAYS_BY_FREQUENCY.get(settings.frequency, STALE_SYNC_DAYS)
+
+
 def _import_health(imported_at: str | None) -> tuple[Health, str]:
     if imported_at is None:
         return "off", "Not imported yet"
-    if _days_since(imported_at) > STALE_SYNC_DAYS:
-        return "warning", "No sync in the last 2 days"
+    stale_days = _stale_sync_days()
+    if _days_since(imported_at) > stale_days:
+        return "warning", f"No sync in the last {stale_days} days"
     return "ok", "Up to date"
 
 

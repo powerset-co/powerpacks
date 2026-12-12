@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Overlay Python and built web files from a GitHub commit/branch onto an installed Powerpacks app.
+
+Used by remote-assist to test fixes on a canary Mac without cutting a signed release.
+Only `packs/`, `bin/`, and `web/dist/` are replaced; `.env`, `.powerpacks/`, `.venv/`, and
+`.powerpacks/desktop/source-version` are preserved so the next signed update cleanly replaces
+the overlay. `--rollback` clears `source-version` so the next app restart re-extracts the
+signed app's bundled `powerpacks.tar.gz`.
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import re
+import shutil
+import sys
+import tarfile
+import tempfile
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+ARCHIVE_URL = "https://github.com/powerset-co/powerpacks/archive/{ref}.tar.gz"
+REF_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
+OVERLAY_PATHS = ("packs", "bin", "web/dist")
+TEST_MARKER = Path(".powerpacks/desktop/test-commit.json")
+SOURCE_VERSION = Path(".powerpacks/desktop/source-version")
+
+
+def validate_ref(ref: str) -> str:
+    if not REF_PATTERN.fullmatch(ref) or ".." in ref or ref.startswith("/"):
+        raise ValueError(f"Unsafe git ref: {ref!r}")
+    return ref
+
+
+def _extract_archive(archive_bytes: bytes, root: Path) -> list[str]:
+    """Extract only OVERLAY_PATHS from a GitHub archive tarball into `root`."""
+    with tempfile.TemporaryDirectory(prefix="powerpacks-test-overlay-") as tmp:
+        stage = Path(tmp)
+        with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tar:
+            members = tar.getmembers()
+            if not members:
+                raise ValueError("Empty archive")
+            top = members[0].name.split("/", 1)[0]
+            wanted = []
+            for member in members:
+                if member.issym() or member.islnk() or member.isdev():
+                    continue
+                parts = Path(member.name).parts
+                if len(parts) < 2 or parts[0] != top or ".." in parts:
+                    continue
+                rel = "/".join(parts[1:])
+                if any(rel == prefix or rel.startswith(prefix + "/") for prefix in OVERLAY_PATHS):
+                    member.name = rel
+                    wanted.append(member)
+            tar.extractall(stage, members=wanted, filter="data")
+        updated: list[str] = []
+        for rel in OVERLAY_PATHS:
+            src = stage / rel
+            if not src.exists():
+                continue
+            dst = root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            backup = dst.with_name(dst.name + ".prev-test")
+            if backup.exists():
+                shutil.rmtree(backup)
+            if dst.exists():
+                dst.rename(backup)
+            try:
+                shutil.move(str(src), str(dst))
+            except Exception:
+                if backup.exists() and not dst.exists():
+                    backup.rename(dst)
+                raise
+            if backup.exists():
+                shutil.rmtree(backup)
+            updated.append(rel)
+    if not updated:
+        raise ValueError("Archive contained none of packs/, bin/, web/dist/")
+    return updated
+
+
+def apply_ref(root: Path, ref: str, *, archive_bytes: bytes | None = None) -> dict[str, object]:
+    validate_ref(ref)
+    if (root / ".git").exists():
+        raise ValueError("Refusing to overlay a git checkout; use git directly.")
+    if archive_bytes is None:
+        url = ARCHIVE_URL.format(ref=ref)
+        with urllib.request.urlopen(url, timeout=60) as response:
+            archive_bytes = response.read()
+    updated = _extract_archive(archive_bytes, root)
+    marker = root / TEST_MARKER
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    record: dict[str, object] = {
+        "ref": ref,
+        "updated": updated,
+        "applied_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+    }
+    marker.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return record
+
+
+def rollback(root: Path) -> dict[str, object]:
+    """Remove source-version so the desktop app re-extracts its signed bundle on next launch."""
+    if (root / ".git").exists():
+        raise ValueError("Refusing to roll back a git checkout.")
+    removed = []
+    for rel in (SOURCE_VERSION, TEST_MARKER):
+        path = root / rel
+        if path.exists():
+            path.unlink()
+            removed.append(str(rel))
+    return {"status": "rollback_ready", "removed": removed}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("ref", nargs="?", help="GitHub branch name or commit SHA to overlay")
+    parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument("--rollback", action="store_true", help="Reset to the signed bundle on next restart")
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+    if args.rollback:
+        print(json.dumps(rollback(root), indent=2))
+        return 0
+    if not args.ref:
+        parser.error("Provide a branch/commit ref or --rollback")
+    print(json.dumps(apply_ref(root, args.ref), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

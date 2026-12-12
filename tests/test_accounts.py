@@ -281,3 +281,20 @@ class MessagesReadableTest(unittest.TestCase):
             self.assertEqual(account.note, "Not imported yet")
             self.assertEqual(account.messages, 1)
             self.assertIsNotNone(account.latest_message_at)
+
+    def test_gmail_accounts_handles_mixed_case_email(self):
+        row = accounts._GmailRow("Casey@Example.com", 10, None, datetime.now(timezone.utc).isoformat(), "completed", None)
+        with patch.object(accounts, "_gmail_rows", return_value=[row]), \
+             patch.object(accounts, "_gmail_contacts", return_value={"casey@example.com": 7}):
+            found = accounts._gmail_accounts({"casey@example.com": "healthy"})
+        self.assertEqual(len(found), 1)
+        self.assertEqual((found[0].name, found[0].health, found[0].contacts), ("Casey@Example.com", "ok", 7))
+
+    def test_weekly_schedule_uses_nine_day_staleness_window(self):
+        from datetime import timedelta
+        from packs.ingestion.primitives.refresh import daily
+        four_days_ago = (datetime.now(timezone.utc) - timedelta(days=4)).isoformat()
+        with patch.object(daily, "read_settings", return_value=daily.Settings(enabled=True, frequency="weekly")):
+            self.assertEqual(accounts._import_health(four_days_ago), ("ok", "Up to date"))
+        with patch.object(daily, "read_settings", return_value=daily.Settings(enabled=True, frequency="daily")):
+            self.assertEqual(accounts._import_health(four_days_ago), ("warning", "No sync in the last 2 days"))

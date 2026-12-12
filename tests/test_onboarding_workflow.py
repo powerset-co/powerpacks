@@ -388,7 +388,7 @@ class SourceOnboardingTests(unittest.TestCase):
                  patch.object(GmailImport, 'run', lambda instance: setattr(instance, 'written', {'status': 'completed'})):
                 SourceOnboarding(self.root, sources=('gmail',),
                                  gmail_emails=('casey@example.com',), sync_after=requested).run()
-            init.assert_called_once_with(account_emails=['casey@example.com'], unsynced_emails=(), sync_after=requested, on_progress=ANY)
+            init.assert_called_once_with(account_emails=['casey@example.com'], unsynced_emails=(), sync_after=requested, no_attachments=True, on_progress=ANY)
 
     def test_every_gmail_sync_starts_at_once_and_names_the_extra_projects(self):
         home = self.root / 'msgvault'
@@ -728,7 +728,7 @@ class SourceOnboardingTests(unittest.TestCase):
             for call in check.call_args_list:
                 self.assertEqual(call.args[1], ['casey@example.com', 'other@example.com'])
             init.assert_called_once_with(account_emails=['casey@example.com', 'other@example.com'],
-                                         unsynced_emails=(), sync_after='2023-01-01', on_progress=ANY)
+                                         unsynced_emails=(), sync_after='2023-01-01', no_attachments=True, on_progress=ANY)
             sync.assert_called_once()
             self.assertEqual(result['step'], 'deep_context')
             self.assertEqual(result['steps']['gmail_import']['status'], 'completed')
@@ -828,7 +828,7 @@ class SourceOnboardingTests(unittest.TestCase):
                                           gmail_emails=('casey@example.com',), sync_after='2023-01-01',
                                           refresh=refresh).run()
             init.assert_called_once_with(account_emails=['casey@example.com'], unsynced_emails=(),
-                                         sync_after='' if refresh else '2023-01-01', on_progress=ANY)
+                                         sync_after='' if refresh else '2023-01-01', no_attachments=True, on_progress=ANY)
             self.assertEqual(result['step'], 'deep_context')
         self.assert_preserved()
 
@@ -1208,6 +1208,32 @@ class SourceOnboardingTests(unittest.TestCase):
         messages_sync.assert_called_once_with(Source.IMESSAGE)
         self.assertEqual(result['steps']['linkedin']['status'], 'skipped')
         self.assertEqual(result['event'], 'sources.ready')
+
+    def test_desktop_refresh_continues_when_one_source_fails_mid_sync(self):
+        with patch('packs.powerset.primitives.install.workflow.DESKTOP', True), \
+             patch('packs.powerset.primitives.install.workflow.signed_in',
+                   return_value=self.ready('linkedin', 'imessage')), \
+             patch.object(IMessageExtractor, 'check', return_value={'status': 'ok'}), \
+             patch.object(LinkedInConnections, 'run', return_value={
+                 'status': 'failed', 'error': 'LinkedIn page timed out'}), \
+             patch.object(MessagesDiscovery, 'run', return_value=payload(status='completed')) as discover, \
+             patch.object(MessagesImport, 'run', lambda instance: setattr(instance, 'written', {'status': 'completed'})):
+            result = SourceOnboarding(self.root, sources=('linkedin', 'imessage'), refresh=True).run()
+        discover.assert_called_once()
+        self.assertEqual(result['event'], 'sources.ready')
+        self.assertEqual(result['action']['kind'], 'processing')
+        self.assertEqual(result['steps']['linkedin']['status'], 'failed')
+        self.assertEqual(result['steps']['linkedin']['error'], 'LinkedIn page timed out')
+        self.assertEqual(result['steps']['imessage_import']['status'], 'completed')
+
+    def test_desktop_refresh_fails_when_every_active_source_fails(self):
+        with patch('packs.powerset.primitives.install.workflow.DESKTOP', True), \
+             patch('packs.powerset.primitives.install.workflow.signed_in',
+                   return_value=self.ready('linkedin')), \
+             patch.object(LinkedInConnections, 'run', side_effect=RuntimeError('browser crashed')):
+            result = SourceOnboarding(self.root, sources=('linkedin',), refresh=True).run()
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['steps']['linkedin']['error'], 'browser crashed')
 
 
 if __name__ == '__main__':

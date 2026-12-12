@@ -103,7 +103,12 @@ class InstallStatus:
             # keeps the sign-in it just made.
             gone = (*PROCESSING_STEPS, *(SOURCE_STEPS if event == "sources.selected" else ()))
             steps = {key: value for key, value in steps.items() if key not in gone}
-        steps[step.value] = {"status": status.value, "message": message}
+        step_entry: dict[str, str] = {"status": status.value, "message": message}
+        if status is InstallState.FAILED and isinstance(details, dict):
+            detail = str(details.get("error") or details.get("message") or "").strip()
+            if detail:
+                step_entry["error"] = detail
+        steps[step.value] = step_entry
         manifest = _InstallManifest(step=step, status=status, event=event, message=message,
                                     installer_pid=pid, log_path=str(self.log_path),
                                     retry_command=retry_command, steps=steps,

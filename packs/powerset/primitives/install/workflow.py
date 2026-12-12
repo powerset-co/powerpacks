@@ -374,6 +374,7 @@ class SourceOnboarding:
             result = GmailDiscovery(
                 account_emails=list(emails), unsynced_emails=self.gmail_unsynced,
                 sync_after="" if self.refresh else self.sync_after,
+                no_attachments=True,
                 on_progress=lambda email, read, total: self._write(
                     "gmail.syncing.count", **count.add(email, read, total), details=count.add(email, read, total))).run()
         finally:
@@ -564,11 +565,28 @@ class SourceOnboarding:
             self.retry_command = shlex.join([*shlex.split(self.retry_command), "--gmail-email", account])
         if not self._connect(active):
             return self.status.read()
+        synced_any = False
         for source in active:
-            synced = (self._linkedin_sync() if source is Source.LINKEDIN else self._gmail_sync()
-                      if source is Source.GMAIL else self._messages_sync(source))
-            if not synced:
-                return self.status.read()
+            if DESKTOP and self.refresh:
+                try:
+                    synced = (self._linkedin_sync() if source is Source.LINKEDIN else self._gmail_sync()
+                              if source is Source.GMAIL else self._messages_sync(source))
+                except Exception as exc:  # noqa: BLE001 - isolate one source's mid-sync crash on refresh
+                    self.status.directory.mkdir(parents=True, exist_ok=True)
+                    with self.status.log_path.open("a", encoding="utf-8") as log:
+                        traceback.print_exc(file=log)
+                    self._write("step.failed", step=_SYNC_STEPS[source][0],
+                                details={"error_type": type(exc).__name__, "error": str(exc)})
+                    synced = False
+                synced_any = synced_any or synced
+            else:
+                synced = (self._linkedin_sync() if source is Source.LINKEDIN else self._gmail_sync()
+                          if source is Source.GMAIL else self._messages_sync(source))
+                if not synced:
+                    return self.status.read()
+                synced_any = True
+        if not synced_any:
+            return self.status.read()
         imports = [import_common.ImportManifest.read(source) for source in ("gmail", "messages")]
         counts = {item.source: item.stats["people"] for item in imports
                   if item.status == "completed" and "people" in item.stats}

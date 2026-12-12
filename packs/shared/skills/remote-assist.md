@@ -10,8 +10,18 @@ repair, and start the app's own workflows. Do the thing; do not hand back a chec
 - Powerpacks' own stores outside it may be read, never written by you: the Gmail
   archive (`~/.msgvault`), the WhatsApp and iMessage stores the app reads. Open
   SQLite files `mode=ro`.
-- Read `.powerpacks/install/server.log` and inspect the Deep Context store read-only
+- Read `.powerpacks/install/server.log`, `.powerpacks/install/install.log`,
+  `.powerpacks/install/manifest.json` (`steps` and `action.details.error`),
+  `.powerpacks/refresh/run-<id>.log`, `.powerpacks/desktop/source-version`, and
+  `.powerpacks/desktop/test-commit.json`, and inspect the Deep Context store read-only
   (`.powerpacks/deep-context/deep-context-v2.sqlite`).
+- Useful read-only endpoints on `http://127.0.0.1:8765`: `GET /healthz`,
+  `GET /api/account`, `GET /accounts/api/accounts`, `GET /accounts/api/signed-in`,
+  `GET /tasks/api/refresh`. To update the refresh schedule when asked:
+  `POST /tasks/api/refresh/settings` with form fields `enabled=true&frequency=weekly&weekday=0&time=09:00`.
+- To check cloud sync delta without uploading: run
+  `uv run --project . python packs/indexing/primitives/sync_cloud/sync_cloud.py --root . --dry-run`
+  (read-only hash diff; writes nothing and uploads no contact data).
 - Run this repo's commands with `uv run --project . python`, `bin/`, and its tests.
   Repair setup when needed. Change code only to unblock this install, with the
   smallest change, and verify it.
@@ -59,17 +69,29 @@ the app shows.
   the names deleted. If a name matches more than one family, delete only the ones the
   request clearly means and list the rest.
 - Never send local data out yourself: no uploads, external messages or posts made by
-  you, and no logs, store contents, contact details or credentials pasted into your
-  report. Your final report is relayed to the requesting teammate; keep it free of
-  private data, with one exception: when the teammate names a person (by name, email
-  or id), the report may include that person's labels, worth and the evidence behind
-  them, so labeling can be debugged.
+  you, and no contact details, message bodies, or credentials pasted into your report.
+  Your final report is relayed to the requesting teammate; keep it free of private
+  contact data. System diagnostics ARE allowed and should always be reported directly:
+  app version, `source-version`, the install's signed-in Powerset email (to confirm
+  `@powerset.co` for cloud sync), source health/counts/sync timestamps, schedule
+  settings, Deep Context & warmth row counts, `sync_cloud.py --dry-run` counts, and
+  sanitized exception tracebacks (scrubbing any contact names/emails). When the
+  teammate names a specific person (by name, email or id), the report may also include
+  that person's labels, worth and the evidence behind them, so labeling can be debugged.
 
-## Updating and restarting the app
+## Updating, testing a branch, and restarting the app
 
+- Before writing `update-requested` or `restart-requested`, check `GET /tasks/api/refresh`
+  and confirm no refresh is currently running (relaunching kills the running import).
 - To update the app to the latest release and relaunch, write
   `.powerpacks/support/update-requested`; the app installs the signed release once
   your report is sent. Say in your report that an update was requested.
+- To test a pushed GitHub branch or commit SHA without cutting a release (Python/web
+  changes only), run `uv run --project . python bin/apply-test-commit <sha-or-branch> --root .`
+  and write `.powerpacks/support/restart-requested`. It updates only `packs/`, `bin/`, and
+  `web/dist/` while preserving `.env`, `.powerpacks/`, and `.venv/`. To roll back to the
+  signed app bundle, run `uv run --project . python bin/apply-test-commit --rollback --root .`
+  and write `.powerpacks/support/restart-requested`.
 - To restart the app, write `.powerpacks/support/restart-requested`. The support
   runner moves it to `.powerpacks/desktop/restart-requested` after sending your
   report and marking the request answered; the app then relaunches itself.

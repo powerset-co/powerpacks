@@ -156,6 +156,7 @@ class RunTests(unittest.TestCase):
                 patch.object(daily, "powerset_signed_in", return_value=True), \
                 patch.object(daily, "renew_gmail") as renew, \
                 patch.object(daily, "refresh_logbooks", self.logbooks), \
+                patch("packs.shared.web.account.read", return_value={"email": "jordan@example.com"}), \
                 patch.object(daily.subprocess, "run", side_effect=onboard) as ran, \
                 patch("packs.ingestion.primitives.accounts.accounts.gmail_signins", return_value=signins), \
                 patch("packs.ingestion.primitives.accounts.accounts.signed_in", return_value=signed), \
@@ -218,7 +219,8 @@ class RunTests(unittest.TestCase):
         done = {"status": "completed", "message": "Search is ready.", "steps": {"whatsapp_import": {"status": "completed"}}}
         with patch.object(daily, "project_python", side_effect=[daily.sys.executable, OSError("no python")]):
             run, _ = self.cloud_sync_after("someone@powerset.co", done)
-        self.assertEqual(run.status, "ok")
+        self.assertEqual(run.status, "needs_you")
+        self.assertEqual(run.problems[-1].source, "cloud")
 
     def test_expired_gmail_and_unlinked_whatsapp_need_the_person(self):
         manifest = {"status": "completed", "message": "Search is ready.",
@@ -296,6 +298,66 @@ class RunTests(unittest.TestCase):
         self.assertEqual(run.status, "failed")
         self.assertEqual(run.problems[0].href, "/accounts")
 
+    def test_failed_step_surfaces_real_error_detail(self):
+        manifest = {
+            "status": "failed",
+            "message": "This step stopped. Try again to pick up from here.",
+            "steps": {"deep_context": {"status": "failed", "message": "This step stopped.", "error": "EMFILE: Too many open files"}},
+        }
+        problems = daily.problems_after(["linkedin"], manifest, gmail={}, linkedin=True, imessage=True, whatsapp=True)
+        self.assertEqual(problems[-1].detail, "EMFILE: Too many open files")
+
+    def test_partial_refresh_reports_failed_source_and_still_uploads(self):
+        manifest = {
+            "status": "completed",
+            "message": "Search is ready.",
+            "steps": {
+                "gmail_sync": {"status": "completed"},
+                "gmail_import": {"status": "completed"},
+                "whatsapp_sync": {"status": "failed", "message": "WhatsApp could not sync.", "error": "wacli timeout"},
+            },
+        }
+        signed = SimpleNamespace(linkedin=False, imessage=False, whatsapp=True, gmail=True,
+                                 mailboxes=("a@x.com",), healthy_mailboxes=("a@x.com",))
+        with patch("packs.shared.web.account.read", return_value={"email": "jordan@powerset.co"}), \
+             patch.object(daily, "sync_to_cloud", return_value="") as upload:
+            run = self.run_with(manifest, {"a@x.com": "healthy"}, signed)
+        upload.assert_called_once_with(self.root)
+        self.assertEqual(run.status, "needs_you")
+        self.assertEqual([(s.source, s.status) for s in run.sources], [("gmail", "synced"), ("whatsapp", "failed")])
+        self.assertTrue(any(p.source == "whatsapp" and "wacli timeout" in p.detail for p in run.problems))
+
+    def test_nonzero_onboard_exit_over_stale_completed_manifest_fails_and_skips_upload(self):
+        stale = {"status": "completed", "message": "Old run.", "steps": {"gmail_import": {"status": "completed"}}}
+        signed = SimpleNamespace(linkedin=False, imessage=False, whatsapp=False, gmail=True,
+                                 mailboxes=("a@x.com",), healthy_mailboxes=("a@x.com",))
+        status_cls = MagicMock()
+        status_cls.return_value.read.return_value = stale
+        run_id = daily._insert(self.root, "manual", 0)
+        with patch.object(daily, "connected_sources", return_value=["gmail"]), \
+             patch.object(daily, "powerset_signed_in", return_value=True), \
+             patch.object(daily, "renew_gmail"), \
+             patch.object(daily, "refresh_logbooks"), \
+             patch.object(daily, "sync_to_cloud") as upload, \
+             patch.object(daily.subprocess, "run", return_value=SimpleNamespace(stdout="", stderr="RuntimeError: boom", returncode=1)), \
+             patch("packs.ingestion.primitives.accounts.accounts.gmail_signins", return_value={"a@x.com": "healthy"}), \
+             patch("packs.ingestion.primitives.accounts.accounts.signed_in", return_value=signed), \
+             patch("packs.powerset.primitives.install.status.InstallStatus", status_cls):
+            run = daily.run_once(self.root, run_id)
+        upload.assert_not_called()
+        self.assertEqual(run.status, "failed")
+        self.assertIn("RuntimeError: boom", run.error)
+
+    def test_cloud_upload_failure_marks_run_needs_you(self):
+        manifest = {"status": "completed", "message": "Search is ready.",
+                    "steps": {"gmail_import": {"status": "completed"}, "whatsapp_import": {"status": "completed"}}}
+        signed = SimpleNamespace(linkedin=False, imessage=False, whatsapp=True, gmail=True,
+                                 mailboxes=("a@x.com",), healthy_mailboxes=("a@x.com",))
+        with patch.object(daily, "sync_to_cloud", return_value="HTTPError 502"):
+            run = self.run_with(manifest, {"a@x.com": "healthy"}, signed)
+        self.assertEqual(run.status, "needs_you")
+        self.assertTrue(any(p.source == "cloud" and "HTTPError 502" in p.detail for p in run.problems))
+
 
 class ConnectedSourcesTests(unittest.TestCase):
     def test_a_saved_linkedin_sign_in_is_linkedin_to_refresh_before_any_csv(self):
@@ -338,7 +400,7 @@ class RenewTests(unittest.TestCase):
 
 class ApiTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
+        self.root = Path(tempfile.mkdtemp()).resolve()
         self.route = api.TasksApi(self.root)
 
     def call(self, method, path, fields=None):
