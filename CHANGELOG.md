@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.76.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.75.0...powerpacks-v3.76.0) (2026-12-13)
+
+
+### Features
+
+* **accounts:** make lapsed sign-ins obvious and one-click to relink ([#1307](https://github.com/powerset-co/powerpacks/issues/1307)) ([30224e4](https://github.com/powerset-co/powerpacks/commit/30224e444a9874d84b513a2ff8fc691080077626))
+
+
+### Bug Fixes
+
+* **refresh:** resilient refresh, real error/cloud reporting, onboard FD limit, and remote-assist diagnostics ([#1306](https://github.com/powerset-co/powerpacks/issues/1306)) ([c2a26d5](https://github.com/powerset-co/powerpacks/commit/c2a26d589eca7870f1cffc0410864685837abd90))
+
 ## [3.75.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.74.0...powerpacks-v3.75.0) (2026-12-10)
 
 
