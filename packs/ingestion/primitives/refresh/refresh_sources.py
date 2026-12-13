@@ -21,6 +21,7 @@ Sync buttons (and its automatic sync after a Gmail reconnect). Each holds
 scheduled run are different processes, and their imports rewrite the same files.
 
 Changelog:
+  2026-12-11: `sync_imessage` retries in a fresh child process when the current process is denied `chat.db`, so a server started before Full Disk Access ("Later") still syncs iMessage.
   2026-12-02: Gmail syncs only the mailboxes Accounts lists; a removed one's mail still feeds contacts.
   2026-09-28: created; replaces the Codex App automation of PR #365.
 """
@@ -29,7 +30,9 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import sqlite3
+import subprocess
 import sys
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
@@ -155,12 +158,46 @@ def _msgvault_emails() -> list[str]:
 # ---------------------------------------------------------------- Messages
 
 
-def sync_imessage() -> SourceResult:
+def _chat_db_readable() -> bool:
     try:
         with sqlite3.connect(f"file:{DEFAULT_CHAT_DB}?mode=ro", uri=True) as conn:
             conn.execute("SELECT 1 FROM message LIMIT 1")
+        return True
     except sqlite3.Error:
+        return False
+
+
+def _sync_imessage_here() -> SourceResult:
+    if not _chat_db_readable():
         return SourceResult("imessage", "needs_you", "Full Disk Access is off for the refresh job.")
+    with _one_sync_at_a_time():
+        return _discover_and_import(MessagesDiscovery(include_imessage=True), "imessage")
+
+
+def _sync_imessage_in_child() -> SourceResult:
+    completed = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), "imessage"],
+        capture_output=True, text=True,
+    )
+    try:
+        payload = json.loads(completed.stdout)
+        return SourceResult(
+            source=payload["source"],
+            outcome=payload["outcome"],
+            note=payload["note"],
+            accounts=list(payload.get("accounts", ())),
+        )
+    except (ValueError, KeyError, TypeError):
+        lines = (completed.stderr or completed.stdout).strip().splitlines()
+        detail = lines[-1] if lines else "unknown error"
+        return SourceResult("imessage", "failed", f"iMessage sync failed: {detail}")
+
+
+def sync_imessage() -> SourceResult:
+    """Sync iMessage; retries in a fresh child process if this process cannot open chat.db,
+    because macOS caches a Full Disk Access denial per process until restart."""
+    if not _chat_db_readable():
+        return _sync_imessage_in_child()
     with _one_sync_at_a_time():
         return _discover_and_import(MessagesDiscovery(include_imessage=True), "imessage")
 
@@ -185,8 +222,12 @@ def _discover_and_import(discovery: MessagesDiscovery, source: Literal["imessage
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["run"])
-    parser.parse_args()
+    parser.add_argument("command", choices=["run", "imessage"])
+    args = parser.parse_args()
+    if args.command == "imessage":
+        result = _sync_imessage_here()
+        emit(asdict(result))
+        return 1 if result.outcome == "failed" else 0
     run = refresh()
     emit(asdict(run))
     return 1 if run.status == "failed" else 0

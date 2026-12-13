@@ -388,7 +388,7 @@ class SourceOnboardingTests(unittest.TestCase):
                  patch.object(GmailImport, 'run', lambda instance: setattr(instance, 'written', {'status': 'completed'})):
                 SourceOnboarding(self.root, sources=('gmail',),
                                  gmail_emails=('casey@example.com',), sync_after=requested).run()
-            init.assert_called_once_with(account_emails=['casey@example.com'], unsynced_emails=(), sync_after=requested, on_progress=ANY)
+            init.assert_called_once_with(account_emails=['casey@example.com'], unsynced_emails=(), sync_after=requested, no_attachments=True, on_progress=ANY)
 
     def test_every_gmail_sync_starts_at_once_and_names_the_extra_projects(self):
         home = self.root / 'msgvault'
@@ -728,7 +728,7 @@ class SourceOnboardingTests(unittest.TestCase):
             for call in check.call_args_list:
                 self.assertEqual(call.args[1], ['casey@example.com', 'other@example.com'])
             init.assert_called_once_with(account_emails=['casey@example.com', 'other@example.com'],
-                                         unsynced_emails=(), sync_after='2023-01-01', on_progress=ANY)
+                                         unsynced_emails=(), sync_after='2023-01-01', no_attachments=True, on_progress=ANY)
             sync.assert_called_once()
             self.assertEqual(result['step'], 'deep_context')
             self.assertEqual(result['steps']['gmail_import']['status'], 'completed')
@@ -828,7 +828,7 @@ class SourceOnboardingTests(unittest.TestCase):
                                           gmail_emails=('casey@example.com',), sync_after='2023-01-01',
                                           refresh=refresh).run()
             init.assert_called_once_with(account_emails=['casey@example.com'], unsynced_emails=(),
-                                         sync_after='' if refresh else '2023-01-01', on_progress=ANY)
+                                         sync_after='' if refresh else '2023-01-01', no_attachments=True, on_progress=ANY)
             self.assertEqual(result['step'], 'deep_context')
         self.assert_preserved()
 
@@ -1165,6 +1165,75 @@ class SourceOnboardingTests(unittest.TestCase):
         login.assert_called_once()
         scrape.assert_not_called()
         self.assertEqual((result['step'], result['status']), ('linkedin_login', 'waiting'))
+
+    def test_desktop_refresh_reuses_saved_linkedin_session_without_re_running_login(self):
+        seen_allow_login = []
+        original_init = LinkedInConnections.__init__
+
+        def record_init(instance, *args, **kwargs):
+            seen_allow_login.append(kwargs.get('allow_login', True))
+            original_init(instance, *args, **kwargs)
+
+        with patch('packs.powerset.primitives.install.workflow.DESKTOP', True), \
+             patch('packs.powerset.primitives.install.workflow.signed_in', return_value=self.ready('linkedin')), \
+             patch.object(LinkedInConnections, '__init__', autospec=True, side_effect=record_init), \
+             patch.object(LinkedInConnections, 'login', return_value={'status': 'completed'}) as login, \
+             patch.object(LinkedInConnections, 'run', return_value={
+                 'status': 'completed', 'outcome': 'read', 'read': 2, 'total': 2, 'connections': 2, 'added': 0}) as scrape:
+            result = SourceOnboarding(self.root, sources=('linkedin',), refresh=True).run()
+        login.assert_not_called()
+        scrape.assert_called_once()
+        self.assertEqual(seen_allow_login, [False])
+        self.assertEqual(result['steps']['linkedin_login']['status'], 'completed')
+        self.assertEqual(result['steps']['linkedin']['status'], 'completed')
+        self.assertEqual(result['event'], 'sources.ready')
+
+    def test_desktop_connect_still_runs_interactive_linkedin_login(self):
+        with patch('packs.powerset.primitives.install.workflow.DESKTOP', True), \
+             patch.object(LinkedInConnections, 'login', return_value={'status': 'completed'}) as login:
+            result = SourceOnboarding(self.root, sources=('linkedin',), record='connect').connect()
+        login.assert_called_once()
+        self.assertEqual(result['event'], 'sources.connected')
+
+    def test_desktop_signed_out_linkedin_sync_skips_instead_of_blocking_other_sources(self):
+        with patch('packs.powerset.primitives.install.workflow.DESKTOP', True), \
+             patch('packs.powerset.primitives.install.workflow.signed_in',
+                   return_value=self.ready('linkedin', 'imessage')), \
+             patch.object(IMessageExtractor, 'check', return_value={'status': 'ok'}), \
+             patch.object(SourceOnboarding, '_messages_sync', return_value=True) as messages_sync, \
+             patch.object(LinkedInConnections, 'run', return_value={
+                 'status': 'needs_user_action', 'signed_out': True,
+                 'message': 'LinkedIn is signed out. Sign in on Accounts.'}):
+            result = SourceOnboarding(self.root, sources=('linkedin', 'imessage'), refresh=True).run()
+        messages_sync.assert_called_once_with(Source.IMESSAGE)
+        self.assertEqual(result['steps']['linkedin']['status'], 'skipped')
+        self.assertEqual(result['event'], 'sources.ready')
+
+    def test_desktop_refresh_continues_when_one_source_fails_mid_sync(self):
+        with patch('packs.powerset.primitives.install.workflow.DESKTOP', True), \
+             patch('packs.powerset.primitives.install.workflow.signed_in',
+                   return_value=self.ready('linkedin', 'imessage')), \
+             patch.object(IMessageExtractor, 'check', return_value={'status': 'ok'}), \
+             patch.object(LinkedInConnections, 'run', return_value={
+                 'status': 'failed', 'error': 'LinkedIn page timed out'}), \
+             patch.object(MessagesDiscovery, 'run', return_value=payload(status='completed')) as discover, \
+             patch.object(MessagesImport, 'run', lambda instance: setattr(instance, 'written', {'status': 'completed'})):
+            result = SourceOnboarding(self.root, sources=('linkedin', 'imessage'), refresh=True).run()
+        discover.assert_called_once()
+        self.assertEqual(result['event'], 'sources.ready')
+        self.assertEqual(result['action']['kind'], 'processing')
+        self.assertEqual(result['steps']['linkedin']['status'], 'failed')
+        self.assertEqual(result['steps']['linkedin']['error'], 'LinkedIn page timed out')
+        self.assertEqual(result['steps']['imessage_import']['status'], 'completed')
+
+    def test_desktop_refresh_fails_when_every_active_source_fails(self):
+        with patch('packs.powerset.primitives.install.workflow.DESKTOP', True), \
+             patch('packs.powerset.primitives.install.workflow.signed_in',
+                   return_value=self.ready('linkedin')), \
+             patch.object(LinkedInConnections, 'run', side_effect=RuntimeError('browser crashed')):
+            result = SourceOnboarding(self.root, sources=('linkedin',), refresh=True).run()
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['steps']['linkedin']['error'], 'browser crashed')
 
 
 if __name__ == '__main__':

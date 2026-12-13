@@ -228,6 +228,62 @@ print(json.dumps({"binary": sys.argv[0], "args": args, "cwd": os.getcwd(), "home
         record = json.loads((self.root / support.REPORTS / f"{message['id']}.log").read_text())
         self.assertEqual(record["binary"], str(self.root / "bin/codex"))
 
+    def test_failed_codex_exit_is_not_cached_as_final_report(self):
+        bad = self.root / "bin/codex"
+        bad.write_text(f"#!{sys.executable}\nimport sys; sys.exit(1)\n")
+        bad.chmod(0o755)
+        message = request(self.root)
+        with patch.object(agent_inbox, "send") as send:
+            support.answer_pending(repo_root=self.root, env_file=self.root / ".env")
+        self.assertIn("exit 1", send.call_args.args[3]["text"])
+        self.assertFalse((self.root / support.REPORTS / f"{message['id']}.md").exists())
+
+    def test_stranded_update_marker_is_promoted_on_next_tick(self):
+        staged = self.root / ".powerpacks/support/update-requested"
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_text("")
+        support.answer_pending(repo_root=self.root, env_file=self.root / ".env")
+        self.assertFalse(staged.exists())
+        self.assertTrue((self.root / ".powerpacks/desktop/update-requested").exists())
+
+    def test_apply_test_commit_overlays_only_code_and_rolls_back(self):
+        import importlib.machinery, importlib.util, io as _io, tarfile
+        script = Path(__file__).resolve().parents[1] / "bin/apply-test-commit"
+        loader = importlib.machinery.SourceFileLoader("apply_test_commit", str(script))
+        spec = importlib.util.spec_from_loader("apply_test_commit", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+
+        install = self.root / "installed"
+        (install / "packs").mkdir(parents=True)
+        (install / "packs/old.py").write_text("old")
+        (install / ".env").write_text("SECRET=keep\n")
+        (install / ".powerpacks/desktop").mkdir(parents=True)
+        (install / ".powerpacks/desktop/source-version").write_text("3.75.0")
+
+        buf = _io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for name, content in [
+                ("powerpacks-abc123/packs/new.py", b"new"),
+                ("powerpacks-abc123/bin/tool", b"#!/bin/sh\n"),
+                ("powerpacks-abc123/.env", b"SECRET=clobber\n"),
+            ]:
+                info = tarfile.TarInfo(name)
+                info.size = len(content)
+                tar.addfile(info, _io.BytesIO(content))
+
+        record = mod.apply_ref(install, "abc123", archive_bytes=buf.getvalue())
+        self.assertEqual(record["ref"], "abc123")
+        self.assertEqual((install / "packs/new.py").read_text(), "new")
+        self.assertFalse((install / "packs/old.py").exists())
+        self.assertEqual((install / ".env").read_text(), "SECRET=keep\n")
+        self.assertEqual((install / ".powerpacks/desktop/source-version").read_text(), "3.75.0")
+        self.assertTrue((install / ".powerpacks/desktop/test-commit.json").exists())
+
+        mod.rollback(install)
+        self.assertFalse((install / ".powerpacks/desktop/source-version").exists())
+        self.assertFalse((install / ".powerpacks/desktop/test-commit.json").exists())
+
     def test_windows_uses_path_without_mac_app_discovery(self):
         message = request(self.root)
         with patch.object(support.sys, "platform", "win32"), patch.object(agent_inbox, "send"):

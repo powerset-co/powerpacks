@@ -114,6 +114,7 @@ def authorize_account(
     home: Path, email: str, app_name: str, *, force: bool,
     profile_dir: Path = DEFAULT_BROWSER_PROFILE.expanduser(), timeout_seconds: int = 900,
     on_progress: Callable[[dict], None] | None = None, quota: bool = False,
+    non_interactive: bool = False,
 ) -> dict[str, Any]:
     """Run msgvault's callback server and consent in the saved Google profile.
 
@@ -171,12 +172,13 @@ def authorize_account(
                 deps = ensure_chromium()
                 if deps["status"] != "ok":
                     return deps
+                effective_timeout = min(timeout_seconds, 60) if non_interactive else timeout_seconds
                 request = {"url": line.strip(), "email": email, "clientId": configured["client_id"],
                            "clientName": DEFAULT_OAUTH_CLIENT_NAME, "profileDir": str(profile_dir),
-                           "timeoutSeconds": timeout_seconds}
+                           "timeoutSeconds": effective_timeout, "nonInteractive": non_interactive}
                 browser = run_streaming_command(
                     ["node", str(BROWSER_SCRIPT), "--mode", "authorize"], input_text=json.dumps(request),
-                    timeout=timeout_seconds + 45,
+                    timeout=effective_timeout + 45,
                     on_progress=on_progress,
                     env={**os.environ, "NODE_PATH": deps["node_path"]},
                 )

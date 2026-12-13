@@ -148,5 +148,31 @@ class GmailRefreshAuthorizationTests(unittest.TestCase):
         self.assertEqual(payload["sources"][0]["outcome"], "refreshed")
 
 
+class IMessageSyncChildProcessTests(unittest.TestCase):
+    def test_sync_imessage_retries_in_child_process_when_in_process_open_is_denied(self):
+        child = SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps({"source": "imessage", "outcome": "refreshed", "note": "Synced.", "accounts": []}),
+            stderr="",
+        )
+        with patch.object(refresh_sources.sqlite3, "connect", side_effect=refresh_sources.sqlite3.OperationalError("denied")), \
+             patch.object(refresh_sources.subprocess, "run", return_value=child) as spawned:
+            result = refresh_sources.sync_imessage()
+        spawned.assert_called_once()
+        self.assertEqual(result, refresh_sources.SourceResult("imessage", "refreshed", "Synced."))
+
+    def test_imessage_cli_subcommand_reports_needs_you_when_chat_db_unreadable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = StringIO()
+            with patch.object(refresh_sources, "DEFAULT_CHAT_DB", Path(tmp) / "missing.db"), \
+                 patch.object(refresh_sources.sys, "argv", ["refresh_sources.py", "imessage"]), \
+                 redirect_stdout(output):
+                code = refresh_sources.main()
+        self.assertEqual(code, 0)
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["source"], "imessage")
+        self.assertEqual(payload["outcome"], "needs_you")
+
+
 if __name__ == "__main__":
     unittest.main()

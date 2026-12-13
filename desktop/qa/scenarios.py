@@ -715,6 +715,100 @@ def logbook_open(app: App) -> None:
         app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
 
 
+# Answers /accounts/api/signed-in and /api/install/connect as if LinkedIn is signed in while
+# connect.json still holds an older stopped linkedin_login record.
+FAKE_LINKEDIN_SESSION = """(() => {
+  if (!window.__qaFetch) window.__qaFetch = window.fetch;
+  window.__qaSignedInCalls = 0;
+  let linked = 'Default';
+  const json = (body) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+  const profiles = [
+    { folder: 'Default', name: 'Personal', email: 'casey@example.com', linkedin: true, google: true },
+    { folder: 'Profile 1', name: 'Work', email: 'work@example.com', linkedin: false, google: true },
+  ];
+  window.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.startsWith('/accounts/api/signed-in')) {
+      window.__qaSignedInCalls += 1;
+      return json({ linkedin: true, gmail: false, imessage: false, whatsapp: false, mailboxes: [], healthy_mailboxes: [] });
+    }
+    if (url.startsWith('/api/install/connect')) {
+      return json({
+        primitive: 'powerpacks_install', updated_at: new Date().toISOString(),
+        status: 'failed', step: 'linkedin_login', event: 'linkedin.login.failed',
+        installer_pid: 0, message: 'LinkedIn sign-in stopped.', plan: ['linkedin_login'],
+        steps: { linkedin_login: { status: 'failed', message: 'LinkedIn sign-in stopped.' } },
+        log_path: '/tmp/qa.log', retry_command: 'bin/onboard', action: null, prose: { page: {} },
+      });
+    }
+    if (url.startsWith('/accounts/api/chrome-profiles')) return json({ profiles, linked });
+    if (url.startsWith('/accounts/api/chrome-profile') && init?.method === 'POST') {
+      linked = new URLSearchParams(String(init.body ?? '')).get('folder') || linked;
+      return json({ status: 'copied' });
+    }
+    if (url.startsWith('/accounts/api/accounts')) {
+      return json({
+        accounts: [{ source: 'linkedin', name: 'LinkedIn', health: 'ok', note: 'Up to date',
+          messages: 0, contacts: 42, latest_message_at: null, last_sync_at: new Date().toISOString() }],
+        jobs: {}, scheduled: null,
+      });
+    }
+    return window.__qaFetch(input, init);
+  };
+  return true;
+})()"""
+
+
+def linkedin_session_standing(app: App) -> None:
+    """LinkedIn shows Connected (and Continue, not Try again) when signed in, even if connect.json
+    holds an older failed linkedin_login record."""
+    try:
+        app.go("/people", {"css": "main"}, PAGE)
+        app.js(FAKE_LINKEDIN_SESSION)
+        app.go("/onboarding/linkedin", {"text": "LinkedIn is connected."}, PAGE)
+        if app.shows({"text": "Try again"}):
+            raise Failed("LinkedIn still offers Try again when already signed in")
+        app.wait_for(
+            "[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Continue')",
+            CLICK,
+            "Continue button shows for a live LinkedIn session",
+        )
+    finally:
+        app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
+
+
+def accounts_linkedin_session(app: App) -> None:
+    """LinkedIn stays Connected on Accounts despite a stale failed connect.json, and picking a
+    Chrome profile under Browser re-checks /accounts/api/signed-in."""
+    try:
+        app.go("/people", {"css": "main"}, PAGE)
+        app.js("(localStorage.setItem('accounts.howItWorks', 'true'), true)")
+        app.js(FAKE_LINKEDIN_SESSION)
+        app.go("/accounts", {"text": "Your sources"}, PAGE)
+        app.wait_for(
+            "[...document.querySelectorAll('button')].some((b) => b.textContent.includes('LinkedIn') && b.textContent.includes('Connected'))",
+            PAGE,
+            "LinkedIn shows Connected despite stale failed connect.json",
+        )
+        if app.shows({"text": "Try again LinkedIn"}):
+            raise Failed("LinkedIn still offers Try again when already signed in")
+        before = app.js("window.__qaSignedInCalls")
+        app.click({"text": "Browser"}, "Browser row")
+        app.click({"text": "work@example.com"}, "Work Chrome profile")
+        app.wait_for(
+            f"window.__qaSignedInCalls > {before}",
+            CLICK,
+            "picking a Chrome profile re-checks /accounts/api/signed-in",
+        )
+        app.wait_for(
+            "[...document.querySelectorAll('button')].some((b) => b.textContent.includes('LinkedIn') && b.textContent.includes('Connected'))",
+            CLICK,
+            "LinkedIn stays Connected after picking a Google-only Chrome profile",
+        )
+    finally:
+        app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
+
+
 SCENARIOS = {
     "people-open": people_open,
     "people-menus": people_menus,
@@ -739,11 +833,13 @@ SCENARIOS = {
     "search-switch-fast": search_switch_fast,
     "refresh-toggle": refresh_toggle,
     "accounts-refresh-prompt": accounts_refresh_prompt,
+    "linkedin-session-standing": linkedin_session_standing,
+    "accounts-linkedin-session": accounts_linkedin_session,
     "accounts-gmail-remove": accounts_gmail_remove,
     "tasks-gmail-stale": tasks_gmail_stale,
     "chat-access-pill": chat_access_pill,
     "logbook-open": logbook_open,
 }
 
-# Need the desktop bridge (chat runs only in the app): left out of a --browser run.
-NATIVE_ONLY = {"search-set-picker"}
+# Need the desktop bridge (chat and desktop AccountsPanel run only in the app): left out of a --browser run.
+NATIVE_ONLY = {"search-set-picker", "accounts-linkedin-session"}

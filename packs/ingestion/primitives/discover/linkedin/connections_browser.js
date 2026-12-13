@@ -26,6 +26,8 @@
  *
  * With --login-only it stops once signed in and prints {"status": "ok"}, so the
  * login can be collected up front and the scroll run later, headless.
+ * With --no-login it never opens a visible window: if LinkedIn redirects to sign-in, it clears the
+ * rejected li_at cookie and prints {"status": "needs_user_action", "signed_out": true, ...}.
  *
  * With --export request|fetch it works LinkedIn's data export page instead of the
  * list: request the larger archive (the one with Connections.csv), or download it
@@ -67,6 +69,7 @@ const CONNECTIONS_URL = "https://www.linkedin.com/mynetwork/invite-connect/conne
 // Where LinkedIn sends a browser whose session is missing, expired or challenged.
 const SIGN_IN_URL = /\/(login|checkpoint|uas|authwall|signup)/;
 const CARD_LINK = 'main a[href*="/in/"]';
+const SESSION_TIMEOUT_MS = 30000;
 const LOGIN_POLL_MS = 2000;
 const PAUSE_MIN_MS = 500;
 const PAUSE_JITTER_MS = 1000;
@@ -114,16 +117,40 @@ function launch(profileDir, headless) {
   });
 }
 
-// Signed in: the profile holds LinkedIn's session cookie and LinkedIn takes it, listing the
-// connections instead of sending the browser to sign in. Without the cookie there is nothing to ask.
-async function signedIn(page) {
+// Session state: "signed_in" when the profile holds LinkedIn's session cookie and LinkedIn lists
+// connections, "signed_out" when the cookie is absent or LinkedIn redirects to sign-in, and
+// "timeout" when the page stays on LinkedIn without rendering cards in time.
+async function sessionState(page) {
   const cookies = await page.context().cookies("https://www.linkedin.com");
-  if (!cookies.some((cookie) => cookie.name === "li_at")) return false;
-  await page.goto(CONNECTIONS_URL, { waitUntil: "domcontentloaded" });
+  if (!cookies.some((cookie) => cookie.name === "li_at")) return "signed_out";
+  try {
+    await page.goto(CONNECTIONS_URL, { waitUntil: "domcontentloaded", timeout: SESSION_TIMEOUT_MS });
+  } catch (_) {
+    return SIGN_IN_URL.test(page.url()) ? "signed_out" : "timeout";
+  }
+  if (SIGN_IN_URL.test(page.url())) return "signed_out";
   return Promise.race([
-    page.locator(CARD_LINK).first().waitFor({ state: "visible", timeout: 15000 }).then(() => true),
-    page.waitForURL(SIGN_IN_URL, { waitUntil: "commit", timeout: 15000 }).then(() => false),
-  ]).catch(() => false);
+    page.locator(CARD_LINK).first().waitFor({ state: "visible", timeout: SESSION_TIMEOUT_MS }).then(() => "signed_in"),
+    page.waitForURL(SIGN_IN_URL, { waitUntil: "commit", timeout: SESSION_TIMEOUT_MS }).then(() => "signed_out"),
+  ]).catch(() => (SIGN_IN_URL.test(page.url()) ? "signed_out" : "timeout"));
+}
+
+// Check the headless session. When allowLogin is false (desktop sync/refresh), never pop Chrome:
+// clear the rejected li_at cookie on signed_out so Accounts and Scheduled tasks report it, and keep
+// cookies untouched on a transient timeout.
+async function resolveSession(page, { allowLogin = true } = {}) {
+  const state = await sessionState(page);
+  if (state === "signed_in") return null;
+  if (allowLogin) return { needsVisibleLogin: true };
+  if (state === "signed_out") {
+    await page.context().clearCookies({ name: "li_at" });
+    return {
+      status: "needs_user_action",
+      signed_out: true,
+      message: "LinkedIn is signed out. Sign in on Accounts.",
+    };
+  }
+  return { status: "error", message: "LinkedIn took too long to load your connections." };
 }
 
 // LinkedIn's own count at the top of the list, read once (count.js knows the line).
@@ -310,10 +337,16 @@ async function main() {
   const deadline = Date.now() + Number(args.timeoutSeconds || "900") * 1000;
   fs.mkdirSync(args.profileDir, { recursive: true });
 
+  const allowLogin = args.noLogin !== "1";
   let context = await launch(args.profileDir, true);
   try {
     let page = context.pages()[0] || await context.newPage();
-    if (!await signedIn(page)) {
+    const checked = await resolveSession(page, { allowLogin });
+    if (checked && !checked.needsVisibleLogin) {
+      result(checked);
+      return;
+    }
+    if (checked) {
       log("LinkedIn needs a login; opening Chrome");
       await context.close();
       context = await launch(args.profileDir, false);
@@ -332,7 +365,7 @@ async function main() {
       }
       context = await launch(args.profileDir, true);
       page = context.pages()[0] || await context.newPage();
-      if (!await signedIn(page)) {
+      if (await sessionState(page) !== "signed_in") {
         result({ status: "error", message: "LinkedIn did not keep the login for the headless browser." });
         return;
       }
@@ -383,7 +416,11 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  result({ status: "error", message: String(error && error.message ? error.message : error) });
-  process.exit(1);
-});
+module.exports = { sessionState, resolveSession };
+
+if (require.main === module) {
+  main().catch((error) => {
+    result({ status: "error", message: String(error && error.message ? error.message : error) });
+    process.exit(1);
+  });
+}

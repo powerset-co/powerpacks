@@ -28,6 +28,7 @@ Starting a job that is already running is a no-op. The sync functions take turns
 refresh_sources' lock file (shared with the scheduled run); a Reconnect waits for the
 browser sign-in before that, so an abandoned sign-in never blocks other syncs. 
 Changelog:
+  2026-12-11: `_sync` surfaces `needs_you` and `not_connected` outcomes as failed jobs instead of reporting "Synced just now."
   2026-12-02: POST remove, so a mailbox that can never sign in again (an old job's) can go.
   2026-11-12: a mailbox msgvault gains after the check shows on the next read; it used to wait out the
       TTL (Add a mailbox on Accounts showed nothing until a reload minutes later).
@@ -195,10 +196,10 @@ class AccountsApi:
     def _sync(self, key: str, sync: Callable[[], list[SourceResult]]) -> None:
         self.jobs[key] = Job("running", "Syncing…")
         results = sync()
-        failed = [result.note for result in results if result.outcome == "failed"]
+        problems = [result.note for result in results if result.outcome != "refreshed"]
         # A finished job (a Reconnect above all) can change a sign-in; ask Google again.
         self._signins = None
-        self.jobs[key] = Job("failed", " ".join(failed)) if failed else Job("done", "Synced just now.")
+        self.jobs[key] = Job("failed", " ".join(problems)) if problems else Job("done", "Synced just now.")
 
 
 def _send_json(handler: BaseHTTPRequestHandler, payload: object, status: int = HTTPStatus.OK) -> None:

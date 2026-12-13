@@ -53,9 +53,11 @@ def _run(message: dict, repo_root: Path) -> str:
     app = permission_app() if sys.platform == "darwin" else None
     bundled = Path(app) / "Contents/MacOS/codex" if app else None
     binary = str(bundled) if bundled and bundled.is_file() else "codex"
+    completed: subprocess.CompletedProcess[bytes] | None = None
+    failure = ""
     with report.with_suffix(".log").open("w", encoding="utf-8") as log:
         try:
-            subprocess.run(
+            completed = subprocess.run(
                 [binary, "-c", "cli_auth_credentials_store=file",
                  "-c", "sandbox_workspace_write.network_access=true",
                  "exec", "--skip-git-repo-check", "--sandbox", "workspace-write",
@@ -72,9 +74,27 @@ def _run(message: dict, repo_root: Path) -> str:
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             _LOG.warning("Support Codex: %s", type(error).__name__)
-    if not report.exists() or not report.read_text(encoding="utf-8").strip():
-        report.write_text("The support run did not finish. Check its local support log.", encoding="utf-8")
+            failure = f"{type(error).__name__}"
+    text = report.read_text(encoding="utf-8").strip() if report.exists() else ""
+    if completed is None or completed.returncode != 0 or not text:
+        # Never cache a crashed or empty run: keep the log for inspection and allow retries.
+        report.unlink(missing_ok=True)
+        reason = failure or (f"exit {completed.returncode}" if completed and completed.returncode != 0 else "empty report")
+        return f"The support run did not finish ({reason}). Check its local support log."
     return report.read_text(encoding="utf-8")
+
+
+def _promote_requests(repo_root: Path) -> bool:
+    """Move any staged update/restart markers into .powerpacks/desktop so the app consumes them."""
+    handed = False
+    for name in ("update-requested", "restart-requested"):
+        staged = repo_root / ".powerpacks/support" / name
+        if staged.exists():
+            target = repo_root / ".powerpacks/desktop" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            staged.replace(target)
+            handed = True
+    return handed
 
 
 def answer_pending(*, repo_root: Path, env_file: Path) -> None:
@@ -84,9 +104,11 @@ def answer_pending(*, repo_root: Path, env_file: Path) -> None:
     @powerset.co account, features.py); only a @powerset.co sender is answered."""
     messages = [json.loads(path.read_text(encoding="utf-8"))
                 for path in (repo_root / ".powerpacks/inbox").glob("*.json")]
-    for message in sorted(messages, key=lambda row: (row["created_at"], row["id"])):
-        if message["kind"] != "support_request" or "answered_at" in message:
-            continue
+    pending = [message for message in messages if message["kind"] == "support_request" and "answered_at" not in message]
+    if not pending:
+        _promote_requests(repo_root)
+        return
+    for message in sorted(pending, key=lambda row: (row["created_at"], row["id"])):
         path = repo_root / ".powerpacks/inbox" / f"{message['id']}.json"
         if not account.is_team(message["from"].get("email")):
             _LOG.warning("Support request %s refused: sender is not @powerset.co", message["id"])
@@ -104,13 +126,5 @@ def answer_pending(*, repo_root: Path, env_file: Path) -> None:
         write_json(path, {**message, "answered_at": now_iso()})
         # An update or restart is handed to the app only now, after the result is sent; the app is
         # about to relaunch, so the next request waits for the new process.
-        handed = False
-        for name in ("update-requested", "restart-requested"):
-            staged = repo_root / ".powerpacks/support" / name
-            if staged.exists():
-                target = repo_root / ".powerpacks/desktop" / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                staged.replace(target)
-                handed = True
-        if handed:
+        if _promote_requests(repo_root):
             return

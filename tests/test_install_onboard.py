@@ -316,6 +316,14 @@ class StopTests(unittest.TestCase):
         self.assertEqual((record["status"], record["installer_pid"], record["event"]), ("failed", 0, "install.stopped"))
         self.assertEqual(record["retry_command"], "bin/onboard --refresh")
 
+    def test_raise_open_file_limit_bumps_low_soft_limit(self) -> None:
+        from packs.powerset.primitives.install.onboard import _raise_open_file_limit
+        with patch("packs.powerset.primitives.install.onboard.resource.getrlimit", return_value=(256, 65536)), \
+             patch("packs.powerset.primitives.install.onboard.resource.setrlimit") as setrlimit:
+            _raise_open_file_limit()
+        setrlimit.assert_called_once()
+        self.assertEqual(setrlimit.call_args.args[1], (10240, 65536))
+
 
 if __name__ == "__main__":
     unittest.main()

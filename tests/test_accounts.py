@@ -171,6 +171,11 @@ class AccountsJobsTest(unittest.TestCase):
         api._sync("casey@example.com", lambda: [])
         self.assertIsNone(api._signins)
 
+    def test_sync_surfaces_needs_you_as_failed_instead_of_synced_just_now(self):
+        api = AccountsApi()
+        api._sync("imessage", lambda: [SourceResult("imessage", "needs_you", "Full Disk Access is off.")])
+        self.assertEqual(api.jobs["imessage"], Job("failed", "Full Disk Access is off."))
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -258,3 +263,38 @@ class MessagesReadableTest(unittest.TestCase):
                 with closing(sqlite3.connect(chat)) as conn:
                     conn.execute("CREATE TABLE message (date INTEGER)")
                 self.assertTrue(accounts._messages_readable())
+
+    def test_imessage_account_reads_in_a_fresh_child_process_when_server_process_is_denied(self):
+        # Clicking "Later" leaves the server process denied by TCC while fresh children can read chat.db.
+        with tempfile.TemporaryDirectory() as tmp:
+            chat = Path(tmp) / "chat.db"
+            manifest = Path(tmp) / "imessage.manifest.json"
+            with closing(sqlite3.connect(chat)) as conn:
+                conn.execute("CREATE TABLE message (date INTEGER)")
+                conn.execute("INSERT INTO message VALUES (700000000000000000)")
+                conn.commit()
+            with patch.object(accounts, "DEFAULT_CHAT_DB", chat), \
+                 patch.object(accounts, "IMESSAGE_MANIFEST", manifest), \
+                 patch.object(accounts.sqlite3, "connect", side_effect=sqlite3.OperationalError("denied")):
+                account = accounts._imessage_account()
+            self.assertEqual(account.health, "off")
+            self.assertEqual(account.note, "Not imported yet")
+            self.assertEqual(account.messages, 1)
+            self.assertIsNotNone(account.latest_message_at)
+
+    def test_gmail_accounts_handles_mixed_case_email(self):
+        row = accounts._GmailRow("Casey@Example.com", 10, None, datetime.now(timezone.utc).isoformat(), "completed", None)
+        with patch.object(accounts, "_gmail_rows", return_value=[row]), \
+             patch.object(accounts, "_gmail_contacts", return_value={"casey@example.com": 7}):
+            found = accounts._gmail_accounts({"casey@example.com": "healthy"})
+        self.assertEqual(len(found), 1)
+        self.assertEqual((found[0].name, found[0].health, found[0].contacts), ("Casey@Example.com", "ok", 7))
+
+    def test_weekly_schedule_uses_nine_day_staleness_window(self):
+        from datetime import timedelta
+        from packs.ingestion.primitives.refresh import daily
+        four_days_ago = (datetime.now(timezone.utc) - timedelta(days=4)).isoformat()
+        with patch.object(daily, "read_settings", return_value=daily.Settings(enabled=True, frequency="weekly")):
+            self.assertEqual(accounts._import_health(four_days_ago), ("ok", "Up to date"))
+        with patch.object(daily, "read_settings", return_value=daily.Settings(enabled=True, frequency="daily")):
+            self.assertEqual(accounts._import_health(four_days_ago), ("warning", "No sync in the last 2 days"))

@@ -11,6 +11,7 @@ import io
 import fcntl
 import json
 import os
+import resource
 import shlex
 import signal
 import sys
@@ -226,7 +227,16 @@ def _stop(signum: int, frame: object) -> None:
     raise KeyboardInterrupt
 
 
+def _raise_open_file_limit() -> None:
+    """Match server.py: Mac launches inherit a 256-FD soft limit, which Deep Context hits at tier 5."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    target = 10240 if hard == resource.RLIM_INFINITY else min(hard, 10240)
+    if soft < target:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+
+
 def main() -> None:
+    _raise_open_file_limit()
     parser = argparse.ArgumentParser(description=__doc__, parents=[_parser(add_help=False)])
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--port", type=int)

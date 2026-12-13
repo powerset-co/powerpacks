@@ -228,6 +228,29 @@ class LinkedInConnectionsTests(unittest.TestCase):
         self.assertEqual(result, {"status": "failed", "message": "chrome is not installed"})
         self.assertFalse(self.csv.exists())
 
+    def test_no_login_passes_flag_and_stops_immediately_when_export_fetch_is_signed_out(self):
+        commands = []
+
+        def browser(command, *, timeout, env, on_progress=None):
+            commands.append((command, timeout))
+            return CommandResult(ok=True, stdout=json.dumps({
+                "status": "needs_user_action", "signed_out": True,
+                "message": "LinkedIn is signed out. Sign in on Accounts.",
+            }))
+
+        self.csv.parent.mkdir(parents=True)
+        self.csv.write_text(EXPORT, encoding="utf-8")
+        self.csv.with_name("connections.json").write_text(json.dumps({"complete": False, "stopped": "stalled"}))
+        with patch(f"{MODULE}.run_streaming_command", side_effect=browser):
+            result = LinkedInConnections(
+                csv_path=self.csv, profile_dir=self.csv.parent / "profile", allow_login=False
+            ).run()
+        self.assertEqual(result["status"], "needs_user_action")
+        self.assertEqual(len(commands), 1)
+        cmd, timeout = commands[0]
+        self.assertEqual(cmd[cmd.index("--no-login") + 1], "1")
+        self.assertLess(timeout, 900)
+
 
 class PictureCdn(BaseHTTPRequestHandler):
     """LinkedIn's picture CDN as it answers: 403 to urllib's default User-Agent."""

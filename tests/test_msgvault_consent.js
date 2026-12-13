@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { consentAction, validateRequest } = require("../packs/ingestion/primitives/setup/automations/gmail_consent.js");
+const { authorize, consentAction, validateRequest } = require("../packs/ingestion/primitives/setup/automations/gmail_consent.js");
 const request = {
   email: "casey@example.com", clientId: "synthetic.apps.googleusercontent.com", clientName: "local-msg-vault",
   url: "https://accounts.google.com/o/oauth2/auth?client_id=synthetic.apps.googleusercontent.com&login_hint=casey%40example.com&redirect_uri=http%3A%2F%2Flocalhost%3A8089%2Fcallback&state=SYNTHETIC_STATE&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fgmail.readonly+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fgmail.modify",
@@ -67,6 +67,42 @@ test("password, MFA, captcha, unknown page, different account or app require a h
     "https://accounts.google.com/signin/oauth?scope=https%3A%2F%2Fmail.google.com%2F"]) {
     assert.equal(consentAction({ ...consent, url }, request).kind, "human");
   }
+});
+
+test("nonInteractive authorize stops immediately instead of opening a visible browser when Google asks for sign-in", async () => {
+  const launches = [];
+  const progressed = [];
+  const fakePage = {
+    url: () => "https://accounts.google.com/v3/signin/identifier",
+    goto: async () => {},
+    evaluate: async () => ({
+      url: "https://accounts.google.com/v3/signin/identifier",
+      text: "Sign in\nPassword",
+      accounts: [],
+      buttons: ["Next"],
+      checkboxes: [],
+    }),
+    on: () => {},
+    off: () => {},
+    isClosed: () => false,
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {},
+  };
+  const fakeContext = { pages: () => [fakePage], close: async () => {} };
+  const result = await authorize(
+    { ...request, profileDir: "/tmp/unused", timeoutSeconds: 5, nonInteractive: true },
+    {
+      launchChrome: async (_dir, headless) => {
+        launches.push(headless);
+        return fakeContext;
+      },
+      progress: (stage) => progressed.push(stage),
+      returnFocus: () => {},
+    },
+  );
+  assert.equal(result.status, "needs_user_action");
+  assert.deepEqual(launches, [true]);
+  assert.deepEqual(progressed, []);
 });
 
 module.exports = { request, consent };
