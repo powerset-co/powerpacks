@@ -311,8 +311,8 @@ def _whatsapp_account() -> Account:
     with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as conn:
         messages, latest = conn.execute("SELECT COUNT(*), MAX(ts) FROM messages").fetchone()
     imported_at = manifest.get("completed_at")
-    if not manifest.get("auth", {}).get("authenticated_after", True):
-        health, note = "error", "WhatsApp unlinked this Mac. Scan the QR code again."
+    if not _whatsapp_linked() or not manifest.get("auth", {}).get("authenticated_after", True):
+        health, note = "error", "WhatsApp unlinked this Mac. Link it again on Accounts."
     else:
         health, note = _import_health(imported_at)
     return Account(
@@ -337,8 +337,12 @@ def _linkedin_account() -> Account:
         return Account("linkedin", "LinkedIn", "off", "No Connections.csv yet.", 0, 0, None, None)
     saved_at = datetime.fromtimestamp(LINKEDIN_EXPORT.stat().st_mtime, timezone.utc).isoformat()
     age = _days_since(saved_at)
-    health, note = (("warning", f"Connections.csv is {int(age)} days old. Download a fresh export from LinkedIn.")
-                    if age > STALE_LINKEDIN_DAYS else ("ok", "Up to date"))
+    if not _linkedin_session():
+        health, note = "error", "LinkedIn signed out. Sign in again to keep connections in sync."
+    elif age > STALE_LINKEDIN_DAYS:
+        health, note = "warning", f"No sync in the last {int(age)} days"
+    else:
+        health, note = "ok", "Up to date"
     return Account("linkedin", "LinkedIn", health, note, 0, linkedin_connections_count(LINKEDIN_EXPORT),
                    None, saved_at)
 

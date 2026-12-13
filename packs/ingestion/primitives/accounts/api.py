@@ -67,6 +67,9 @@ from packs.ingestion.primitives.refresh.refresh_sources import (
     sync_imessage,
     sync_whatsapp,
 )
+from packs.ingestion.primitives.discover.messages.wacli import auth as wacli_auth
+from packs.ingestion.primitives.discover.messages.wacli.paths import DEFAULT_STORE
+from packs.ingestion.primitives.discover.messages.wacli.runtime import PrimitiveFailed
 from packs.ingestion.primitives.refresh.daily import read_settings
 from packs.ingestion.primitives.setup.automations.accounts import add_account
 from packs.ingestion.primitives.setup.automations.msgvault_home import set_mailbox_removed
@@ -79,6 +82,7 @@ CHROME_PROFILE_PATH = "/accounts/api/chrome-profile"
 SYNC_PATH = "/accounts/api/sync"
 RECONNECT_PATH = "/accounts/api/reconnect"
 REMOVE_PATH = "/accounts/api/remove"
+WHATSAPP_LOGOUT_PATH = "/accounts/api/whatsapp-logout"
 
 MESSAGE_SYNCS: dict[str, Callable[[], SourceResult]] = {"imessage": sync_imessage, "whatsapp": sync_whatsapp}
 
@@ -144,7 +148,7 @@ class AccountsApi:
         return settings.summary() if settings.enabled else None
 
     def post(self, handler: BaseHTTPRequestHandler, parsed: urllib.parse.ParseResult) -> bool:
-        if parsed.path not in (SYNC_PATH, RECONNECT_PATH, REMOVE_PATH, CHROME_PROFILE_PATH):
+        if parsed.path not in (SYNC_PATH, RECONNECT_PATH, REMOVE_PATH, CHROME_PROFILE_PATH, WHATSAPP_LOGOUT_PATH):
             return False
         length = int(handler.headers.get("Content-Length") or 0)
         form = {key: values[0] for key, values in urllib.parse.parse_qs(handler.rfile.read(length).decode()).items()}
@@ -152,6 +156,15 @@ class AccountsApi:
         if parsed.path == CHROME_PROFILE_PATH:
             use_chrome_profile(form["folder"])
             _send_json(handler, {"status": "copied"})
+            return True
+        if parsed.path == WHATSAPP_LOGOUT_PATH:
+            try:
+                wacli_auth.logout_report(DEFAULT_STORE)
+            except (PrimitiveFailed, OSError) as exc:
+                _send_json(handler, {"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                return True
+            self.jobs.pop("whatsapp", None)
+            _send_json(handler, {"status": "logged_out"})
             return True
         if parsed.path == REMOVE_PATH and email:
             set_mailbox_removed(MSGVAULT_HOME, email, True)
