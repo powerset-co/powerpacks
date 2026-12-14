@@ -1,11 +1,11 @@
 import type { ReactNode } from "react"
-import { ChevronRight } from "lucide-react"
+import { ChevronRight, TriangleAlert } from "lucide-react"
 
 import { CheckIcon, Spinner } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-export type ConnectionState = "checking" | "working" | "ready" | "needed"
+export type ConnectionState = "checking" | "working" | "ready" | "attention" | "needed"
 
 // Every row's right side: one slot of one width, an icon beside a word.
 const SLOT = "w-28 shrink-0 self-center"
@@ -71,17 +71,25 @@ export function ConnectionRow({
           className={cn(
             SLOT,
             "rise-in inline-flex items-center justify-center gap-1.5 text-xs font-semibold",
-            state === "ready" ? "text-ok" : "text-muted-foreground",
+            state === "ready" ? "text-ok" : state === "attention" ? "text-warn" : "text-muted-foreground",
           )}
         >
-          {state === "ready" ? <CheckIcon className="size-3.5" /> : state !== "needed" ? <Spinner /> : null}
+          {state === "ready" ? (
+            <CheckIcon className="size-3.5" />
+          ) : state === "attention" ? (
+            <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
+          ) : state !== "needed" ? (
+            <Spinner />
+          ) : null}
           {state === "ready"
             ? "Connected"
-            : state === "working"
-              ? "Working"
-              : state === "needed"
-                ? "Not connected"
-                : "Checking"}
+            : state === "attention"
+              ? "Needs sign-in"
+              : state === "working"
+                ? "Working"
+                : state === "needed"
+                  ? "Not connected"
+                  : "Checking"}
         </span>
       )}
       {details ? (

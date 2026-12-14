@@ -155,15 +155,17 @@ export function AccountsPanel({
                 <span className="block text-sm font-semibold">{row.title}</span>
                 <span className="mt-1 block text-[11px] text-muted-foreground">{SUBTITLE[key]}</span>
               </span>
-              {/* One outline pill for every state; only its icon is coloured: a green check once
-                  connected, a yellow alert when a source needs signing in again, a spinner while it works. */}
+              {/* One outline pill for every state: a green check once connected, yellow text and
+                  alert when a source needs signing in again, a spinner while it works. */}
               <span
                 data-status={warn ? "needs" : row.state}
                 className={cn(
                   "flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]",
-                  row.state === "ready" || warn
-                    ? "border-line-strong text-foreground"
-                    : "border-line text-muted-foreground",
+                  warn
+                    ? "border-warn/40 text-warn"
+                    : row.state === "ready"
+                      ? "border-line-strong text-foreground"
+                      : "border-line text-muted-foreground",
                 )}
               >
                 {warn ? (
