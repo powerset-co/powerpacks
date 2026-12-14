@@ -183,6 +183,22 @@ class AccountsJobsTest(unittest.TestCase):
             api._reconnect("casey@example.com")
         self.assertEqual(api.jobs["casey@example.com"], Job("failed", "Unexpected OAuth redirect_uri."))
 
+    def test_concurrent_gmail_reconnect_returns_conflict_and_caches_accounts_while_busy(self):
+        api = AccountsApi()
+        api.jobs["first@example.com"] = Job("running", "Finish signing in to Google in your browser…")
+        body = b"email=second%40example.com"
+        handler = Mock(headers={"Content-Length": str(len(body))}, rfile=io.BytesIO(body), wfile=io.BytesIO())
+        self.assertTrue(api.post(handler, urlparse("/accounts/api/reconnect")))
+        self.assertEqual(handler.send_response.call_args[0][0], 409)
+        self.assertIn("other Gmail mailbox", json.loads(handler.wfile.getvalue())["error"])
+
+        api._accounts_cache = [{"source": "gmail", "name": "first@example.com"}]
+        with patch("packs.ingestion.primitives.accounts.api.read_accounts") as read:
+            get_handler = Mock(wfile=io.BytesIO())
+            self.assertTrue(api.get(get_handler, urlparse("/accounts/api/accounts")))
+        read.assert_not_called()
+        self.assertEqual(json.loads(get_handler.wfile.getvalue())["accounts"][0]["name"], "first@example.com")
+
     def test_whatsapp_logout_endpoint_calls_wacli_logout_and_handles_failure(self):
         from packs.ingestion.primitives.discover.messages.wacli.runtime import PrimitiveFailed
 

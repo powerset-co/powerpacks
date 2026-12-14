@@ -105,4 +105,40 @@ test("nonInteractive authorize stops immediately instead of opening a visible br
   assert.deepEqual(progressed, []);
 });
 
+test("interactive authorize falls back to focused visible browser if headless launch fails", async () => {
+  const launches = [];
+  let focused = 0;
+  let broughtToFront = 0;
+  const fakePage = {
+    url: () => "http://localhost:8089/callback?state=SYNTHETIC_STATE&code=abc",
+    goto: async () => {},
+    bringToFront: async () => { broughtToFront += 1; },
+    evaluate: async () => "http://localhost:8089/callback\nAuthorization successful!",
+    locator: () => ({ innerText: async () => "Authorization successful!" }),
+    on: () => {},
+    off: () => {},
+    isClosed: () => false,
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {},
+  };
+  const fakeContext = { pages: () => [fakePage], close: async () => {} };
+  const result = await authorize(
+    { ...request, profileDir: "/tmp/unused", timeoutSeconds: 5 },
+    {
+      launchChrome: async (_dir, headless) => {
+        launches.push(headless);
+        if (headless) throw new Error("headless failed");
+        return fakeContext;
+      },
+      progress: () => {},
+      focusBrowser: () => { focused += 1; },
+      returnFocus: () => {},
+    },
+  );
+  assert.equal(result.status, "ok");
+  assert.deepEqual(launches, [true, false]);
+  assert.equal(focused, 1);
+  assert.equal(broughtToFront, 1);
+});
+
 module.exports = { request, consent };

@@ -163,11 +163,15 @@ class Onboarding:
         return account
 
     def prepare_credentials(self) -> list[str]:
-        """The sign-in pulled the account's keys into .env (auth.cmd_login); this only reads what
-        it left, so Set up never fetches them a second time."""
+        """Read runtime keys from .env; if an older reused login is missing required keys,
+        pull provisioned keys once from the Powerset API before reporting them missing."""
         self.progress("credentials.preparing")
         present = keys._read_env_file(self.env_path)
         missing = [key for key in REQUIRED_KEYS if not present.get(key)]
+        if missing and self.token:
+            keys.pull_keys(self.env_path, token=self.token)
+            present = keys._read_env_file(self.env_path)
+            missing = [key for key in REQUIRED_KEYS if not present.get(key)]
         if not missing:
             self.progress("credentials.ready")
         return missing
