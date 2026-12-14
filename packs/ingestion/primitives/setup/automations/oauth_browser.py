@@ -6,6 +6,8 @@ downloads the client secret JSON, the add-test-users flow, and msgvault account
 consent. Sign-in and challenges use a visible window in the same profile.
 
 Changelog:
+  2026-12-14: Serialize msgvault OAuth callbacks and reclaim stale orphaned msgvault listeners
+    left on 127.0.0.1:8089 after an app quit, restart, or crash.
   2026-11-14: run_browser_mode runs a one-page Console mode: `accept-terms`.
   2026-10-27: ensure_chromium installs Playwright's Chromium into ~/.powerpacks/browsers
     (POWERPACKS_BROWSERS_DIR) once; every browser automation calls it before node, and
@@ -28,17 +30,27 @@ Changelog:
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 import queue
+import re
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import tomllib
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None  # type: ignore[assignment]
 
 # Repo-root bootstrap so `packs.*` imports work in module AND script mode.
 _REPO_ROOT = Path(__file__).resolve().parents[5]
@@ -73,6 +85,130 @@ VENDORED_NODE_MODULES = _REPO_ROOT / "vendor/browser-node/node_modules"
 DEFAULT_BROWSERS_DIR = Path("~/.powerpacks/browsers")
 DEFAULT_OAUTH_CLIENT_NAME = "local-msg-vault"
 BROWSER_SCRIPT = Path(__file__).with_name("google_oauth_browser.js")
+MSGVAULT_CALLBACK_PORT = 8089
+_MSGVAULT_OAUTH_COMMAND = re.compile(r"(?:^|[\\/\s])msgvault(?:\.exe)?\b.*\badd-(?:account|quota-app)\b")
+_OAUTH_CALLBACK_LOCK = threading.Lock()
+
+
+class _CallbackBusy(Exception):
+    """Another Powerpacks Gmail OAuth flow currently owns localhost:8089."""
+
+
+@contextmanager
+def _oauth_callback_lock(home: Path) -> Iterator[None]:
+    """Serialize msgvault OAuth callback ownership across threads and Powerpacks processes."""
+    if not _OAUTH_CALLBACK_LOCK.acquire(blocking=False):
+        raise _CallbackBusy()
+    lock_file = None
+    try:
+        if fcntl is not None:
+            lock_path = home / ".oauth-callback.lock"
+            lock_file = lock_path.open("a+", encoding="utf-8")
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise _CallbackBusy() from exc
+        yield
+    finally:
+        if lock_file is not None:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            finally:
+                lock_file.close()
+        _OAUTH_CALLBACK_LOCK.release()
+
+
+def _port_is_free(port: int = MSGVAULT_CALLBACK_PORT) -> bool:
+    """True when 127.0.0.1:<port> can be bound immediately without SO_REUSEADDR."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", port))
+            return True
+    except OSError:
+        return False
+
+
+def _listener_pids(port: int) -> list[int]:
+    """PIDs currently listening on TCP <port>, or empty when lsof is unavailable."""
+    try:
+        completed = subprocess.run(
+            ["lsof", "-nP", "-ti", f"tcp:{port}", "-sTCP:LISTEN"],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    pids: list[int] = []
+    for raw in completed.stdout.split():
+        try:
+            pid = int(raw.strip())
+        except ValueError:
+            continue
+        if pid != os.getpid() and pid not in pids:
+            pids.append(pid)
+    return pids
+
+
+def _process_command(pid: int) -> str:
+    """Full command line for `pid`, or empty if the process exited."""
+    try:
+        completed = subprocess.run(
+            ["ps", "-o", "command=", "-p", str(pid)],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return completed.stdout.strip()
+
+
+def _reclaim_callback_port(port: int = MSGVAULT_CALLBACK_PORT) -> str | None:
+    """Stop stale orphaned msgvault OAuth listeners holding `port`; refuse unrelated apps.
+
+    Called only while `_oauth_callback_lock` is held, so any `msgvault add-account` or
+    `add-quota-app` process still listening on `port` is an orphan from an earlier crash,
+    force-quit, or update. Returns an error message only if `port` remains blocked.
+    """
+    if _port_is_free(port):
+        return None
+    pids = _listener_pids(port)
+    if not pids:
+        return None
+    stale: list[int] = []
+    for pid in pids:
+        command = _process_command(pid)
+        if not command:
+            continue
+        if not _MSGVAULT_OAUTH_COMMAND.search(command):
+            name = Path(command.split()[0]).name
+            return f"Port {port} is in use by another app ({name}, pid {pid}). Close it and try again."
+        stale.append(pid)
+    if not stale:
+        return None
+    for pid in stale:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            return f"Port {port} is held by a previous msgvault sign-in (pid {pid}) that Powerpacks cannot stop."
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        if _port_is_free(port):
+            print(f"[oauth] stopped stale msgvault OAuth listener (pids={stale}) on 127.0.0.1:{port}", flush=True)
+            return None
+        time.sleep(0.05)
+    for pid in stale:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        if _port_is_free(port):
+            print(f"[oauth] force-stopped stale msgvault OAuth listener (pids={stale}) on 127.0.0.1:{port}", flush=True)
+            return None
+        time.sleep(0.05)
+    return f"Port {port} is still in use after stopping a previous Gmail sign-in. Try again."
 
 
 def login_gcloud(cmd: list[str], email: str, *, profile_dir: Path = DEFAULT_BROWSER_PROFILE.expanduser(),
@@ -130,106 +266,115 @@ def authorize_account(
     safe_email = email.replace("/", "_").replace("\\", "_").replace("..", "_")
     token = data_dir / "tokens" / (f"quota/{app_name}" if quota else "") / f"{safe_email}.json"
     backup = token.with_suffix(".json.bkup")
-    saved_token = force and token.exists()
-    if saved_token:
-        while backup.exists():
-            backup = backup.with_name(backup.name + ".bkup")
-        token.replace(backup)
+    saved_token = False
     proc = None
     success = False
     try:
-        with tempfile.TemporaryDirectory(prefix="msgvault-browser-") as temporary:
-            # msgvault v0.14 calls `open` unconditionally. Only its child PATH
-            # suppresses that launch; the browser below owns this OAuth URL.
-            opener = Path(temporary) / "open"
-            opener.write_text("#!/bin/sh\nexit 0\n")
-            opener.chmod(0o700)
-            cmd = ["msgvault", "--home", str(home), "--local", "--no-log-file",
-                   "add-quota-app" if quota else "add-account", email]
-            if force:
-                cmd.append("--force")
-            if app_name:
-                cmd.extend(["--oauth-app", app_name])
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                    env={**os.environ, "PATH": temporary + os.pathsep + os.environ["PATH"]})
-            lines: queue.Queue[str | None] = queue.Queue()
+        with _oauth_callback_lock(home):
+            port_error = _reclaim_callback_port()
+            if port_error:
+                return {"status": "error", "message": port_error}
+            saved_token = force and token.exists()
+            if saved_token:
+                while backup.exists():
+                    backup = backup.with_name(backup.name + ".bkup")
+                token.replace(backup)
+            try:
+                with tempfile.TemporaryDirectory(prefix="msgvault-browser-") as temporary:
+                    # msgvault v0.14 calls `open` unconditionally. Only its child PATH
+                    # suppresses that launch; the browser below owns this OAuth URL.
+                    opener = Path(temporary) / "open"
+                    opener.write_text("#!/bin/sh\nexit 0\n")
+                    opener.chmod(0o700)
+                    cmd = ["msgvault", "--home", str(home), "--local", "--no-log-file",
+                           "add-quota-app" if quota else "add-account", email]
+                    if force:
+                        cmd.append("--force")
+                    if app_name:
+                        cmd.extend(["--oauth-app", app_name])
+                    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                            env={**os.environ, "PATH": temporary + os.pathsep + os.environ["PATH"]})
+                    lines: queue.Queue[str | None] = queue.Queue()
 
-            def read_output() -> None:
-                assert proc is not None and proc.stdout is not None
-                for line in proc.stdout:
-                    lines.put(line)
-                lines.put(None)
+                    def read_output() -> None:
+                        assert proc is not None and proc.stdout is not None
+                        for line in proc.stdout:
+                            lines.put(line)
+                        lines.put(None)
 
-            threading.Thread(target=read_output, daemon=True).start()
-            seen_lines: list[str] = []
-            while True:
-                line = lines.get(timeout=30)
-                if line is None:
-                    success = proc.wait(timeout=5) == 0 and token.exists()
-                    detail = next((entry for entry in reversed(seen_lines)
-                                   if entry and "http://" not in entry and "https://" not in entry), "")
-                    return {"status": "ok" if success else "error",
-                            "message": "" if success else (detail or "msgvault account authorization failed.")}
-                stripped = line.strip()
-                if not stripped.startswith("https://accounts.google.com/"):
-                    if stripped:
-                        seen_lines.append(stripped)
-                    continue
-                deps = ensure_chromium()
-                if deps["status"] != "ok":
-                    return deps
-                effective_timeout = min(timeout_seconds, 60) if non_interactive else timeout_seconds
-                request = {"url": stripped, "email": email, "clientId": configured["client_id"],
-                           "clientName": DEFAULT_OAUTH_CLIENT_NAME, "profileDir": str(profile_dir),
-                           "timeoutSeconds": effective_timeout, "nonInteractive": non_interactive}
-                browser = run_streaming_command(
-                    ["node", str(BROWSER_SCRIPT), "--mode", "authorize"], input_text=json.dumps(request),
-                    timeout=effective_timeout + 45,
-                    on_progress=on_progress,
-                    env={**os.environ, "NODE_PATH": deps["node_path"]},
-                )
-                try:
-                    payload = json.loads(browser.stdout)
-                except ValueError:
-                    err_detail = tail(browser.stderr, 3) or tail(browser.stdout, 3)
-                    return {
-                        "status": "needs_user_action",
-                        "message": f"Google authorization browser failed to start ({err_detail})." if err_detail
-                        else "Google authorization browser failed to start. Retry authorization.",
-                    }
-                if not browser.ok:
-                    err_detail = str(payload.get("message") or "").strip() or tail(browser.stderr, 2)
-                    return {
-                        "status": "needs_user_action",
-                        "message": err_detail or "Google authorization browser stopped. Retry authorization.",
-                    }
-                if payload["status"] != "ok":
-                    return payload
-                success = proc.wait(timeout=30) == 0
-                success = success and token.exists()
-                return {"status": "ok" if success else "error",
-                        "message": "" if success else "msgvault could not save the authorized account."}
-    except (OSError, ValueError, queue.Empty, subprocess.TimeoutExpired) as exc:
+                    threading.Thread(target=read_output, daemon=True).start()
+                    seen_lines: list[str] = []
+                    while True:
+                        line = lines.get(timeout=30)
+                        if line is None:
+                            success = proc.wait(timeout=5) == 0 and token.exists()
+                            detail = next((entry for entry in reversed(seen_lines)
+                                           if entry and "http://" not in entry and "https://" not in entry), "")
+                            return {"status": "ok" if success else "error",
+                                    "message": "" if success else (detail or "msgvault account authorization failed.")}
+                        stripped = line.strip()
+                        if not stripped.startswith("https://accounts.google.com/"):
+                            if stripped:
+                                seen_lines.append(stripped)
+                            continue
+                        deps = ensure_chromium()
+                        if deps["status"] != "ok":
+                            return deps
+                        effective_timeout = min(timeout_seconds, 60) if non_interactive else timeout_seconds
+                        request = {"url": stripped, "email": email, "clientId": configured["client_id"],
+                                   "clientName": DEFAULT_OAUTH_CLIENT_NAME, "profileDir": str(profile_dir),
+                                   "timeoutSeconds": effective_timeout, "nonInteractive": non_interactive}
+                        browser = run_streaming_command(
+                            ["node", str(BROWSER_SCRIPT), "--mode", "authorize"], input_text=json.dumps(request),
+                            timeout=effective_timeout + 45,
+                            on_progress=on_progress,
+                            env={**os.environ, "NODE_PATH": deps["node_path"]},
+                        )
+                        try:
+                            payload = json.loads(browser.stdout)
+                        except ValueError:
+                            err_detail = tail(browser.stderr, 3) or tail(browser.stdout, 3)
+                            return {
+                                "status": "needs_user_action",
+                                "message": f"Google authorization browser failed to start ({err_detail})." if err_detail
+                                else "Google authorization browser failed to start. Retry authorization.",
+                            }
+                        if not browser.ok:
+                            err_detail = str(payload.get("message") or "").strip() or tail(browser.stderr, 2)
+                            return {
+                                "status": "needs_user_action",
+                                "message": err_detail or "Google authorization browser stopped. Retry authorization.",
+                            }
+                        if payload["status"] != "ok":
+                            return payload
+                        success = proc.wait(timeout=30) == 0
+                        success = success and token.exists()
+                        return {"status": "ok" if success else "error",
+                                "message": "" if success else "msgvault could not save the authorized account."}
+            except (OSError, ValueError, queue.Empty, subprocess.TimeoutExpired) as exc:
+                return {"status": "needs_user_action",
+                        "message": f"msgvault authorization timed out or could not start ({type(exc).__name__}). Retry authorization."}
+            finally:
+                if proc is not None:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait()
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+                if saved_token and not success:
+                    if token.exists():
+                        failed_token = token.with_suffix(".json.bkup")
+                        while failed_token.exists():
+                            failed_token = failed_token.with_name(failed_token.name + ".bkup")
+                        token.replace(failed_token)
+                    backup.replace(token)
+    except _CallbackBusy:
         return {"status": "needs_user_action",
-                "message": f"msgvault authorization timed out or could not start ({type(exc).__name__}). Retry authorization."}
-    finally:
-        if proc is not None:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
-            if proc.stdout is not None:
-                proc.stdout.close()
-        if saved_token and not success:
-            if token.exists():
-                failed_token = token.with_suffix(".json.bkup")
-                while failed_token.exists():
-                    failed_token = failed_token.with_name(failed_token.name + ".bkup")
-                token.replace(failed_token)
-            backup.replace(token)
+                "message": "Another Gmail sign-in is already in progress. Finish signing in to the other mailbox first."}
 
 
 def ensure_playwright_core(node_deps: Path = DEFAULT_NODE_DEPS.expanduser()) -> dict[str, Any]:
