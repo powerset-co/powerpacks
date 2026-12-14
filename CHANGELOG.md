@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.76.2](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.76.1...powerpacks-v3.76.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **gmail:** serialize OAuth callback port and reclaim stale msgvault listeners ([#1311](https://github.com/powerset-co/powerpacks/issues/1311)) ([f47720a](https://github.com/powerset-co/powerpacks/commit/f47720af7a073ec89cb6f5afe07e465b749dfe32))
+
 ## [3.76.1](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.76.0...powerpacks-v3.76.1) (2026-12-14)
 
 
