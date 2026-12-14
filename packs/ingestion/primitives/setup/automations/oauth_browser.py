@@ -161,19 +161,25 @@ def authorize_account(
                 lines.put(None)
 
             threading.Thread(target=read_output, daemon=True).start()
+            seen_lines: list[str] = []
             while True:
                 line = lines.get(timeout=30)
                 if line is None:
                     success = proc.wait(timeout=5) == 0 and token.exists()
+                    detail = next((entry for entry in reversed(seen_lines)
+                                   if entry and "http://" not in entry and "https://" not in entry), "")
                     return {"status": "ok" if success else "error",
-                            "message": "" if success else "msgvault account authorization failed."}
-                if not line.strip().startswith("https://accounts.google.com/"):
+                            "message": "" if success else (detail or "msgvault account authorization failed.")}
+                stripped = line.strip()
+                if not stripped.startswith("https://accounts.google.com/"):
+                    if stripped:
+                        seen_lines.append(stripped)
                     continue
                 deps = ensure_chromium()
                 if deps["status"] != "ok":
                     return deps
                 effective_timeout = min(timeout_seconds, 60) if non_interactive else timeout_seconds
-                request = {"url": line.strip(), "email": email, "clientId": configured["client_id"],
+                request = {"url": stripped, "email": email, "clientId": configured["client_id"],
                            "clientName": DEFAULT_OAUTH_CLIENT_NAME, "profileDir": str(profile_dir),
                            "timeoutSeconds": effective_timeout, "nonInteractive": non_interactive}
                 browser = run_streaming_command(
@@ -182,17 +188,30 @@ def authorize_account(
                     on_progress=on_progress,
                     env={**os.environ, "NODE_PATH": deps["node_path"]},
                 )
-                payload = json.loads(browser.stdout)
+                try:
+                    payload = json.loads(browser.stdout)
+                except ValueError:
+                    err_detail = tail(browser.stderr, 3) or tail(browser.stdout, 3)
+                    return {
+                        "status": "needs_user_action",
+                        "message": f"Google authorization browser failed to start ({err_detail})." if err_detail
+                        else "Google authorization browser failed to start. Retry authorization.",
+                    }
                 if not browser.ok:
-                    return {"status": "needs_user_action", "message": "Google authorization browser stopped. Retry authorization."}
+                    err_detail = str(payload.get("message") or "").strip() or tail(browser.stderr, 2)
+                    return {
+                        "status": "needs_user_action",
+                        "message": err_detail or "Google authorization browser stopped. Retry authorization.",
+                    }
                 if payload["status"] != "ok":
                     return payload
                 success = proc.wait(timeout=30) == 0
                 success = success and token.exists()
                 return {"status": "ok" if success else "error",
                         "message": "" if success else "msgvault could not save the authorized account."}
-    except (OSError, ValueError, queue.Empty, subprocess.TimeoutExpired):
-        return {"status": "needs_user_action", "message": "msgvault authorization timed out or could not start. Retry authorization."}
+    except (OSError, ValueError, queue.Empty, subprocess.TimeoutExpired) as exc:
+        return {"status": "needs_user_action",
+                "message": f"msgvault authorization timed out or could not start ({type(exc).__name__}). Retry authorization."}
     finally:
         if proc is not None:
             if proc.poll() is None:

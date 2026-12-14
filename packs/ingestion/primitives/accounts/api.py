@@ -202,7 +202,9 @@ class AccountsApi:
         signed_in = add_account(MSGVAULT_HOME, email, "", headless=False, force=True)
         self._signins = None
         if signed_in["status"] != "ok":
-            self.jobs[email] = Job("failed", "Sign-in didn't finish. Try Reconnect again.")
+            detail = str(signed_in.get("message") or "").strip()
+            print(f"[accounts] gmail reconnect failed ({signed_in.get('status')}): {detail}", flush=True)
+            self.jobs[email] = Job("failed", detail or "Sign-in didn't finish. Try Reconnect again.")
             return
         self._sync(email, lambda: sync_gmail(only=email))
 

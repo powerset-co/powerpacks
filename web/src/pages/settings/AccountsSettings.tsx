@@ -192,21 +192,34 @@ function CardAction({ account }: { account: Account }) {
 function MailboxActions({ email, expired }: { email: string; expired: boolean }) {
   const client = useQueryClient()
   const [error, setError] = useState<string | null>(null)
-  const act = (action: (email: string) => Promise<void>) => {
+  const [pending, setPending] = useState<"reconnect" | "remove" | null>(null)
+  const act = (kind: "reconnect" | "remove", action: (email: string) => Promise<void>) => {
     setError(null)
+    setPending(kind)
     action(email)
+      .then(() => client.invalidateQueries({ queryKey: ["accounts"] }))
       .catch((caught: unknown) => setError(errorText(caught)))
-      .finally(() => void client.invalidateQueries({ queryKey: ["accounts"] }))
+      .finally(() => setPending(null))
   }
   return (
     <>
       {expired && (
-        <Button size="sm" variant="ok" onClick={() => act(reconnectGmail)}>
-          Reconnect
+        <Button
+          size="sm"
+          variant="ok"
+          disabled={pending === "reconnect"}
+          onClick={() => act("reconnect", reconnectGmail)}
+        >
+          {pending === "reconnect" ? "Starting…" : "Reconnect"}
         </Button>
       )}
-      <Button size="sm" variant="ghost" onClick={() => act(removeGmail)}>
-        Remove
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={pending === "remove"}
+        onClick={() => act("remove", removeGmail)}
+      >
+        {pending === "remove" ? "Removing…" : "Remove"}
       </Button>
       {error && (
         <span role="alert" className="text-bad">

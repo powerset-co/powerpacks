@@ -176,6 +176,13 @@ class AccountsJobsTest(unittest.TestCase):
         api._sync("imessage", lambda: [SourceResult("imessage", "needs_you", "Full Disk Access is off.")])
         self.assertEqual(api.jobs["imessage"], Job("failed", "Full Disk Access is off."))
 
+    def test_reconnect_surfaces_actual_failure_message(self):
+        api = AccountsApi()
+        with patch.object(api_module, "add_account",
+                          return_value={"status": "needs_user_action", "message": "Unexpected OAuth redirect_uri."}):
+            api._reconnect("casey@example.com")
+        self.assertEqual(api.jobs["casey@example.com"], Job("failed", "Unexpected OAuth redirect_uri."))
+
     def test_whatsapp_logout_endpoint_calls_wacli_logout_and_handles_failure(self):
         from packs.ingestion.primitives.discover.messages.wacli.runtime import PrimitiveFailed
 
