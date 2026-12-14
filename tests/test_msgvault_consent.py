@@ -130,6 +130,103 @@ class MsgvaultConsentTests(unittest.TestCase):
                     self.assertNotEqual(result["status"], "ok")
                     self.assertEqual(token.read_text(), "SYNTHETIC_OLD_TOKEN")
 
+    def test_reclaim_callback_port_skips_inspection_when_port_is_free(self):
+        with mock.patch.object(oauth_browser, "_port_is_free", return_value=True), \
+             mock.patch.object(oauth_browser, "_listener_pids") as listener_pids:
+            self.assertIsNone(oauth_browser._reclaim_callback_port(8089))
+        listener_pids.assert_not_called()
+
+    def test_reclaim_callback_port_stops_stale_msgvault_listener(self):
+        free_states = iter([False, False, True])
+        with mock.patch.object(oauth_browser, "_port_is_free", side_effect=lambda _p: next(free_states)), \
+             mock.patch.object(oauth_browser, "_listener_pids", return_value=[42424]), \
+             mock.patch.object(oauth_browser, "_process_command",
+                               return_value="/usr/local/bin/msgvault --home /tmp/vault --local add-account casey@example.com --force"), \
+             mock.patch.object(oauth_browser.os, "kill") as kill_mock:
+            error = oauth_browser._reclaim_callback_port(8089)
+        self.assertIsNone(error)
+        kill_mock.assert_called_once_with(42424, oauth_browser.signal.SIGTERM)
+
+    def test_reclaim_callback_port_refuses_unrelated_app_without_killing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary) / "vault"
+            home.mkdir()
+            secret = home / "client_secret.json"
+            secret.write_text(json.dumps({"installed": {"client_id": "synthetic", "client_secret": "synthetic"}}))
+            msgvault_home.write_msgvault_config(home / "config.toml", secret)
+            token = home / "tokens" / "casey@example.com.json"
+            token.parent.mkdir()
+            token.write_text("SYNTHETIC_EXISTING_TOKEN")
+            with mock.patch.object(oauth_browser, "_port_is_free", return_value=False), \
+                 mock.patch.object(oauth_browser, "_listener_pids", return_value=[51515]), \
+                 mock.patch.object(oauth_browser, "_process_command", return_value="/usr/bin/python3 -m http.server 8089"), \
+                 mock.patch.object(oauth_browser.os, "kill") as kill_mock:
+                result = oauth_browser.authorize_account(home, "casey@example.com", "", force=True)
+            kill_mock.assert_not_called()
+            self.assertEqual(result["status"], "error")
+            self.assertIn("python3", result["message"])
+            self.assertIn("51515", result["message"])
+            # Existing token was not touched when port was blocked.
+            self.assertEqual(token.read_text(), "SYNTHETIC_EXISTING_TOKEN")
+
+    def test_authorize_account_rejects_concurrent_signin_without_touching_token(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary) / "vault"
+            home.mkdir()
+            secret = home / "client_secret.json"
+            secret.write_text(json.dumps({"installed": {"client_id": "synthetic", "client_secret": "synthetic"}}))
+            msgvault_home.write_msgvault_config(home / "config.toml", secret)
+            token = home / "tokens" / "casey@example.com.json"
+            token.parent.mkdir()
+            token.write_text("SYNTHETIC_EXISTING_TOKEN")
+            with oauth_browser._oauth_callback_lock(home), \
+                 mock.patch.object(oauth_browser, "_reclaim_callback_port") as reclaim:
+                result = oauth_browser.authorize_account(home, "casey@example.com", "", force=True)
+            reclaim.assert_not_called()
+            self.assertEqual(result["status"], "needs_user_action")
+            self.assertIn("already in progress", result["message"])
+            self.assertEqual(token.read_text(), "SYNTHETIC_EXISTING_TOKEN")
+
+    def test_reclaim_callback_port_reclaims_real_stale_listener_process(self):
+        import socket
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            fake_msgvault = Path(temporary) / "msgvault"
+            fake_msgvault.write_text(
+                "#!/usr/bin/env python3\n"
+                "import socket, sys, time\n"
+                "s = socket.socket()\n"
+                "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+                f"s.bind(('127.0.0.1', {port}))\n"
+                "s.listen(1)\n"
+                "print('listening', flush=True)\n"
+                "while True: time.sleep(1)\n"
+            )
+            fake_msgvault.chmod(0o700)
+            stale = subprocess.Popen(
+                [str(fake_msgvault), "--home", temporary, "--local", "add-account", "casey@example.com", "--force"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                assert stale.stdout is not None
+                self.assertEqual(stale.stdout.readline().strip(), "listening")
+                self.assertFalse(oauth_browser._port_is_free(port))
+                error = oauth_browser._reclaim_callback_port(port)
+                self.assertIsNone(error)
+                self.assertTrue(oauth_browser._port_is_free(port))
+                stale.wait(timeout=3)
+            finally:
+                if stale.poll() is None:
+                    stale.kill()
+                    stale.wait()
+                if stale.stdout is not None:
+                    stale.stdout.close()
+                if stale.stderr is not None:
+                    stale.stderr.close()
+
 
 if __name__ == "__main__":
     unittest.main()

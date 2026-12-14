@@ -449,13 +449,15 @@ pub fn run() {
                 }
                 return;
             }
-            // Nothing of Powerpacks outlives the window: the page server, Codex, and setup.
+            // Nothing of Powerpacks outlives the window: the page server, Codex, setup, and
+            // any msgvault OAuth callback listener spawned by the server (SIGKILL skips its cleanup).
             if let tauri::RunEvent::Exit = event {
                 app.state::<Codex>().shutdown();
                 if let Some(root) = app.state::<Arc<Boot>>().root() {
                     onboard::stop_running(&root);
                 }
                 app.state::<children::Children>().stop_all();
+                children::stop_matching("msgvault.*add-(account|quota-app)");
             }
         });
 }
