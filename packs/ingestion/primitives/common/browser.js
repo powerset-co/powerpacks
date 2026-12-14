@@ -109,6 +109,18 @@ function desktopUserAgent(profileDir) {
   return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
 }
 
+function focusBrowser(profileDir) {
+  if (process.platform !== "darwin") return;
+  try {
+    const binary = whichBrowser(profileDir)?.path || "";
+    const idx = binary.indexOf(".app/");
+    if (idx === -1) return;
+    execFileSync("open", ["-a", binary.slice(0, idx + 4)], { timeout: 5000 });
+  } catch (_) {
+    // focus is a nicety; the browser window is already open
+  }
+}
+
 function returnFocus() {
   const bundle = process.env.__CFBundleIdentifier;
   if (!bundle) return;
@@ -119,7 +131,7 @@ function returnFocus() {
   }
 }
 
-module.exports = { browserTarget, desktopUserAgent, ignoredArgs, returnFocus, whichBrowser };
+module.exports = { browserTarget, desktopUserAgent, focusBrowser, ignoredArgs, returnFocus, whichBrowser };
 
 if (require.main === module && process.argv[2] === "--which") {
   console.log(JSON.stringify(whichBrowser()));

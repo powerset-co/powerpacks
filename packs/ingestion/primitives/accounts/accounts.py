@@ -230,9 +230,18 @@ def _gmail_rows(db: Path, emails: tuple[str, ...]) -> list[_GmailRow]:
         ).fetchall()
         rows = []
         for source_id, email, last_sync_at in sources:
-            messages, latest = conn.execute(
-                "SELECT COUNT(*), MAX(sent_at) FROM messages WHERE source_id = ?", (source_id,)
+            # Separate queries keep COUNT(*) on the covering idx_messages_source index and
+            # MAX(sent_at) on idx_messages_sent_at; combining them scans every row of messages
+            # (30s+ on 800k-message archives).
+            (messages,) = conn.execute(
+                "SELECT COUNT(*) FROM messages WHERE source_id = ?", (source_id,)
             ).fetchone()
+            latest_row = conn.execute(
+                "SELECT sent_at FROM messages WHERE +source_id = ? AND sent_at IS NOT NULL "
+                "ORDER BY sent_at DESC LIMIT 1",
+                (source_id,),
+            ).fetchone()
+            latest = latest_row[0] if latest_row else None
             run = conn.execute(
                 "SELECT status, error_message FROM sync_runs WHERE source_id = ? ORDER BY started_at DESC LIMIT 1",
                 (source_id,),

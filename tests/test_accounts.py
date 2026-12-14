@@ -318,6 +318,30 @@ class MessagesReadableTest(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertEqual((found[0].name, found[0].health, found[0].contacts), ("Casey@Example.com", "ok", 7))
 
+    def test_gmail_rows_uses_indexed_count_and_latest_sent_at(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "msgvault.db"
+            with closing(sqlite3.connect(db)) as conn:
+                conn.executescript("""
+                    CREATE TABLE sources (id INTEGER, source_type TEXT, identifier TEXT, last_sync_at TEXT);
+                    CREATE TABLE messages (source_id INTEGER, sent_at TEXT);
+                    CREATE TABLE sync_runs (source_id INTEGER, status TEXT, error_message TEXT, started_at TEXT);
+                    CREATE INDEX idx_messages_source ON messages(source_id);
+                    CREATE INDEX idx_messages_sent_at ON messages(sent_at DESC);
+                    INSERT INTO sources VALUES (1, 'gmail', 'casey@example.com', '2026-12-10 00:00:00');
+                    INSERT INTO sources VALUES (2, 'gmail', 'empty@example.com', NULL);
+                    INSERT INTO messages VALUES (1, NULL);
+                    INSERT INTO messages VALUES (1, '2026-12-01 10:00:00');
+                    INSERT INTO messages VALUES (1, '2026-12-09 15:30:00');
+                """)
+                conn.commit()
+            rows = accounts._gmail_rows(db, ("casey@example.com", "empty@example.com"))
+        by_email = {row.email: row for row in rows}
+        self.assertEqual(by_email["casey@example.com"].messages, 3)
+        self.assertEqual(by_email["casey@example.com"].latest_message_at, "2026-12-09T15:30:00+00:00")
+        self.assertEqual(by_email["empty@example.com"].messages, 0)
+        self.assertIsNone(by_email["empty@example.com"].latest_message_at)
+
     def test_weekly_schedule_uses_nine_day_staleness_window(self):
         from datetime import timedelta
         from packs.ingestion.primitives.refresh import daily

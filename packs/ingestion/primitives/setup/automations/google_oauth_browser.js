@@ -31,7 +31,7 @@
 const fs = require("fs");
 const path = require("path");
 const { chromium } = require("playwright-core");
-const { browserTarget, desktopUserAgent, ignoredArgs, returnFocus } = require("../../common/browser.js");
+const { browserTarget, desktopUserAgent, focusBrowser, ignoredArgs, returnFocus } = require("../../common/browser.js");
 
 const { GMAIL_SCOPES, authorize } = require("./gmail_consent.js");
 const { loginGcloud } = require("./gcloud_consent.js");
@@ -880,7 +880,7 @@ async function main() {
   const mode = args.mode || "setup";
   if (mode === "authorize") {
     const request = JSON.parse(fs.readFileSync(0, "utf8"));
-    result(await authorize(request, { launchChrome, progress, returnFocus }));
+    result(await authorize(request, { launchChrome, progress, focusBrowser, returnFocus }));
     return;
   }
   if (mode === "gcloud-login") {

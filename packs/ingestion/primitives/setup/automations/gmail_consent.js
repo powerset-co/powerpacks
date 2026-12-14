@@ -98,7 +98,7 @@ async function snapshot(page) {
   }, CHECKBOXES);
 }
 
-async function authorize(request, { launchChrome, progress, returnFocus }) {
+async function authorize(request, { launchChrome, progress, focusBrowser, returnFocus }) {
   const state = validateRequest(request);
   const deadline = Date.now() + request.timeoutSeconds * 1000;
   let context = await launchChrome(request.profileDir, true);
@@ -142,6 +142,8 @@ async function authorize(request, { launchChrome, progress, returnFocus }) {
         page = context.pages()[0] || await context.newPage();
         human = true;
         await open();
+        await page.bringToFront().catch(() => {});
+        if (focusBrowser) focusBrowser(request.profileDir);
         continue;
       }
       try {
