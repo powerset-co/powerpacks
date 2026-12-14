@@ -228,11 +228,18 @@ def _gmail_rows(db: Path, emails: tuple[str, ...]) -> list[_GmailRow]:
             "SELECT id, identifier, last_sync_at FROM sources WHERE source_type = 'gmail' "
             f"AND lower(identifier) IN ({','.join('?' * len(emails))}) ORDER BY identifier", emails
         ).fetchall()
+        # Single covering-index pass over idx_messages_source for all mailboxes' counts, plus
+        # one indexed newest-timestamp lookup per mailbox (avoids 30s+ table scans on 800k-row DBs).
+        counts = dict(conn.execute("SELECT source_id, COUNT(*) FROM messages GROUP BY source_id").fetchall())
         rows = []
         for source_id, email, last_sync_at in sources:
-            messages, latest = conn.execute(
-                "SELECT COUNT(*), MAX(sent_at) FROM messages WHERE source_id = ?", (source_id,)
-            ).fetchone()
+            messages = int(counts.get(source_id, 0))
+            latest_row = conn.execute(
+                "SELECT sent_at FROM messages WHERE +source_id = ? AND sent_at IS NOT NULL "
+                "ORDER BY sent_at DESC LIMIT 1",
+                (source_id,),
+            ).fetchone() if messages else None
+            latest = latest_row[0] if latest_row else None
             run = conn.execute(
                 "SELECT status, error_message FROM sync_runs WHERE source_id = ? ORDER BY started_at DESC LIMIT 1",
                 (source_id,),

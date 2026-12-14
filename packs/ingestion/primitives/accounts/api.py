@@ -104,6 +104,7 @@ class AccountsApi:
         self.jobs: dict[str, Job] = {}
         self._starting = threading.Lock()
         self._signins: dict[str, SignIn] | None = None
+        self._accounts_cache: list[dict[str, object]] | None = None
         self._tokens: tuple[tuple[str, int], ...] = ()
         self._checked = 0.0
 
@@ -120,8 +121,14 @@ class AccountsApi:
             return True
         if parsed.path != ACCOUNTS_PATH:
             return False
+        running_job = any(job.state in BUSY for job in self.jobs.values())
+        if running_job and self._accounts_cache is not None:
+            accounts = self._accounts_cache
+        else:
+            accounts = [asdict(account) for account in read_accounts(self._gmail())]
+            self._accounts_cache = accounts
         _send_json(handler, {
-            "accounts": [asdict(account) for account in read_accounts(self._gmail())],
+            "accounts": accounts,
             "jobs": {key: asdict(job) for key, job in self.jobs.items()},
             "scheduled": self._schedule(),
         })
@@ -164,11 +171,13 @@ class AccountsApi:
                 _send_json(handler, {"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
                 return True
             self.jobs.pop("whatsapp", None)
+            self._accounts_cache = None
             _send_json(handler, {"status": "logged_out"})
             return True
         if parsed.path == REMOVE_PATH and email:
             set_mailbox_removed(MSGVAULT_HOME, email, True)
             self.jobs.pop(email, None)
+            self._accounts_cache = None
             _send_json(handler, {"status": "removed"})
             return True
         if parsed.path == SYNC_PATH and source in MESSAGE_SYNCS:
@@ -176,23 +185,33 @@ class AccountsApi:
         elif parsed.path == SYNC_PATH and source == "gmail" and email:
             self._start(email, lambda: self._sync(email, lambda: sync_gmail(only=email)))
         elif parsed.path == RECONNECT_PATH and email:
-            self._start(email, lambda: self._reconnect(email))
+            # Gmail OAuth binds localhost:8089 and shares one browser profile: only one mailbox can sign in at a time.
+            with self._starting:
+                other = next((key for key, job in self.jobs.items()
+                              if "@" in key and key.lower() != email.lower() and job.state in BUSY), None)
+            if other is not None:
+                _send_json(handler, {"error": "Finish signing in to the other Gmail mailbox first."},
+                           HTTPStatus.CONFLICT)
+                return True
+            self._start(email, lambda: self._reconnect(email),
+                        initial_step="Finish signing in to Google in your browser…")
         else:
             _send_json(handler, {"error": "source or email is required"}, HTTPStatus.BAD_REQUEST)
             return True
         _send_json(handler, {"status": "started"})
         return True
 
-    def _start(self, key: str, work: Callable[[], None]) -> None:
+    def _start(self, key: str, work: Callable[[], None], *, initial_step: str = "Syncing…") -> None:
         with self._starting:
             if key in self.jobs and self.jobs[key].state in BUSY:
                 return
-            self.jobs[key] = Job("running", "Syncing…")
+            self.jobs[key] = Job("running", initial_step)
 
         def run() -> None:
             try:
                 work()
             except Exception as error:  # noqa: BLE001 - the card shows why the job died
+                self._accounts_cache = None
                 self.jobs[key] = Job("failed", f"Failed: {error}")
 
         threading.Thread(target=run, daemon=True).start()
@@ -201,8 +220,11 @@ class AccountsApi:
         self.jobs[email] = Job("running", "Finish signing in to Google in your browser…")
         signed_in = add_account(MSGVAULT_HOME, email, "", headless=False, force=True)
         self._signins = None
+        self._accounts_cache = None
         if signed_in["status"] != "ok":
-            self.jobs[email] = Job("failed", "Sign-in didn't finish. Try Reconnect again.")
+            detail = str(signed_in.get("message") or "").strip()
+            print(f"[accounts] gmail reconnect failed ({signed_in.get('status')}): {detail}", flush=True)
+            self.jobs[email] = Job("failed", detail or "Sign-in didn't finish. Try Reconnect again.")
             return
         self._sync(email, lambda: sync_gmail(only=email))
 
@@ -212,6 +234,7 @@ class AccountsApi:
         problems = [result.note for result in results if result.outcome != "refreshed"]
         # A finished job (a Reconnect above all) can change a sign-in; ask Google again.
         self._signins = None
+        self._accounts_cache = None
         self.jobs[key] = Job("failed", " ".join(problems)) if problems else Job("done", "Synced just now.")
 
 

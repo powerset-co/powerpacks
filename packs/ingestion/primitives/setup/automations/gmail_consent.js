@@ -98,19 +98,36 @@ async function snapshot(page) {
   }, CHECKBOXES);
 }
 
-async function authorize(request, { launchChrome, progress, returnFocus }) {
+async function authorize(request, { launchChrome, progress, focusBrowser, returnFocus }) {
   const state = validateRequest(request);
   const deadline = Date.now() + request.timeoutSeconds * 1000;
-  let context = await launchChrome(request.profileDir, true);
-  let page = context.pages()[0] || await context.newPage();
+  let context = null;
+  let page = null;
   let human = false;
   const open = () => page.goto(request.url, { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
   const done = url => {
     const current = new URL(url);
     return current.origin + current.pathname === CALLBACK;
   };
-  try {
+  const openVisible = async () => {
+    progress("sign_in");
+    if (context) await context.close().catch(() => {});
+    context = await launchChrome(request.profileDir, false);
+    page = context.pages()[0] || await context.newPage();
+    human = true;
     await open();
+    await page.bringToFront().catch(() => {});
+    if (focusBrowser) focusBrowser(request.profileDir);
+  };
+  try {
+    try {
+      context = await launchChrome(request.profileDir, true);
+      page = context.pages()[0] || await context.newPage();
+      await open();
+    } catch (headlessError) {
+      if (request.nonInteractive) throw headlessError;
+      await openVisible();
+    }
     for (;;) {
       // Once the window is the person's, nothing is clicked for them: the wait is for the
       // callback, measured (page_wait.js): the page settled, the network alive, the person
@@ -123,7 +140,13 @@ async function authorize(request, { launchChrome, progress, returnFocus }) {
           /Authorization successful!/.test(text)
           ? { status: "ok" } : { status: "error", message: "msgvault rejected the OAuth callback." };
       }
-      if (wait.status !== "act") return wait;
+      if (wait.status !== "act") {
+        if (!human && !request.nonInteractive) {
+          await openVisible();
+          continue;
+        }
+        return wait;
+      }
       // The page settled and is the script's: read it once, click once, measure again. A read
       // that throws means Google moved on between the settle and the read (a redirect after load).
       let action;
@@ -136,12 +159,7 @@ async function authorize(request, { launchChrome, progress, returnFocus }) {
         if (request.nonInteractive) {
           return { status: "needs_user_action", message: "Google sign-in is needed to reconnect this mailbox." };
         }
-        progress("sign_in");
-        await context.close();
-        context = await launchChrome(request.profileDir, false);
-        page = context.pages()[0] || await context.newPage();
-        human = true;
-        await open();
+        await openVisible();
         continue;
       }
       try {
@@ -164,7 +182,7 @@ async function authorize(request, { launchChrome, progress, returnFocus }) {
     return { status: "needs_user_action",
       message: `Google authorization could not finish (${error && error.message ? error.message.split("\n")[0] : error}). Retry and complete sign-in in Chrome.` };
   } finally {
-    await context.close().catch(() => {});
+    if (context) await context.close().catch(() => {});
     if (human) returnFocus();
   }
 }

@@ -98,3 +98,17 @@ it("never syncs from a card, and shows a running sync's step", async () => {
   expect(await screen.findByText("Syncing messages")).toBeTruthy()
   expect(screen.queryByRole("button", { name: "Sync" })).toBeNull()
 })
+it("disables Reconnect on other Gmail mailboxes while one mailbox is signing in", async () => {
+  api.fetchAccounts.mockResolvedValue({
+    ...PAYLOAD,
+    accounts: [
+      { ...PAYLOAD.accounts[0], name: "first@example.com", health: "error" },
+      { ...PAYLOAD.accounts[0], name: "second@example.com", health: "error" },
+    ],
+    jobs: { "first@example.com": { state: "running", step: "Finish signing in to Google in your browser…" } },
+  })
+  mount()
+  fireEvent.click(await screen.findByText("Gmail"))
+  expect(await screen.findByText("Finish signing in to Google in your browser…")).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Reconnect" }).hasAttribute("disabled")).toBe(true)
+})

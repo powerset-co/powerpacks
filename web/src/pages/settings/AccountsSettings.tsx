@@ -47,10 +47,16 @@ export function AccountsSettings({ panel = false }: { panel?: boolean }) {
     const data = accounts.data
     if (!data) return null
     const matching = data.accounts.filter((account) => account.source === source)
+    const gmailBusy = Object.entries(data.jobs).some(([key, job]) => key.includes("@") && busy(job))
     return matching.length ? (
       <div className="flex flex-col divide-y divide-line [&>*+*]:pt-4 [&>*]:pb-4 [&>:last-child]:pb-0">
         {matching.map((account) => (
-          <AccountDetails key={account.name} account={account} job={jobFor(account, data.jobs)} />
+          <AccountDetails
+            key={account.name}
+            account={account}
+            job={jobFor(account, data.jobs)}
+            reconnectBlocked={source === "gmail" && gmailBusy && !busy(jobFor(account, data.jobs))}
+          />
         ))}
       </div>
     ) : (
@@ -129,9 +135,10 @@ function ScheduleLine({ scheduled }: { scheduled: string | null }) {
 interface AccountDetailsProps {
   account: Account
   job: Job | undefined
+  reconnectBlocked?: boolean
 }
 
-function AccountDetails({ account, job }: AccountDetailsProps) {
+function AccountDetails({ account, job, reconnectBlocked = false }: AccountDetailsProps) {
   const running = busy(job)
   const note = job && (running || job.state === "failed") ? job.step : account.note
   const tone = job?.state === "failed" ? "error" : running ? "ok" : account.health
@@ -158,7 +165,7 @@ function AccountDetails({ account, job }: AccountDetailsProps) {
           />
         )}
         <span>{note}</span>
-        {!running && <CardAction account={account} />}
+        {!running && <CardAction account={account} reconnectBlocked={reconnectBlocked} />}
       </p>
       <dl className="m-0 mt-3 grid grid-cols-2 gap-4">
         {account.source === "linkedin" ? (
@@ -181,32 +188,60 @@ function AccountDetails({ account, job }: AccountDetailsProps) {
 
 /** What a card asks of the person: a Gmail mailbox reconnects (when its sign-in expired) or is
  *  removed right here. Syncing is Scheduled tasks' (Refresh now and the weekly run). */
-function CardAction({ account }: { account: Account }) {
+function CardAction({ account, reconnectBlocked }: { account: Account; reconnectBlocked: boolean }) {
   if (account.source === "gmail")
-    return <MailboxActions email={account.name} expired={account.health === "error"} />
+    return (
+      <MailboxActions
+        email={account.name}
+        expired={account.health === "error"}
+        reconnectBlocked={reconnectBlocked}
+      />
+    )
   return null
 }
 
 /** Reconnect opens Google's sign-in and syncs once it lands; Remove stops listing and syncing the
  *  mailbox (one that can never sign in again, like an old job's). Its mail stays on this Mac. */
-function MailboxActions({ email, expired }: { email: string; expired: boolean }) {
+function MailboxActions({
+  email,
+  expired,
+  reconnectBlocked,
+}: {
+  email: string
+  expired: boolean
+  reconnectBlocked: boolean
+}) {
   const client = useQueryClient()
   const [error, setError] = useState<string | null>(null)
-  const act = (action: (email: string) => Promise<void>) => {
+  const [pending, setPending] = useState<"reconnect" | "remove" | null>(null)
+  const act = (kind: "reconnect" | "remove", action: (email: string) => Promise<void>) => {
     setError(null)
+    setPending(kind)
     action(email)
+      .then(() => client.invalidateQueries({ queryKey: ["accounts"] }))
       .catch((caught: unknown) => setError(errorText(caught)))
-      .finally(() => void client.invalidateQueries({ queryKey: ["accounts"] }))
+      .finally(() => setPending(null))
   }
   return (
     <>
       {expired && (
-        <Button size="sm" variant="ok" onClick={() => act(reconnectGmail)}>
-          Reconnect
+        <Button
+          size="sm"
+          variant="ok"
+          disabled={pending === "reconnect" || reconnectBlocked}
+          title={reconnectBlocked ? "Finish signing in to the other mailbox first" : undefined}
+          onClick={() => act("reconnect", reconnectGmail)}
+        >
+          {pending === "reconnect" ? "Starting…" : "Reconnect"}
         </Button>
       )}
-      <Button size="sm" variant="ghost" onClick={() => act(removeGmail)}>
-        Remove
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={pending === "remove"}
+        onClick={() => act("remove", removeGmail)}
+      >
+        {pending === "remove" ? "Removing…" : "Remove"}
       </Button>
       {error && (
         <span role="alert" className="text-bad">

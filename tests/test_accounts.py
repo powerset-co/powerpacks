@@ -176,6 +176,29 @@ class AccountsJobsTest(unittest.TestCase):
         api._sync("imessage", lambda: [SourceResult("imessage", "needs_you", "Full Disk Access is off.")])
         self.assertEqual(api.jobs["imessage"], Job("failed", "Full Disk Access is off."))
 
+    def test_reconnect_surfaces_actual_failure_message(self):
+        api = AccountsApi()
+        with patch.object(api_module, "add_account",
+                          return_value={"status": "needs_user_action", "message": "Unexpected OAuth redirect_uri."}):
+            api._reconnect("casey@example.com")
+        self.assertEqual(api.jobs["casey@example.com"], Job("failed", "Unexpected OAuth redirect_uri."))
+
+    def test_concurrent_gmail_reconnect_returns_conflict_and_caches_accounts_while_busy(self):
+        api = AccountsApi()
+        api.jobs["first@example.com"] = Job("running", "Finish signing in to Google in your browser…")
+        body = b"email=second%40example.com"
+        handler = Mock(headers={"Content-Length": str(len(body))}, rfile=io.BytesIO(body), wfile=io.BytesIO())
+        self.assertTrue(api.post(handler, urlparse("/accounts/api/reconnect")))
+        self.assertEqual(handler.send_response.call_args[0][0], 409)
+        self.assertIn("other Gmail mailbox", json.loads(handler.wfile.getvalue())["error"])
+
+        api._accounts_cache = [{"source": "gmail", "name": "first@example.com"}]
+        with patch("packs.ingestion.primitives.accounts.api.read_accounts") as read:
+            get_handler = Mock(wfile=io.BytesIO())
+            self.assertTrue(api.get(get_handler, urlparse("/accounts/api/accounts")))
+        read.assert_not_called()
+        self.assertEqual(json.loads(get_handler.wfile.getvalue())["accounts"][0]["name"], "first@example.com")
+
     def test_whatsapp_logout_endpoint_calls_wacli_logout_and_handles_failure(self):
         from packs.ingestion.primitives.discover.messages.wacli.runtime import PrimitiveFailed
 
@@ -310,6 +333,30 @@ class MessagesReadableTest(unittest.TestCase):
             found = accounts._gmail_accounts({"casey@example.com": "healthy"})
         self.assertEqual(len(found), 1)
         self.assertEqual((found[0].name, found[0].health, found[0].contacts), ("Casey@Example.com", "ok", 7))
+
+    def test_gmail_rows_uses_indexed_count_and_latest_sent_at(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "msgvault.db"
+            with closing(sqlite3.connect(db)) as conn:
+                conn.executescript("""
+                    CREATE TABLE sources (id INTEGER, source_type TEXT, identifier TEXT, last_sync_at TEXT);
+                    CREATE TABLE messages (source_id INTEGER, sent_at TEXT);
+                    CREATE TABLE sync_runs (source_id INTEGER, status TEXT, error_message TEXT, started_at TEXT);
+                    CREATE INDEX idx_messages_source ON messages(source_id);
+                    CREATE INDEX idx_messages_sent_at ON messages(sent_at DESC);
+                    INSERT INTO sources VALUES (1, 'gmail', 'casey@example.com', '2026-12-10 00:00:00');
+                    INSERT INTO sources VALUES (2, 'gmail', 'empty@example.com', NULL);
+                    INSERT INTO messages VALUES (1, NULL);
+                    INSERT INTO messages VALUES (1, '2026-12-01 10:00:00');
+                    INSERT INTO messages VALUES (1, '2026-12-09 15:30:00');
+                """)
+                conn.commit()
+            rows = accounts._gmail_rows(db, ("casey@example.com", "empty@example.com"))
+        by_email = {row.email: row for row in rows}
+        self.assertEqual(by_email["casey@example.com"].messages, 3)
+        self.assertEqual(by_email["casey@example.com"].latest_message_at, "2026-12-09T15:30:00+00:00")
+        self.assertEqual(by_email["empty@example.com"].messages, 0)
+        self.assertIsNone(by_email["empty@example.com"].latest_message_at)
 
     def test_weekly_schedule_uses_nine_day_staleness_window(self):
         from datetime import timedelta
