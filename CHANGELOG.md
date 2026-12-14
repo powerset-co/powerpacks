@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.76.1](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.76.0...powerpacks-v3.76.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **accounts:** eliminate 30s msgvault scan on Accounts, surface Reconnect errors, and focus OAuth browser ([#1309](https://github.com/powerset-co/powerpacks/issues/1309)) ([254caab](https://github.com/powerset-co/powerpacks/commit/254caaba161966cd4ad42bee1ca971e5c7d11994))
+
 ## [3.76.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.75.0...powerpacks-v3.76.0) (2026-12-13)
 
 
