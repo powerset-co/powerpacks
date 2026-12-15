@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.76.3](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.76.2...powerpacks-v3.76.3) (2026-12-15)
+
+
+### Bug Fixes
+
+* **accounts:** show yellow Needs sign-in status on lapsed sources ([#1313](https://github.com/powerset-co/powerpacks/issues/1313)) ([852f824](https://github.com/powerset-co/powerpacks/commit/852f824c2def2c81d986111bafdff77a102dafbb))
+* **desktop:** persist setup-done so failed refreshes never reopen onboarding ([#1315](https://github.com/powerset-co/powerpacks/issues/1315)) ([43fb74e](https://github.com/powerset-co/powerpacks/commit/43fb74e1228295cb8d17841847f3ad15bc6ff680))
+
+
+### Performance Improvements
+
+* **gmail:** eliminate unindexed msgvault sync scans and bump msgvault to 0.22.3-powerset.1 ([#1314](https://github.com/powerset-co/powerpacks/issues/1314)) ([c2c33c8](https://github.com/powerset-co/powerpacks/commit/c2c33c83e072a9cc6143e36f5125e72d33537ddf))
+
 ## [3.76.2](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.76.1...powerpacks-v3.76.2) (2026-12-14)
 
 
