@@ -685,5 +685,49 @@ class DiscoverContactsPipelineTests(unittest.TestCase):
             self.assertGreaterEqual(payload["accounts_timing"][0]["duration_seconds"], 0)
             self.assertNotIn("messages_added", payload["accounts_timing"][0])
 
+    def test_infer_msgvault_sync_after_uses_only_indexed_paths(self) -> None:
+        from packs.ingestion.primitives.discover.gmail.msgvault import sync as msgvault_sync
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "msgvault.db"
+            with sqlite3.connect(db) as con:
+                con.executescript("""
+                    CREATE TABLE sources (id INTEGER PRIMARY KEY, source_type TEXT, identifier TEXT, last_sync_at TEXT);
+                    CREATE TABLE sync_runs (
+                        id INTEGER PRIMARY KEY, source_id INTEGER, status TEXT,
+                        started_at TEXT, completed_at TEXT, messages_processed INTEGER
+                    );
+                    CREATE TABLE messages (id INTEGER PRIMARY KEY, source_id INTEGER, sent_at TEXT);
+                    CREATE INDEX idx_sync_runs_source ON sync_runs(source_id, started_at DESC);
+                    INSERT INTO sources VALUES
+                        (1, 'gmail', 'Completed-Run@Example.com', NULL),
+                        (2, 'gmail', 'unindexed@example.com', NULL);
+                    INSERT INTO sync_runs VALUES
+                        (1, 1, 'failed',    '2026-12-14 00:00:00', NULL, 25),
+                        (2, 1, 'completed', '2026-12-12 00:00:00', '2026-12-12 00:05:00', 450);
+                    INSERT INTO messages VALUES (1, 2, '2026-12-11 09:00:00');
+                """)
+            # 1. Uses completed sync_runs when sources.last_sync_at is NULL.
+            self.assertEqual(
+                msgvault_sync.infer_msgvault_sync_after(str(db), "completed-run@example.com"),
+                msgvault_sync.MsgvaultSyncMarker(sync_after="2026-12-12", source="msgvault.sync_runs.completed_at"),
+            )
+            # 2. Never falls back to an unindexed full-table MAX() scan on messages.
+            self.assertEqual(
+                msgvault_sync.infer_msgvault_sync_after(str(db), "unindexed@example.com"),
+                msgvault_sync.MsgvaultSyncMarker(),
+            )
+            # 3. Once the covering composite index exists, resolves in O(log N).
+            with sqlite3.connect(db) as con:
+                con.execute("CREATE INDEX idx_messages_source_sent_at ON messages(source_id, sent_at DESC)")
+            self.assertEqual(
+                msgvault_sync.infer_msgvault_sync_after(str(db), "unindexed@example.com"),
+                msgvault_sync.MsgvaultSyncMarker(sync_after="2026-12-11", source="msgvault.messages.sent_at"),
+            )
+            # 4. _SyncWatcher matches email case-insensitively and orders by started_at DESC.
+            watcher = msgvault_sync._SyncWatcher(str(db), "completed-run@example.com", 1000, lambda _r, _t: None)
+            self.assertEqual(watcher._processed(), 25)
+
+
 if __name__ == "__main__":
     unittest.main()

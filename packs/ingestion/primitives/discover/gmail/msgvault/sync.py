@@ -1,6 +1,11 @@
 """msgvault sync for Gmail discovery: last-sync inference and account sync.
 
 Changelog:
+  2026-12-14 (indexed sync queries): infer_msgvault_sync_after checks sources.last_sync_at,
+    then completed sync_runs via idx_sync_runs_source, then one strictly indexed message
+    timestamp lookup (idx_messages_source_sent_at / idx_messages_live_sent_at /
+    idx_messages_sent_at) with zero unindexed full-table MAX() fallback; _SyncWatcher._processed
+    matches sources.identifier case-insensitively and orders via idx_sync_runs_source.
   2026-11-16 (count): the page's "N of M messages" gets its total from Gmail itself
     (`gmail_token.count_messages` over the same window and query) before the sync starts. The
     bundled msgvault syncs through its daemon and never prints a total, so the log line the
@@ -135,14 +140,27 @@ def sqlite_table_columns(con: sqlite3.Connection, table: str) -> set[str]:
         return set()
 
 
-def infer_msgvault_sync_after(db: str, email: str) -> MsgvaultSyncMarker:
-    """Best local marker for an incremental sync.
+def _sqlite_indexes(con: sqlite3.Connection, table: str) -> set[str]:
+    try:
+        rows = con.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?", (table,)
+        ).fetchall()
+        return {str(row[0]) for row in rows if row and row[0]}
+    except sqlite3.Error:
+        return set()
 
-    PER ACCOUNT, in preference order: (1) the msgvault sources.last_sync_at
-    column when the build records it; (2) otherwise the max stored message
-    date for that account across internal_date/sent_at/received_at. An empty
-    marker means no usable marker — the caller runs a FULL sync (correct on a
-    first run or an unreadable store). Read-only, 1s timeout, never raises."""
+
+def infer_msgvault_sync_after(db: str, email: str) -> MsgvaultSyncMarker:
+    """Best local marker for an incremental sync using indexed lookups only.
+
+    PER ACCOUNT, in preference order:
+      (1) sources.last_sync_at (PK/unique lookup);
+      (2) latest completed sync_runs row via idx_sync_runs_source(source_id, started_at DESC);
+      (3) one indexed latest-message seek via idx_messages_source_sent_at (covering O(log N)),
+          idx_messages_live_sent_at, or idx_messages_sent_at.
+    Never falls back to unindexed full-table MAX() scans. An empty marker means no usable
+    marker — the caller runs a FULL sync (correct on a first run or an unreadable store).
+    Read-only, 1s timeout, never raises."""
     path = Path(db or DEFAULT_MSGVAULT_DB).expanduser()
     if not email or not path.exists():
         return MsgvaultSyncMarker()
@@ -170,21 +188,54 @@ def infer_msgvault_sync_after(db: str, email: str) -> MsgvaultSyncMarker:
             if source_date:
                 return MsgvaultSyncMarker(sync_after=source_date, source="msgvault.sources.last_sync_at")
 
+        sync_run_cols = sqlite_table_columns(con, "sync_runs")
+        if {"source_id", "status", "started_at"}.issubset(sync_run_cols):
+            ts_expr = "COALESCE(completed_at, started_at)" if "completed_at" in sync_run_cols else "started_at"
+            run = con.execute(
+                f"SELECT {ts_expr} FROM sync_runs WHERE source_id = ? AND status = 'completed' "
+                "ORDER BY started_at DESC LIMIT 1",
+                (source_id,),
+            ).fetchone()
+            run_date = parse_msgvault_sync_date(run[0] if run else "")
+            if run_date:
+                return MsgvaultSyncMarker(sync_after=run_date, source="msgvault.sync_runs.completed_at")
+
         message_cols = sqlite_table_columns(con, "messages")
         if "source_id" not in message_cols:
             return MsgvaultSyncMarker()
-        candidates: list[tuple[str, str]] = []
-        for column in ("internal_date", "sent_at", "received_at"):
-            if column not in message_cols:
-                continue
-            row = con.execute(f"SELECT max({column}) FROM messages WHERE source_id = ?", (source_id,)).fetchone()
+        indexes = _sqlite_indexes(con, "messages")
+        if "idx_messages_source_sent_at" in indexes and "sent_at" in message_cols:
+            row = con.execute(
+                "SELECT sent_at FROM messages WHERE source_id = ? AND sent_at IS NOT NULL "
+                "ORDER BY sent_at DESC LIMIT 1",
+                (source_id,),
+            ).fetchone()
             date = parse_msgvault_sync_date(row[0] if row else "")
             if date:
-                candidates.append((date, f"msgvault.messages.{column}"))
-        if not candidates:
-            return MsgvaultSyncMarker()
-        date, source_name = max(candidates, key=lambda item: item[0])
-        return MsgvaultSyncMarker(sync_after=date, source=source_name)
+                return MsgvaultSyncMarker(sync_after=date, source="msgvault.messages.sent_at")
+        if (
+            "idx_messages_live_sent_at" in indexes
+            and {"sent_at", "received_at", "internal_date", "deleted_at", "deleted_from_source_at"}.issubset(message_cols)
+        ):
+            row = con.execute(
+                "SELECT COALESCE(sent_at, received_at, internal_date) FROM messages "
+                "WHERE +source_id = ? AND deleted_at IS NULL AND deleted_from_source_at IS NULL "
+                "ORDER BY COALESCE(sent_at, received_at, internal_date) DESC, id DESC LIMIT 1",
+                (source_id,),
+            ).fetchone()
+            date = parse_msgvault_sync_date(row[0] if row else "")
+            if date:
+                return MsgvaultSyncMarker(sync_after=date, source="msgvault.messages.sent_at")
+        if "idx_messages_sent_at" in indexes and "sent_at" in message_cols:
+            row = con.execute(
+                "SELECT sent_at FROM messages WHERE +source_id = ? AND sent_at IS NOT NULL "
+                "ORDER BY sent_at DESC LIMIT 1",
+                (source_id,),
+            ).fetchone()
+            date = parse_msgvault_sync_date(row[0] if row else "")
+            if date:
+                return MsgvaultSyncMarker(sync_after=date, source="msgvault.messages.sent_at")
+        return MsgvaultSyncMarker()
     except sqlite3.Error:
         return MsgvaultSyncMarker()
     finally:
@@ -252,9 +303,18 @@ class _SyncWatcher:
     def _processed(self) -> int | None:
         try:
             with closing(sqlite3.connect(f"file:{Path(self.db).expanduser()}?mode=ro", uri=True, timeout=1)) as con:
+                source = con.execute(
+                    "SELECT id FROM sources WHERE lower(identifier) = lower(?) ORDER BY id DESC LIMIT 1",
+                    (self.email,),
+                ).fetchone()
+                if not source:
+                    return None
+                run_cols = sqlite_table_columns(con, "sync_runs")
+                order = "started_at DESC, id DESC" if "started_at" in run_cols else "id DESC"
                 row = con.execute(
-                    "SELECT r.messages_processed FROM sync_runs r JOIN sources s ON s.id = r.source_id "
-                    "WHERE s.identifier = ? ORDER BY r.id DESC LIMIT 1", (self.email,)).fetchone()
+                    f"SELECT messages_processed FROM sync_runs WHERE source_id = ? ORDER BY {order} LIMIT 1",
+                    (source[0],),
+                ).fetchone()
         except sqlite3.Error:
             return None
         return int(row[0]) if row and row[0] is not None else None
