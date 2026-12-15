@@ -102,7 +102,13 @@ export function AccountsSettings({ panel = false }: { panel?: boolean }) {
                 title={CHANNELS[source].title}
                 icon={<Icon className="size-[18px]" />}
                 why="Sync status and imported data"
-                state={sourceAccounts.some((account) => account.health !== "off") ? "ready" : "needed"}
+                state={
+                  sourceAccounts.some((account) => account.health === "error")
+                    ? "attention"
+                    : sourceAccounts.some((account) => account.health !== "off")
+                      ? "ready"
+                      : "needed"
+                }
                 details={details[source]}
               />
             )
