@@ -137,6 +137,7 @@ def person_messages(slots: str) -> str:
 def open_msgvault(path: Path) -> sqlite3.Connection:
     con = sqlite3.connect(f"file:{path.expanduser().resolve()}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
+    con.text_factory = lambda raw: raw.decode("utf-8", errors="replace")
     return con
 
 

@@ -36,6 +36,7 @@ def open_sqlite_readonly(path: Path, *, immutable: bool = False) -> sqlite3.Conn
     suffix = "&immutable=1" if immutable else ""
     conn = sqlite3.connect(f"file:{Path(path)}?mode=ro{suffix}", uri=True)
     conn.row_factory = sqlite3.Row
+    conn.text_factory = lambda raw: raw.decode("utf-8", errors="replace")
     return conn
 
 

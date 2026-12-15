@@ -35,6 +35,7 @@ def header_names(msgvault_db: Path) -> dict[str, str]:
     """address -> the name most often written for it in the archive's headers. An address whose
     headers only ever carried the address itself, or nothing, is absent."""
     conn = sqlite3.connect(f"file:{msgvault_db}?mode=ro", uri=True)
+    conn.text_factory = lambda raw: raw.decode("utf-8", errors="replace")
     counts: dict[str, dict[str, int]] = {}
     for email, raw, seen in conn.execute(HEADER_NAMES_SQL):
         name: str = _clean(raw)

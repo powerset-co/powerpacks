@@ -748,6 +748,33 @@ class DiscoverContactsPipelineTests(unittest.TestCase):
                 blob = store.con.execute("SELECT raw_data FROM blob_check").fetchone()[0]
                 self.assertEqual(blob, b"\x1f\x8b\xff\x00")
 
+    def test_aggregate_contacts_skips_malformed_row_without_aborting_sync(self) -> None:
+        from packs.ingestion.primitives.discover.gmail.msgvault import aggregation
+
+        good_row = {
+            "source_id": 1,
+            "account_email": "me@example.com",
+            "account_display_name": "Me",
+            "sender_email": "alice@example.com",
+            "sender_display_name": "Alice",
+            "label_names": "INBOX",
+            "has_label_tables": 1,
+            "email": "alice@example.com",
+            "participant_display_name": "Alice",
+            "recipient_display_name": "Alice",
+            "recipient_type": "from",
+            "message_id": 1,
+            "rfc822_message_id": "<ok@example.com>",
+            "source_message_id": "m1",
+            "conversation_id": "c1",
+            "message_at": "2026-12-10T12:00:00Z",
+        }
+        bad_row = {"broken": True}  # missing required keys -> KeyError, skipped without failing sync
+        with mock.patch.object(aggregation, "iter_metadata", return_value=iter([bad_row, good_row])):
+            contacts = aggregation.aggregate_contacts(mock.MagicMock(), account_email="me@example.com")
+        self.assertEqual(len(contacts), 1)
+        self.assertEqual(contacts[0]["email"], "alice@example.com")
+
 
 if __name__ == "__main__":
     unittest.main()
