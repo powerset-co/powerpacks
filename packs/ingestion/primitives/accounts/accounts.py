@@ -224,6 +224,7 @@ def _gmail_rows(db: Path, emails: tuple[str, ...]) -> list[_GmailRow]:
     """Each mailbox's messages and last sync, from msgvault's database, for the mailboxes msgvault
     named (so the tables exist)."""
     with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as conn:
+        conn.text_factory = lambda raw: raw.decode("utf-8", errors="replace")
         sources = conn.execute(
             "SELECT id, identifier, last_sync_at FROM sources WHERE source_type = 'gmail' "
             f"AND lower(identifier) IN ({','.join('?' * len(emails))}) ORDER BY identifier", emails

@@ -728,6 +728,26 @@ class DiscoverContactsPipelineTests(unittest.TestCase):
             watcher = msgvault_sync._SyncWatcher(str(db), "completed-run@example.com", 1000, lambda _r, _t: None)
             self.assertEqual(watcher._processed(), 25)
 
+    def test_msgvault_store_tolerates_non_utf8_text_columns_and_preserves_blobs(self) -> None:
+        from packs.ingestion.primitives.discover.gmail.msgvault.store import MsgvaultStore
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "msgvault.db"
+            write_msgvault_db(db)
+            with sqlite3.connect(db) as con:
+                # Inject a raw non-UTF-8 byte (0xff) into TEXT column rfc822_message_id (as seen in
+                # real multi-year Gmail archives) plus a BLOB table to confirm BLOBs stay bytes.
+                con.execute("ALTER TABLE messages ADD COLUMN rfc822_message_id TEXT")
+                con.execute("UPDATE messages SET rfc822_message_id = CAST(X'3C626164FF406578616D706C652E636F6D3E' AS TEXT)")
+                con.execute("CREATE TABLE blob_check (raw_data BLOB)")
+                con.execute("INSERT INTO blob_check VALUES (?)", (b"\x1f\x8b\xff\x00",))
+            with MsgvaultStore(db) as store:
+                rows = list(store.iter_metadata(account_email="me@example.com"))
+                self.assertTrue(rows)
+                self.assertEqual(rows[0]["rfc822_message_id"], "<bad\ufffd@example.com>")
+                blob = store.con.execute("SELECT raw_data FROM blob_check").fetchone()[0]
+                self.assertEqual(blob, b"\x1f\x8b\xff\x00")
+
 
 if __name__ == "__main__":
     unittest.main()

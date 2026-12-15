@@ -29,6 +29,11 @@ from packs.ingestion.primitives.discover.gmail.msgvault.util import (  # noqa: E
 DatabaseError = sqlite3.Error
 
 
+def _decode_utf8_replace(raw: bytes) -> str:
+    """Decode SQLite TEXT columns tolerating malformed non-UTF-8 bytes in old email headers."""
+    return raw.decode("utf-8", errors="replace")
+
+
 class MsgvaultStore:
     """Read-only access to one msgvault SQLite archive."""
 
@@ -43,6 +48,7 @@ class MsgvaultStore:
         self._owns = connection is None
         if connection is not None:
             connection.row_factory = sqlite3.Row
+            connection.text_factory = _decode_utf8_replace
 
     def __enter__(self) -> "MsgvaultStore":
         self.connect()
@@ -69,6 +75,7 @@ class MsgvaultStore:
                 ) from exc
             self._owns = True
         self._con.row_factory = sqlite3.Row
+        self._con.text_factory = _decode_utf8_replace
         return self._con
 
     def close(self) -> None:
