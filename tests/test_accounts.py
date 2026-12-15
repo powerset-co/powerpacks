@@ -183,6 +183,18 @@ class AccountsJobsTest(unittest.TestCase):
             api._reconnect("casey@example.com")
         self.assertEqual(api.jobs["casey@example.com"], Job("failed", "Unexpected OAuth redirect_uri."))
 
+    def test_reconnect_finishes_after_signin_without_blocking_on_sync(self):
+        api = AccountsApi()
+        api._signins = {"casey@example.com": "reauthorization_required"}
+        api._accounts_cache = [{"source": "gmail", "name": "casey@example.com"}]
+        with patch.object(api_module, "add_account", return_value={"status": "ok"}), \
+             patch.object(api_module, "sync_gmail") as sync_mock:
+            api._reconnect("casey@example.com")
+        sync_mock.assert_not_called()
+        self.assertIsNone(api._signins)
+        self.assertIsNone(api._accounts_cache)
+        self.assertEqual(api.jobs["casey@example.com"].state, "done")
+
     def test_concurrent_gmail_reconnect_returns_conflict_and_caches_accounts_while_busy(self):
         api = AccountsApi()
         api.jobs["first@example.com"] = Job("running", "Finish signing in to Google in your browser…")

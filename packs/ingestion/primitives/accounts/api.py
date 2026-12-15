@@ -13,8 +13,8 @@ GET  /accounts/api/chrome-profiles  the user's Chrome profiles with a LinkedIn o
 POST /accounts/api/chrome-profile   folder=<profile>: copy it into the sign-in browsers
 POST /accounts/api/sync       source=imessage|whatsapp, or source=gmail&email=<address>:
                               sync that one card
-POST /accounts/api/reconnect  email=<gmail>: open msgvault's Google sign-in, then sync
-                              that account as soon as the sign-in lands
+POST /accounts/api/reconnect  email=<gmail>: open msgvault's Google sign-in only (sync runs on
+                              the next Refresh, so linking multiple mailboxes stays fast)
 POST /accounts/api/remove     email=<gmail>: stop listing, signing in and syncing that mailbox;
                               its mail stays in msgvault and still counts for contacts. Signing
                               it in again (Add a mailbox) brings it back.
@@ -28,6 +28,8 @@ Starting a job that is already running is a no-op. The sync functions take turns
 refresh_sources' lock file (shared with the scheduled run); a Reconnect waits for the
 browser sign-in before that, so an abandoned sign-in never blocks other syncs. 
 Changelog:
+  2026-12-15: `_reconnect` only completes Google sign-in and no longer blocks on `sync_gmail`, so
+      reconnecting multiple Gmail mailboxes stays fast and Refresh handles syncing in the background.
   2026-12-11: `_sync` surfaces `needs_you` and `not_connected` outcomes as failed jobs instead of reporting "Synced just now."
   2026-12-02: POST remove, so a mailbox that can never sign in again (an old job's) can go.
   2026-11-12: a mailbox msgvault gains after the check shows on the next read; it used to wait out the
@@ -226,7 +228,7 @@ class AccountsApi:
             print(f"[accounts] gmail reconnect failed ({signed_in.get('status')}): {detail}", flush=True)
             self.jobs[email] = Job("failed", detail or "Sign-in didn't finish. Try Reconnect again.")
             return
-        self._sync(email, lambda: sync_gmail(only=email))
+        self.jobs[email] = Job("done", "Signed in. Will sync on next refresh.")
 
     def _sync(self, key: str, sync: Callable[[], list[SourceResult]]) -> None:
         self.jobs[key] = Job("running", "Syncing…")
