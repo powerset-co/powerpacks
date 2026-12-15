@@ -18,6 +18,9 @@ const SKIP_MARKER: &str = ".powerpacks/desktop/skip-setup";
 const DONE_MARKER: &str = ".powerpacks/desktop/setup-done";
 /// Only exists after the user has entered the app and scheduled/run a Refresh.
 const REFRESH_RUNS_DB: &str = ".powerpacks/refresh/runs.sqlite";
+/// Built by initial onboarding; combined with a non-linkedin-setup manifest (e.g. Accounts ->
+/// Enrich or a pre-marker install), proves initial onboarding already completed.
+const SEARCH_INDEX_DB: &str = ".powerpacks/search-index/local-search.duckdb";
 const LOG: &str = ".powerpacks/install/desktop-onboard.log";
 /// Read by the Python workflow and page server (`POWERPACKS_DESKTOP`): no browsers, app-voiced words.
 pub const DESKTOP_FLAG: &str = "POWERPACKS_DESKTOP";
@@ -81,6 +84,17 @@ pub fn setup(root: &Path) -> Setup {
         .split_whitespace()
         .any(|arg| arg == "--refresh")
     {
+        mark_done(root);
+        return Setup::Done;
+    }
+    let is_linkedin_setup = field("retry_command")
+        .split_whitespace()
+        .next()
+        .is_some_and(|program| program.ends_with("bin/linkedin-setup"));
+    // Existing installs upgrading from pre-marker builds: if a search index already exists and
+    // this manifest isn't an incomplete initial LinkedIn onboarding run (e.g. Accounts -> Enrich
+    // ran `bin/onboard` and failed), onboarding already completed.
+    if root.join(SEARCH_INDEX_DB).is_file() && !is_linkedin_setup {
         mark_done(root);
         return Setup::Done;
     }
@@ -339,6 +353,27 @@ mod tests {
         fs::write(root.join(REFRESH_RUNS_DB), "").unwrap();
         assert_eq!(setup(&root), Setup::Done);
         assert!(root.join(DONE_MARKER).exists());
+
+        // 5. Existing pre-marker install that never ran Refresh, where Accounts -> Enrich
+        //    (`bin/onboard`, no `--refresh`) failed after initial onboarding built the index.
+        fs::remove_file(root.join(DONE_MARKER)).unwrap();
+        fs::remove_file(root.join(REFRESH_RUNS_DB)).unwrap();
+        let failed_enrich = serde_json::json!({
+            "status": "failed",
+            "step": "gmail_sync",
+            "retry_command": "bin/onboard --source gmail",
+        });
+        fs::write(root.join(MANIFEST), failed_enrich.to_string()).unwrap();
+        fs::create_dir_all(root.join(SEARCH_INDEX_DB).parent().unwrap()).unwrap();
+        fs::write(root.join(SEARCH_INDEX_DB), "").unwrap();
+        assert_eq!(setup(&root), Setup::Done);
+        assert!(root.join(DONE_MARKER).exists());
+
+        // 6. Mid-onboarding `bin/linkedin-setup` with a partial index still resumes onboarding.
+        fs::remove_file(root.join(DONE_MARKER)).unwrap();
+        fs::write(root.join(MANIFEST), mid_onboard.to_string()).unwrap();
+        assert_eq!(setup(&root), Setup::Paused);
+        assert!(!root.join(DONE_MARKER).exists());
 
         fs::remove_dir_all(root).unwrap();
     }
