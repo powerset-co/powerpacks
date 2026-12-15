@@ -44,6 +44,7 @@ def open_readonly_db(db_path: Path) -> sqlite3.Connection:
         raise PrimitiveFailed(f"wacli database not found at {db_path}")
     conn = sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
+    conn.text_factory = lambda raw: raw.decode("utf-8", errors="replace")
     return conn
 
 

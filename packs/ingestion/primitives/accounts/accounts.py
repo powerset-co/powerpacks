@@ -224,6 +224,7 @@ def _gmail_rows(db: Path, emails: tuple[str, ...]) -> list[_GmailRow]:
     """Each mailbox's messages and last sync, from msgvault's database, for the mailboxes msgvault
     named (so the tables exist)."""
     with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as conn:
+        conn.text_factory = lambda raw: raw.decode("utf-8", errors="replace")
         sources = conn.execute(
             "SELECT id, identifier, last_sync_at FROM sources WHERE source_type = 'gmail' "
             f"AND lower(identifier) IN ({','.join('?' * len(emails))}) ORDER BY identifier", emails
@@ -231,14 +232,25 @@ def _gmail_rows(db: Path, emails: tuple[str, ...]) -> list[_GmailRow]:
         # Single covering-index pass over idx_messages_source for all mailboxes' counts, plus
         # one indexed newest-timestamp lookup per mailbox (avoids 30s+ table scans on 800k-row DBs).
         counts = dict(conn.execute("SELECT source_id, COUNT(*) FROM messages GROUP BY source_id").fetchall())
+        has_source_sent_idx = bool(
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_source_sent_at'"
+            ).fetchone()
+        )
+        # Prefer covering seek on idx_messages_source_sent_at(source_id, sent_at DESC) when present;
+        # on older DBs before msgvault v0.22.3-powerset.1 runs, unary `+source_id` steers SQLite to
+        # idx_messages_sent_at instead of full-scanning idx_messages_deleted.
+        latest_sql = (
+            "SELECT sent_at FROM messages WHERE source_id = ? AND sent_at IS NOT NULL "
+            "ORDER BY sent_at DESC LIMIT 1"
+            if has_source_sent_idx
+            else "SELECT sent_at FROM messages WHERE +source_id = ? AND sent_at IS NOT NULL "
+            "ORDER BY sent_at DESC LIMIT 1"
+        )
         rows = []
         for source_id, email, last_sync_at in sources:
             messages = int(counts.get(source_id, 0))
-            latest_row = conn.execute(
-                "SELECT sent_at FROM messages WHERE +source_id = ? AND sent_at IS NOT NULL "
-                "ORDER BY sent_at DESC LIMIT 1",
-                (source_id,),
-            ).fetchone() if messages else None
+            latest_row = conn.execute(latest_sql, (source_id,)).fetchone() if messages else None
             latest = latest_row[0] if latest_row else None
             run = conn.execute(
                 "SELECT status, error_message FROM sync_runs WHERE source_id = ? ORDER BY started_at DESC LIMIT 1",

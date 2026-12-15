@@ -358,6 +358,33 @@ class MessagesReadableTest(unittest.TestCase):
         self.assertEqual(by_email["empty@example.com"].messages, 0)
         self.assertIsNone(by_email["empty@example.com"].latest_message_at)
 
+    def test_gmail_rows_uses_covering_source_sent_at_index_when_present(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "msgvault.db"
+            with closing(sqlite3.connect(db)) as conn:
+                conn.executescript("""
+                    CREATE TABLE sources (id INTEGER, source_type TEXT, identifier TEXT, last_sync_at TEXT);
+                    CREATE TABLE messages (source_id INTEGER, sent_at TEXT);
+                    CREATE TABLE sync_runs (source_id INTEGER, status TEXT, error_message TEXT, started_at TEXT);
+                    CREATE INDEX idx_messages_source ON messages(source_id);
+                    CREATE INDEX idx_messages_source_sent_at ON messages(source_id, sent_at DESC);
+                    INSERT INTO sources VALUES (1, 'gmail', 'casey@example.com', '2026-12-10 00:00:00');
+                    INSERT INTO messages VALUES (1, '2026-12-01 10:00:00');
+                    INSERT INTO messages VALUES (1, '2026-12-09 15:30:00');
+                """)
+                plan = "\n".join(
+                    str(row[3])
+                    for row in conn.execute(
+                        "EXPLAIN QUERY PLAN SELECT sent_at FROM messages "
+                        "WHERE source_id = 1 AND sent_at IS NOT NULL ORDER BY sent_at DESC LIMIT 1"
+                    ).fetchall()
+                )
+                self.assertIn("COVERING INDEX idx_messages_source_sent_at", plan)
+                self.assertNotIn("TEMP B-TREE", plan)
+            rows = accounts._gmail_rows(db, ("casey@example.com",))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].latest_message_at, "2026-12-09T15:30:00+00:00")
+
     def test_weekly_schedule_uses_nine_day_staleness_window(self):
         from datetime import timedelta
         from packs.ingestion.primitives.refresh import daily

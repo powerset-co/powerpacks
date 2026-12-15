@@ -22,6 +22,7 @@ def email_participants(store: Path, thread_id: str) -> tuple[Participant, ...] |
         return None
     try:
         with closing(sqlite3.connect(msgvault_db_uri(store), uri=True)) as con:
+            con.text_factory = lambda raw: raw.decode("utf-8", errors="replace")
             rows = con.execute("""
                 WITH thread AS (
                     SELECT id FROM conversations WHERE source_conversation_id = ?

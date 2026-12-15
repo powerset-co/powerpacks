@@ -273,34 +273,43 @@ def aggregate_contacts(con: sqlite3.Connection, account_email: str = "", exclude
     records: dict[str, _ContactAccumulator] = {}
     current_key: str | None = None
     message: _MessageMetadata | None = None
+    skipped_rows = 0
     for row in iter_metadata(con, account_filter, exclude_labels, stream_order=True):
-        msg_id = canonical_message_id(row)
-        if msg_id != current_key:
-            if message is not None:
-                _fold_msgvault_message(message, records, account_filter)
-            current_key = msg_id
-            message = _MessageMetadata(
-                conversation_id=str(row["conversation_id"]) if row["conversation_id"] is not None else None,
-                message_at=str(row["message_at"] or "").strip(),
-                source_id=str(row["source_id"]) if row["source_id"] is not None else None,
-                source_account=str(row["account_email"] or "").strip().lower(),
-                sender_email=str(row["sender_email"] or "").strip().lower(),
-                sender_display_name=str(row["sender_display_name"] or "").strip(),
-                label_names=tuple(normalize_label_names(str(row["label_names"] or "").split(","))),
-                has_label_tables=bool(row["has_label_tables"]),
-            )
         try:
-            email = normalize_email(str(row["email"] or ""))
-        except ValueError:
+            msg_id = canonical_message_id(row)
+            if msg_id != current_key:
+                if message is not None:
+                    _fold_msgvault_message(message, records, account_filter)
+                current_key = msg_id
+                message = _MessageMetadata(
+                    conversation_id=str(row["conversation_id"]) if row["conversation_id"] is not None else None,
+                    message_at=str(row["message_at"] or "").strip(),
+                    source_id=str(row["source_id"]) if row["source_id"] is not None else None,
+                    source_account=str(row["account_email"] or "").strip().lower(),
+                    sender_email=str(row["sender_email"] or "").strip().lower(),
+                    sender_display_name=str(row["sender_display_name"] or "").strip(),
+                    label_names=tuple(normalize_label_names(str(row["label_names"] or "").split(","))),
+                    has_label_tables=bool(row["has_label_tables"]),
+                )
+            try:
+                email = normalize_email(str(row["email"] or ""))
+            except ValueError:
+                continue
+            assert message is not None
+            message.participants.append(_Participant(
+                email=email,
+                recipient_type=str(row["recipient_type"] or "").strip().lower(),
+                recipient_display_name=str(row["recipient_display_name"] or "").strip(),
+                participant_display_name=str(row["participant_display_name"] or "").strip(),
+            ))
+        except (ValueError, TypeError, KeyError, UnicodeDecodeError):
+            skipped_rows += 1
             continue
-        message.participants.append(_Participant(
-            email=email,
-            recipient_type=str(row["recipient_type"] or "").strip().lower(),
-            recipient_display_name=str(row["recipient_display_name"] or "").strip(),
-            participant_display_name=str(row["participant_display_name"] or "").strip(),
-        ))
     if message is not None:
         _fold_msgvault_message(message, records, account_filter)
+    if skipped_rows:
+        import sys
+        print(f"[gmail] skipped {skipped_rows} malformed message metadata row(s) during aggregation", file=sys.stderr, flush=True)
 
     out: list[dict[str, Any]] = []
     for email, record in records.items():

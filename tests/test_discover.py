@@ -685,5 +685,96 @@ class DiscoverContactsPipelineTests(unittest.TestCase):
             self.assertGreaterEqual(payload["accounts_timing"][0]["duration_seconds"], 0)
             self.assertNotIn("messages_added", payload["accounts_timing"][0])
 
+    def test_infer_msgvault_sync_after_uses_only_indexed_paths(self) -> None:
+        from packs.ingestion.primitives.discover.gmail.msgvault import sync as msgvault_sync
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "msgvault.db"
+            with sqlite3.connect(db) as con:
+                con.executescript("""
+                    CREATE TABLE sources (id INTEGER PRIMARY KEY, source_type TEXT, identifier TEXT, last_sync_at TEXT);
+                    CREATE TABLE sync_runs (
+                        id INTEGER PRIMARY KEY, source_id INTEGER, status TEXT,
+                        started_at TEXT, completed_at TEXT, messages_processed INTEGER
+                    );
+                    CREATE TABLE messages (id INTEGER PRIMARY KEY, source_id INTEGER, sent_at TEXT);
+                    CREATE INDEX idx_sync_runs_source ON sync_runs(source_id, started_at DESC);
+                    INSERT INTO sources VALUES
+                        (1, 'gmail', 'Completed-Run@Example.com', NULL),
+                        (2, 'gmail', 'unindexed@example.com', NULL);
+                    INSERT INTO sync_runs VALUES
+                        (1, 1, 'failed',    '2026-12-14 00:00:00', NULL, 25),
+                        (2, 1, 'completed', '2026-12-12 00:00:00', '2026-12-12 00:05:00', 450);
+                    INSERT INTO messages VALUES (1, 2, '2026-12-11 09:00:00');
+                """)
+            # 1. Uses completed sync_runs when sources.last_sync_at is NULL.
+            self.assertEqual(
+                msgvault_sync.infer_msgvault_sync_after(str(db), "completed-run@example.com"),
+                msgvault_sync.MsgvaultSyncMarker(sync_after="2026-12-12", source="msgvault.sync_runs.completed_at"),
+            )
+            # 2. Never falls back to an unindexed full-table MAX() scan on messages.
+            self.assertEqual(
+                msgvault_sync.infer_msgvault_sync_after(str(db), "unindexed@example.com"),
+                msgvault_sync.MsgvaultSyncMarker(),
+            )
+            # 3. Once the covering composite index exists, resolves in O(log N).
+            with sqlite3.connect(db) as con:
+                con.execute("CREATE INDEX idx_messages_source_sent_at ON messages(source_id, sent_at DESC)")
+            self.assertEqual(
+                msgvault_sync.infer_msgvault_sync_after(str(db), "unindexed@example.com"),
+                msgvault_sync.MsgvaultSyncMarker(sync_after="2026-12-11", source="msgvault.messages.sent_at"),
+            )
+            # 4. _SyncWatcher matches email case-insensitively and orders by started_at DESC.
+            watcher = msgvault_sync._SyncWatcher(str(db), "completed-run@example.com", 1000, lambda _r, _t: None)
+            self.assertEqual(watcher._processed(), 25)
+
+    def test_msgvault_store_tolerates_non_utf8_text_columns_and_preserves_blobs(self) -> None:
+        from packs.ingestion.primitives.discover.gmail.msgvault.store import MsgvaultStore
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "msgvault.db"
+            write_msgvault_db(db)
+            with sqlite3.connect(db) as con:
+                # Inject a raw non-UTF-8 byte (0xff) into TEXT column rfc822_message_id (as seen in
+                # real multi-year Gmail archives) plus a BLOB table to confirm BLOBs stay bytes.
+                con.execute("ALTER TABLE messages ADD COLUMN rfc822_message_id TEXT")
+                con.execute("UPDATE messages SET rfc822_message_id = CAST(X'3C626164FF406578616D706C652E636F6D3E' AS TEXT)")
+                con.execute("CREATE TABLE blob_check (raw_data BLOB)")
+                con.execute("INSERT INTO blob_check VALUES (?)", (b"\x1f\x8b\xff\x00",))
+            with MsgvaultStore(db) as store:
+                rows = list(store.iter_metadata(account_email="me@example.com"))
+                self.assertTrue(rows)
+                self.assertEqual(rows[0]["rfc822_message_id"], "<bad\ufffd@example.com>")
+                blob = store.con.execute("SELECT raw_data FROM blob_check").fetchone()[0]
+                self.assertEqual(blob, b"\x1f\x8b\xff\x00")
+
+    def test_aggregate_contacts_skips_malformed_row_without_aborting_sync(self) -> None:
+        from packs.ingestion.primitives.discover.gmail.msgvault import aggregation
+
+        good_row = {
+            "source_id": 1,
+            "account_email": "me@example.com",
+            "account_display_name": "Me",
+            "sender_email": "alice@example.com",
+            "sender_display_name": "Alice",
+            "label_names": "INBOX",
+            "has_label_tables": 1,
+            "email": "alice@example.com",
+            "participant_display_name": "Alice",
+            "recipient_display_name": "Alice",
+            "recipient_type": "from",
+            "message_id": 1,
+            "rfc822_message_id": "<ok@example.com>",
+            "source_message_id": "m1",
+            "conversation_id": "c1",
+            "message_at": "2026-12-10T12:00:00Z",
+        }
+        bad_row = {"broken": True}  # missing required keys -> KeyError, skipped without failing sync
+        with mock.patch.object(aggregation, "iter_metadata", return_value=iter([bad_row, good_row])):
+            contacts = aggregation.aggregate_contacts(mock.MagicMock(), account_email="me@example.com")
+        self.assertEqual(len(contacts), 1)
+        self.assertEqual(contacts[0]["email"], "alice@example.com")
+
+
 if __name__ == "__main__":
     unittest.main()
