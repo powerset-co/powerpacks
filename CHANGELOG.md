@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.76.4](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.76.3...powerpacks-v3.76.4) (2026-12-15)
+
+
+### Bug Fixes
+
+* **accounts:** finish Gmail Reconnect after sign-in without blocking on sync ([#1317](https://github.com/powerset-co/powerpacks/issues/1317)) ([9c89c7a](https://github.com/powerset-co/powerpacks/commit/9c89c7a42d6151999003db7a6604143a4bd3567c))
+
 ## [3.76.3](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.76.2...powerpacks-v3.76.3) (2026-12-15)
 
 
