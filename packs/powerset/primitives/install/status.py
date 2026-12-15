@@ -122,6 +122,13 @@ class InstallStatus:
         temporary = self.directory / f"{self.name}.tmp"
         payload = write_stage_manifest(temporary, manifest)
         temporary.replace(self.manifest_path)
+        if self.name == "manifest" and status is InstallState.COMPLETED and step is InstallStep.READY:
+            marker = self.root / ".powerpacks/desktop/setup-done"
+            try:
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.touch(exist_ok=True)
+            except OSError:
+                pass
         # A stop is an error: logged, so it reports itself (report.py) with its record.
         if status is InstallState.FAILED or (status is InstallState.WAITING and kind == "error"):
             logging.getLogger(__name__).error("Setup stopped at %s (%s): %s", step.value, event, message,

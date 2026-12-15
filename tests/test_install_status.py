@@ -124,6 +124,13 @@ class InstallStatusTests(unittest.TestCase):
         # The file is the run's; only the reading changes.
         self.assertEqual(json.loads(self.status.manifest_path.read_text())["installer_pid"], 99999999)
 
+    def test_ready_completion_stamps_permanent_setup_done_marker(self) -> None:
+        marker = self.root / ".powerpacks/desktop/setup-done"
+        self.status.write("tools.preparing", step=InstallStep.DEPENDENCIES, pid=os.getpid())
+        self.assertFalse(marker.exists())
+        self.status.write("search.ready", pid=os.getpid(), people=42, follow_ups="")
+        self.assertTrue(marker.exists())
+
     def test_running_record_of_a_live_process_stays_running(self) -> None:
         self.status.write('discover.reading', step=InstallStep.DEEP_CONTEXT, pid=os.getpid())
         self.assertEqual(self.status.read()["status"], "running")
