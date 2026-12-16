@@ -44,8 +44,13 @@ DEFAULT_MAX_OUTPUT_TOKENS = 8000
 DEFAULT_REASONING_EFFORT = "medium"
 VALID_EFFORTS = ("minimal", "low", "medium", "high")
 
-# Retryable transient failures — same set the chat-completions callers retry.
+# Retryable transient failures — 408/409/429 plus any 5xx (including Cloudflare 520-524).
 _RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504}
+
+
+def is_retryable_status(status: int) -> bool:
+    """True for transient HTTP statuses worth retrying (408/409/429 and all 5xx)."""
+    return status in _RETRY_STATUS or status >= 500
 
 
 def reasoning_effort(default: str = DEFAULT_REASONING_EFFORT) -> str:
@@ -93,7 +98,7 @@ def is_retryable(exc: Exception) -> bool:
     if isinstance(exc, (APIConnectionError, APITimeoutError)):
         return True
     if isinstance(exc, APIStatusError):
-        return getattr(exc, "status_code", None) in _RETRY_STATUS
+        return is_retryable_status(int(getattr(exc, "status_code", 0) or 0))
     return False
 
 

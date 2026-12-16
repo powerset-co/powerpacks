@@ -384,7 +384,7 @@ async def call_openai_role_enrichment_async(
     *,
     model: str,
     semaphore: asyncio.Semaphore,
-    max_retries: int = 3,
+    max_retries: int = 5,
 ) -> dict[str, Any]:
     async with semaphore:
         attempt = 0
@@ -399,20 +399,20 @@ async def call_openai_role_enrichment_async(
                 return _parse_chat_json(response.choices[0].message.content, "OpenAI role enrichment")
             except APIStatusError as exc:
                 status = int(getattr(exc, "status_code", 0) or 0)
-                if status in {408, 409, 429, 500, 502, 503, 504} and attempt < max_retries:
-                    await asyncio.sleep(min(8.0, 0.5 * (2**attempt)))
+                if (status in {408, 409, 429} or status >= 500) and attempt < max_retries:
+                    await asyncio.sleep(min(30.0, 1.0 * (2**attempt)))
                     attempt += 1
                     continue
                 raise RuntimeError(f"OpenAI role enrichment failed: HTTP {status}: {getattr(exc, 'message', str(exc))}") from exc
             except (APIConnectionError, APITimeoutError, TimeoutError, asyncio.TimeoutError) as exc:
                 if attempt < max_retries:
-                    await asyncio.sleep(min(8.0, 0.5 * (2**attempt)))
+                    await asyncio.sleep(min(30.0, 1.0 * (2**attempt)))
                     attempt += 1
                     continue
                 raise RuntimeError(f"OpenAI role enrichment failed: network: {exc}") from exc
             except json.JSONDecodeError as exc:
                 if attempt < max_retries:
-                    await asyncio.sleep(min(8.0, 0.5 * (2**attempt)))
+                    await asyncio.sleep(min(30.0, 1.0 * (2**attempt)))
                     attempt += 1
                     continue
                 raise RuntimeError(f"OpenAI role enrichment returned invalid JSON: {exc}") from exc
@@ -426,7 +426,7 @@ async def call_openai_role_batch_async(
     model: str,
     timeout: int,
     semaphore: asyncio.Semaphore,
-    max_retries: int = 3,
+    max_retries: int = 5,
 ) -> dict[str, Any]:
     messages = batch_role_prompt(cluster, roles)
     kwargs = api_call_kwargs(model)
@@ -447,20 +447,20 @@ async def call_openai_role_batch_async(
                 return _parse_chat_json(response.choices[0].message.content, "OpenAI role batch enrichment")
             except APIStatusError as exc:
                 status = int(getattr(exc, "status_code", 0) or 0)
-                if status in {408, 409, 429, 500, 502, 503, 504} and attempt < max_retries:
-                    await asyncio.sleep(min(8.0, 0.5 * (2**attempt)))
+                if (status in {408, 409, 429} or status >= 500) and attempt < max_retries:
+                    await asyncio.sleep(min(30.0, 1.0 * (2**attempt)))
                     attempt += 1
                     continue
                 raise RuntimeError(f"OpenAI role batch enrichment failed: HTTP {status}: {getattr(exc, 'message', str(exc))}") from exc
             except (APIConnectionError, APITimeoutError, TimeoutError, asyncio.TimeoutError) as exc:
                 if attempt < max_retries:
-                    await asyncio.sleep(min(8.0, 0.5 * (2**attempt)))
+                    await asyncio.sleep(min(30.0, 1.0 * (2**attempt)))
                     attempt += 1
                     continue
                 raise RuntimeError(f"OpenAI role batch enrichment failed: network: {exc}") from exc
             except json.JSONDecodeError as exc:
                 if attempt < max_retries:
-                    await asyncio.sleep(min(8.0, 0.5 * (2**attempt)))
+                    await asyncio.sleep(min(30.0, 1.0 * (2**attempt)))
                     attempt += 1
                     continue
                 raise RuntimeError(f"OpenAI role batch enrichment returned invalid JSON: {exc}") from exc
@@ -521,7 +521,7 @@ async def stream_role_enrichments_async(
     model: str,
     timeout: int,
     concurrency: int,
-    max_retries: int = 3,
+    max_retries: int = 5,
     batch_size: int | None = None,
     on_result: Any,
 ) -> Any | None:
@@ -552,7 +552,7 @@ def stream_role_enrichments(
     model: str,
     timeout: int,
     concurrency: int,
-    max_retries: int = 3,
+    max_retries: int = 5,
     batch_size: int | None = None,
     on_result: Any,
 ) -> Any | None:
@@ -572,7 +572,7 @@ async def call_openai_role_enrichments_async(
     model: str,
     timeout: int,
     concurrency: int,
-    max_retries: int = 3,
+    max_retries: int = 5,
     batch_size: int | None = None,
 ) -> list[dict[str, Any]]:
     index_of = {id(role): i for i, role in enumerate(roles)}
@@ -596,7 +596,7 @@ def call_openai_role_enrichments(
     model: str,
     timeout: int | None = None,
     concurrency: int | None = None,
-    max_retries: int = 3,
+    max_retries: int = 5,
 ) -> list[dict[str, Any]]:
     if not roles:
         return []
@@ -611,7 +611,7 @@ def call_openai_role_enrichments(
     ))
 
 
-def call_openai_role_enrichment(role: dict[str, Any], *, api_key: str, base_url: str, model: str, timeout: int = 60, max_retries: int = 3) -> dict[str, Any]:
+def call_openai_role_enrichment(role: dict[str, Any], *, api_key: str, base_url: str, model: str, timeout: int = 60, max_retries: int = 5) -> dict[str, Any]:
     return call_openai_role_enrichments([role], api_key=api_key, base_url=base_url, model=model, timeout=timeout, concurrency=1, max_retries=max_retries)[0]
 
 

@@ -131,7 +131,7 @@ def openai_embeddings(
     model: str,
     dimension: int = DEFAULT_DIMENSION,
     timeout: int = 60,
-    max_retries: int = 3,
+    max_retries: int = 5,
 ) -> list[list[float]]:
     groups = openai_embedding_batches(
         [texts],
@@ -153,7 +153,7 @@ async def openai_embeddings_one_async(
     model: str,
     dimension: int,
     semaphore: asyncio.Semaphore,
-    max_retries: int = 3,
+    max_retries: int = 5,
 ) -> list[list[float]]:
     if not texts:
         return []
@@ -177,14 +177,14 @@ async def openai_embeddings_one_async(
                 return out
             except APIStatusError as exc:
                 status = int(getattr(exc, "status_code", 0) or 0)
-                if status in {408, 409, 429, 500, 502, 503, 504} and attempt < max_retries:
-                    await asyncio.sleep(min(8.0, 0.5 * (2**attempt)))
+                if (status in {408, 409, 429} or status >= 500) and attempt < max_retries:
+                    await asyncio.sleep(min(30.0, 1.0 * (2**attempt)))
                     attempt += 1
                     continue
                 raise RuntimeError(f"OpenAI embeddings request failed: HTTP {status}: {getattr(exc, 'message', str(exc))}") from exc
             except (APIConnectionError, APITimeoutError, TimeoutError, asyncio.TimeoutError) as exc:
                 if attempt < max_retries:
-                    await asyncio.sleep(min(8.0, 0.5 * (2**attempt)))
+                    await asyncio.sleep(min(30.0, 1.0 * (2**attempt)))
                     attempt += 1
                     continue
                 raise RuntimeError(f"OpenAI embeddings request failed: network: {exc}") from exc
@@ -199,7 +199,7 @@ async def openai_embedding_batches_async(
     dimension: int,
     timeout: int,
     concurrency: int,
-    max_retries: int = 3,
+    max_retries: int = 5,
 ) -> list[list[list[float]]]:
     client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=0)
     semaphore = asyncio.Semaphore(max(1, concurrency))
@@ -221,7 +221,7 @@ def openai_embedding_batches(
     dimension: int = DEFAULT_DIMENSION,
     timeout: int | None = None,
     concurrency: int | None = None,
-    max_retries: int = 3,
+    max_retries: int = 5,
 ) -> list[list[list[float]]]:
     return asyncio.run(openai_embedding_batches_async(
         text_groups,
