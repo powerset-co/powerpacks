@@ -49,7 +49,7 @@ from packs.ingestion.primitives.deep_context_v2.db.store import STORE_RELATIVE_P
 
 DEFAULT_ROOT = REPO
 INDEX_RELATIVE = Path(".powerpacks/search-index/local-search.duckdb")
-BATCH_PEOPLE = 50
+BATCH_PEOPLE = 100
 MAX_BATCH_GZ = 8 * 2**20
 RETRIES = 4
 # Laptop namespace name -> the cloud's logical name.
@@ -215,7 +215,7 @@ def pack_vector(vector: Any) -> str:
 
 
 def encode(body: dict[str, Any]) -> bytes:
-    return gzip.compress(json.dumps(body, default=str, separators=(",", ":")).encode(), compresslevel=5)
+    return gzip.compress(json.dumps(body, default=str, separators=(",", ":")).encode(), compresslevel=1)
 
 
 def call_with_retry(api: Api, path: str, data: bytes, log: Callable[[str], None]) -> dict[str, Any]:
@@ -276,7 +276,15 @@ def sync(root: Path, api: Api, *, dry_run: bool = False, log: Callable[[str], No
                 queue[:0] = [ids[:len(ids) // 2], ids[len(ids) // 2:]]
                 pending_removals = body["removed"]
                 continue
-            result = call_with_retry(api, "/v2/network-sync/apply", data, log)
+            try:
+                result = call_with_retry(api, "/v2/network-sync/apply", data, log)
+            except urllib.error.HTTPError as exc:
+                if exc.code == 413 and len(ids) > 1:
+                    queue[:0] = [ids[:len(ids) // 2], ids[len(ids) // 2:]]
+                    pending_removals = body["removed"]
+                    log(f"cloud answered 413 for {len(ids)} people; halving batch")
+                    continue
+                raise
             sent.update(str(row["id"]) for row in body["companies"] + body["schools"])
             for key, value in result.items():
                 totals[key] = totals.get(key, 0) + int(value or 0)
