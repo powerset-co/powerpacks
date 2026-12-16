@@ -260,6 +260,135 @@ class ModalProgressTests(unittest.TestCase):
             record = json.loads((Path(tmp) / "status.json").read_text())
             self.assertEqual((record["done"], record["total"], record["left_seconds"]), (20, 20, 0))
 
+    def test_pipeline_failure_merges_completed_caches_and_skips_partial_files(self):
+        import duckdb
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            work, cache, run = root / "work", root / "cache", root / "run"
+            work.mkdir()
+            (root / "people.csv").write_text("id,full_name\n1,Jordan Bravo\n")
+            corrupt_rel = "roles/roles_with_dense_text.jsonl"
+            for rel_src, rel_cache in run_indexing.WORK_TO_CACHE.items():
+                keys = run_indexing.CACHE_KEYS[rel_cache]
+                for target, value in ((work / rel_src, "new"), (cache / rel_cache, "old")):
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if target.suffix == ".parquet":
+                        with duckdb.connect() as con:
+                            columns = ", ".join(f"'{value}' AS {key}" for key in keys)
+                            con.execute(f"COPY (SELECT {columns}) TO '{target}' (FORMAT PARQUET)")
+                    else:
+                        target.write_text(json.dumps(dict.fromkeys(keys, value)) + "\n")
+            # Simulate a crashed stage that left a truncated JSONL file.
+            (work / corrupt_rel).write_text('{"title_hash": "partial"\n{"truncated":')
+
+            def start_pipeline(*_args, **_kwargs):
+                for rel_src, rel_cache in run_indexing.WORK_TO_CACHE.items():
+                    if rel_cache.startswith("seeds/"):
+                        keys = run_indexing.CACHE_KEYS[rel_cache]
+                        with (work / rel_src).open("a") as handle:
+                            handle.write(json.dumps(dict.fromkeys(keys, "new")) + "\n")
+                return pipeline.return_value
+
+            with patch.object(sys, "argv", ["run_indexing", "--people-csv", str(root / "people.csv"),
+                                            "--cache-root", str(cache), "--run-vol", str(run),
+                                            "--operator-id", "synthetic"]), \
+                 patch.object(run_indexing, "Path", side_effect=lambda p: work if p == "/tmp/run/search-index" else Path(p)), \
+                 patch.object(run_indexing.subprocess, "Popen") as pipeline, \
+                 patch.object(run_indexing.subprocess, "run") as build:
+                pipeline.side_effect = start_pipeline
+                pipeline.return_value.stderr = io.StringIO("")
+                pipeline.return_value.wait.return_value = 1
+                self.assertEqual(run_indexing.main(), 1)
+                build.assert_not_called()
+
+            terminal = json.loads((run / "status.json").read_text())
+            self.assertEqual(terminal["status"], "failed")
+            self.assertEqual(terminal["phase"], "pipeline")
+            # Every intact stage cache got merged; the truncated file was skipped without corrupting its cache.
+            for rel_src, rel_cache in run_indexing.WORK_TO_CACHE.items():
+                target = cache / rel_cache
+                keys = run_indexing.CACHE_KEYS[rel_cache]
+                if target.suffix == ".parquet":
+                    with duckdb.connect() as con:
+                        values = {row[0] for row in con.execute(f"SELECT {keys[0]} FROM '{target}'").fetchall()}
+                    self.assertEqual(values, {"old", "new"}, rel_cache)
+                else:
+                    values = {json.loads(line)[keys[0]] for line in target.read_text().splitlines()}
+                    expected = {"old"} if rel_src == corrupt_rel else {"old", "new"}
+                    self.assertEqual(values, expected, rel_cache)
+            self.assertEqual(list((cache / "artifacts").glob("*.tmp-*")), [])
+
+    def test_openai_indexing_callers_retry_cloudflare_520(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        import httpx
+        from openai import APIStatusError
+        from packs.indexing.lib import openai_responses
+        from packs.indexing.primitives.embed_records_checkpointed import embed_records_checkpointed as embedder
+        from packs.indexing.primitives.enrich_companies_checkpointed import enrich_companies_checkpointed as companies
+        from packs.indexing.primitives.enrich_roles_checkpointed import enrich_roles_checkpointed as roles
+
+        req = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+        err_520 = APIStatusError("HTTP 520", response=httpx.Response(520, request=req), body={})
+        err_400 = APIStatusError("HTTP 400", response=httpx.Response(400, request=req), body={})
+        self.assertTrue(openai_responses.is_retryable(err_520))
+        self.assertFalse(openai_responses.is_retryable(err_400))
+
+        async def run_all():
+            sem = asyncio.Semaphore(2)
+            # 1. Role batch enrichment
+            role_batch_ok = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"items": []}'))])
+            client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+                create=AsyncMock(side_effect=[err_520, role_batch_ok])
+            )))
+            with patch.object(roles.asyncio, "sleep", new=AsyncMock()):
+                out = await roles.call_openai_role_batch_async(
+                    client, "engineer", [{"title_hash": "h1", "title": "Engineer"}],
+                    model="gpt-5.1", timeout=60, semaphore=sem,
+                )
+            self.assertEqual(out, {"items": []})
+            self.assertEqual(client.chat.completions.create.await_count, 2)
+
+            # 2. Single role enrichment
+            role_ok = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"role_track": "eng"}'))])
+            client2 = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+                create=AsyncMock(side_effect=[err_520, role_ok])
+            )))
+            with patch.object(roles.asyncio, "sleep", new=AsyncMock()):
+                out2 = await roles.call_openai_role_enrichment_async(
+                    client2, {"title": "Engineer"}, model="gpt-5.1", semaphore=sem,
+                )
+            self.assertEqual(out2, {"role_track": "eng"})
+            self.assertEqual(client2.chat.completions.create.await_count, 2)
+
+            # 3. Company classifier
+            comp_ok = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"entity_type": "company"}'))])
+            client3 = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+                create=AsyncMock(side_effect=[err_520, comp_ok])
+            )))
+            with patch.object(companies.asyncio, "sleep", new=AsyncMock()):
+                out3 = await companies.call_openai_company_classifier_async(
+                    client3, {"company_name": "Acme"}, model="gpt-5.1", semaphore=sem,
+                )
+            self.assertEqual(out3, {"entity_type": "company"})
+            self.assertEqual(client3.chat.completions.create.await_count, 2)
+
+            # 4. Embeddings
+            emb_ok = SimpleNamespace(data=[SimpleNamespace(index=0, embedding=[0.1, 0.2])])
+            client4 = SimpleNamespace(embeddings=SimpleNamespace(
+                create=AsyncMock(side_effect=[err_520, emb_ok])
+            ))
+            with patch.object(embedder.asyncio, "sleep", new=AsyncMock()):
+                out4 = await embedder.openai_embeddings_one_async(
+                    client4, ["hello"], model="text-embedding-3-small", dimension=2, semaphore=sem,
+                )
+            self.assertEqual(out4, [[0.1, 0.2]])
+            self.assertEqual(client4.embeddings.create.await_count, 2)
+
+        asyncio.run(run_all())
+
 
 if __name__ == "__main__":
     unittest.main()

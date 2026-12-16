@@ -207,35 +207,35 @@ def main() -> int:
             "--allow-paid-company-provider",
         ]
 
-    write_status(run_vol, status | {"phase": "pipeline", "code": "pipeline",
-                                   "left_seconds": seconds_left("pipeline")})
-    pipeline = subprocess.Popen(pipeline_cmd, stderr=subprocess.PIPE, text=True)
-    steps_done = 0
-    company_rpm = DEFAULT_COMPANY_MAX_RPM
-    company_done = company_total = 0
-    assert pipeline.stderr is not None
-    for line in pipeline.stderr:
-        sys.stderr.write(line)
-        if _STEP_DONE.match(line):
-            steps_done += 1
-        if match := _COMPANY_FETCH.match(line):
-            company_done, company_total = 0, int(match.group(1))
-            company_rpm = float(match.group(2))
-        if match := _COMPANIES.match(line):
-            company_done, company_total = int(match.group(1)), int(match.group(2))
-        if company_done < company_total and _STEP_START.match(line):
-            continue
-        if progress := progress_line(line, steps_done, company_rpm):
-            code, done, total, company_seconds = progress
-            left = seconds_left("pipeline", company_seconds=company_seconds, steps_done=steps_done)
-            write_status(run_vol, status | {"phase": "pipeline", "code": code, "done": done,
-                                           "total": total, "left_seconds": left})
-    pipeline_code = pipeline.wait()
-    if pipeline_code != 0:
-        write_status(run_vol, status | {"status": "failed", "code": "failed", "phase": "pipeline", "exit_code": pipeline_code, "error": f"the search build stopped (exit {pipeline_code})", "finished_at": now_iso()})
-        return pipeline_code
-
     try:
+        write_status(run_vol, status | {"phase": "pipeline", "code": "pipeline",
+                                       "left_seconds": seconds_left("pipeline")})
+        pipeline = subprocess.Popen(pipeline_cmd, stderr=subprocess.PIPE, text=True)
+        steps_done = 0
+        company_rpm = DEFAULT_COMPANY_MAX_RPM
+        company_done = company_total = 0
+        assert pipeline.stderr is not None
+        for line in pipeline.stderr:
+            sys.stderr.write(line)
+            if _STEP_DONE.match(line):
+                steps_done += 1
+            if match := _COMPANY_FETCH.match(line):
+                company_done, company_total = 0, int(match.group(1))
+                company_rpm = float(match.group(2))
+            if match := _COMPANIES.match(line):
+                company_done, company_total = int(match.group(1)), int(match.group(2))
+            if company_done < company_total and _STEP_START.match(line):
+                continue
+            if progress := progress_line(line, steps_done, company_rpm):
+                code, done, total, company_seconds = progress
+                left = seconds_left("pipeline", company_seconds=company_seconds, steps_done=steps_done)
+                write_status(run_vol, status | {"phase": "pipeline", "code": code, "done": done,
+                                               "total": total, "left_seconds": left})
+        pipeline_code = pipeline.wait()
+        if pipeline_code != 0:
+            write_status(run_vol, status | {"status": "failed", "code": "failed", "phase": "pipeline", "exit_code": pipeline_code, "error": f"the search build stopped (exit {pipeline_code})", "finished_at": now_iso()})
+            return pipeline_code
+
         write_status(run_vol, status | {"phase": "duckdb", "code": "duckdb", "left_seconds": seconds_left("duckdb")})
         # Feed the same people.csv that fed the processing pipeline as the
         # person-profiles source so the shim also builds local_person_profiles
@@ -273,19 +273,23 @@ def main() -> int:
         print("[run-in-sandbox] completed", flush=True)
         return 0
     finally:
-        # Save paid enrichment even when DuckDB or persistence fails. The process
-        # stays alive through the merge; app.py commits until it exits.
+        # Save paid enrichment even when a late pipeline stage, DuckDB, or
+        # persistence fails. Skip any partially written file without losing the
+        # completed stages; app.py commits until this process exits.
         if not args.no_refresh_cache:
             for rel_src, rel_cache in WORK_TO_CACHE.items():
                 src = work / rel_src
                 if not src.exists() or src.stat().st_size == 0:
                     continue
-                new_count, kept_count = merge_cache_file(
-                    src,
-                    cache_root / rel_cache,
-                    CACHE_KEYS[rel_cache],
-                )
-                print(f"[run-in-sandbox] cache {rel_cache}: {new_count} from run + {kept_count} preserved", flush=True)
+                try:
+                    new_count, kept_count = merge_cache_file(
+                        src,
+                        cache_root / rel_cache,
+                        CACHE_KEYS[rel_cache],
+                    )
+                    print(f"[run-in-sandbox] cache {rel_cache}: {new_count} from run + {kept_count} preserved", flush=True)
+                except Exception as exc:
+                    print(f"[run-in-sandbox] cache {rel_cache}: skipped ({exc})", flush=True)
 
 
 if __name__ == "__main__":

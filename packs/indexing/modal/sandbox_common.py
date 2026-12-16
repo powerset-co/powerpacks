@@ -127,21 +127,9 @@ def merge_cache_file(
     tmp.parent.mkdir(parents=True, exist_ok=True)
     new_count = 0
     kept_count = 0
-    with tmp.open("w", encoding="utf-8") as out:
-        with new_rows_path.open(encoding="utf-8") as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                key = row_key(json.loads(line), key_fields)
-                if key and key in seen:
-                    continue
-                if key:
-                    seen.add(key)
-                out.write(line + "\n")
-                new_count += 1
-        if cache_path.exists():
-            with cache_path.open(encoding="utf-8") as handle:
+    try:
+        with tmp.open("w", encoding="utf-8") as out:
+            with new_rows_path.open(encoding="utf-8") as handle:
                 for line in handle:
                     line = line.strip()
                     if not line:
@@ -152,7 +140,23 @@ def merge_cache_file(
                     if key:
                         seen.add(key)
                     out.write(line + "\n")
-                    kept_count += 1
+                    new_count += 1
+            if cache_path.exists():
+                with cache_path.open(encoding="utf-8") as handle:
+                    for line in handle:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        key = row_key(json.loads(line), key_fields)
+                        if key and key in seen:
+                            continue
+                        if key:
+                            seen.add(key)
+                        out.write(line + "\n")
+                        kept_count += 1
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
     tmp.replace(cache_path)
     return new_count, kept_count
 

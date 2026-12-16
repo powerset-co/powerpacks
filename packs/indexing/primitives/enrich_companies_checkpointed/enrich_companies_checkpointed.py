@@ -672,7 +672,7 @@ async def call_openai_company_classifier_async(
     *,
     model: str | None,
     semaphore: asyncio.Semaphore,
-    max_retries: int = 3,
+    max_retries: int = 5,
     rapidapi_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload = openai_classification_payload(local, rapidapi_context=rapidapi_context)
@@ -686,20 +686,20 @@ async def call_openai_company_classifier_async(
                 return _parse_chat_json(response.choices[0].message.content, "OpenAI company classifier")
             except APIStatusError as exc:
                 status = int(getattr(exc, "status_code", 0) or 0)
-                if status in {408, 409, 429, 500, 502, 503, 504} and attempt < max_retries:
-                    await asyncio.sleep(min(8.0, 0.5 * (2**attempt)))
+                if (status in {408, 409, 429} or status >= 500) and attempt < max_retries:
+                    await asyncio.sleep(min(30.0, 1.0 * (2**attempt)))
                     attempt += 1
                     continue
                 raise RuntimeError(f"OpenAI company classifier failed: HTTP {status}: {getattr(exc, 'message', str(exc))}") from exc
             except (APIConnectionError, APITimeoutError, TimeoutError, asyncio.TimeoutError) as exc:
                 if attempt < max_retries:
-                    await asyncio.sleep(min(8.0, 0.5 * (2**attempt)))
+                    await asyncio.sleep(min(30.0, 1.0 * (2**attempt)))
                     attempt += 1
                     continue
                 raise RuntimeError(f"OpenAI company classifier failed: network: {exc}") from exc
             except json.JSONDecodeError as exc:
                 if attempt < max_retries:
-                    await asyncio.sleep(min(8.0, 0.5 * (2**attempt)))
+                    await asyncio.sleep(min(30.0, 1.0 * (2**attempt)))
                     attempt += 1
                     continue
                 raise RuntimeError(f"OpenAI company classifier returned invalid JSON: {exc}") from exc
@@ -713,7 +713,7 @@ async def call_openai_company_classifiers_async(
     base_url: str,
     timeout: int,
     concurrency: int,
-    max_retries: int = 3,
+    max_retries: int = 5,
     rapidapi_contexts: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=0)
@@ -739,7 +739,7 @@ async def stream_openai_company_classifiers_async(
     base_url: str,
     timeout: int,
     concurrency: int,
-    max_retries: int = 3,
+    max_retries: int = 5,
     rapidapi_contexts: list[dict[str, Any]] | None = None,
     on_result: Any,
 ) -> Any | None:
@@ -772,7 +772,7 @@ def stream_openai_company_classifiers(
     base_url: str | None = None,
     timeout: int | None = None,
     concurrency: int | None = None,
-    max_retries: int = 3,
+    max_retries: int = 5,
     rapidapi_contexts: list[dict[str, Any]] | None = None,
     on_result: Any,
 ) -> Any | None:
@@ -802,7 +802,7 @@ def call_openai_company_classifiers(
     base_url: str | None = None,
     timeout: int | None = None,
     concurrency: int | None = None,
-    max_retries: int = 3,
+    max_retries: int = 5,
     rapidapi_contexts: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     api_key = api_key or os.getenv("OPENAI_API_KEY")
