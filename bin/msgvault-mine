@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Read-only, index-backed inbox research & mining runner over local msgvault.db.
+#
+# Presets: lps, recruiting, job-hunting, angels-founders, custom
+# No LLM calls, no network calls, no writes to msgvault.db.
+#
+# Usage:
+#   bin/msgvault-mine presets [--json]
+#   bin/msgvault-mine discover --preset lps [--query ...] [--out .powerpacks/research/lps/discover.json] [--summary-only]
+#   bin/msgvault-mine threads  --from-discover discover.json --top 40 [--out threads.txt]
+#   bin/msgvault-mine build    --entities entities.json --out-dir .powerpacks/research/lps
+#   bin/msgvault-mine verify   --csv .powerpacks/research/lps/lps_research.csv
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+MOD="packs.ingestion.primitives.discover.gmail.msgvault.mine"
+
+if [[ -x "$ROOT/.venv/bin/python" ]]; then
+  exec "$ROOT/.venv/bin/python" -m "$MOD" "$@"
+else
+  exec uv run --project . python -m "$MOD" "$@"
+fi
