@@ -58,6 +58,43 @@ test("the observed collapsed consent can renew only the existing two Gmail permi
   assert.equal(consentAction({ ...existing, text: existing.text.replace(request.email, "other@example.com") }, request).kind, "human");
 });
 
+test("developer support email in consent text does not block renewal when active account matches", () => {
+  const withChipAndDev = {
+    ...consent,
+    accounts: ["casey@example.com"],
+    text: `${consent.text}\nDeveloper info\ndev@powerset.co\nContact dev@powerset.co`,
+  };
+  assert.deepEqual(consentAction(withChipAndDev, request), { kind: "button", name: "Continue" });
+
+  const withProseDevNoChip = {
+    ...consent,
+    accounts: [],
+    text: `${consent.text}\nYou can contact the developer at dev@powerset.co.`,
+  };
+  assert.deepEqual(consentAction(withProseDevNoChip, request), { kind: "button", name: "Continue" });
+
+  const wrongChipWithMatchingDevText = {
+    ...consent,
+    accounts: ["other@example.com"],
+    text: `local-msg-vault wants access to your Google Account\nother@example.com\nDeveloper: ${request.email}\nSee your email messages and settings`,
+  };
+  assert.deepEqual(consentAction(wrongChipWithMatchingDevText, request), {
+    kind: "human",
+    reason: "wrong_active_account",
+    urlPath: "https://accounts.google.com/signin/oauth/consent",
+  });
+
+  const multipleChips = {
+    ...consent,
+    accounts: ["casey@example.com", "other@example.com"],
+  };
+  assert.deepEqual(consentAction(multipleChips, request), {
+    kind: "human",
+    reason: "multiple_active_accounts",
+    urlPath: "https://accounts.google.com/signin/oauth/consent",
+  });
+});
+
 test("password, MFA, captcha, unknown page, different account or app require a human", () => {
   for (const text of ["Password", "2-Step Verification", "CAPTCHA", "Unknown page", consent.text.replace(request.email, "other@example.com"),
     consent.text.replace(request.clientName, "other-client")]) {
@@ -73,15 +110,15 @@ test("nonInteractive authorize stops immediately instead of opening a visible br
   const launches = [];
   const progressed = [];
   const fakePage = {
-    url: () => "https://accounts.google.com/v3/signin/identifier",
+    url: () => "https://accounts.google.com/v3/signin/identifier?flowName=GlifWebSignIn&state=SYNTHETIC_STATE",
     goto: async () => {},
-    evaluate: async () => ({
-      url: "https://accounts.google.com/v3/signin/identifier",
+    evaluate: async (_fn, arg) => (arg ? {
+      url: "https://accounts.google.com/v3/signin/identifier?flowName=GlifWebSignIn&state=SYNTHETIC_STATE",
       text: "Sign in\nPassword",
       accounts: [],
       buttons: ["Next"],
       checkboxes: [],
-    }),
+    } : "https://accounts.google.com/v3/signin/identifier\nSign in\nPassword"),
     on: () => {},
     off: () => {},
     isClosed: () => false,
@@ -101,6 +138,11 @@ test("nonInteractive authorize stops immediately instead of opening a visible br
     },
   );
   assert.equal(result.status, "needs_user_action");
+  assert.equal(result.reason, "google_sign_in_required");
+  assert.equal(result.url_path, "https://accounts.google.com/v3/signin/identifier");
+  assert.match(result.message, /google_sign_in_required/);
+  assert.match(result.message, /https:\/\/accounts\.google\.com\/v3\/signin\/identifier/);
+  assert.equal(JSON.stringify(result).includes("SYNTHETIC_STATE"), false);
   assert.deepEqual(launches, [true]);
   assert.deepEqual(progressed, []);
 });

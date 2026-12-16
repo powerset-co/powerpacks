@@ -14,6 +14,40 @@ const PERMISSIONS = [
   "Read, compose, and send emails from your Gmail account",
 ].map(text => new RegExp(`^${text}\\.?${DETAILS}$`, "i"));
 const CHECKBOXES = "input[type=checkbox], [role=checkbox]";
+const ACCOUNT_SELECTOR = "[data-identifier], [data-email], [data-profile-identifier]";
+const EMAIL_RE = /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const STANDALONE_EMAIL_RE = /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i;
+
+function sanitizeUrlPath(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch (_) {
+    return "";
+  }
+}
+
+function uniqueLower(values) {
+  return [...new Set((values || []).map(value => String(value || "").trim().toLowerCase()).filter(Boolean))];
+}
+
+function activeAccountIssue(snapshot, email) {
+  const chips = uniqueLower(snapshot.accounts);
+  if (chips.length > 0) {
+    if (chips.length > 1) return "multiple_active_accounts";
+    return chips[0] === email ? null : "wrong_active_account";
+  }
+  const standalone = uniqueLower(
+    String(snapshot.text || "").split(/\r?\n/).map(line => line.trim()).filter(line => STANDALONE_EMAIL_RE.test(line)),
+  );
+  if (standalone.length > 0) {
+    if (standalone.length > 1) return "multiple_active_accounts";
+    return standalone[0] === email ? null : "wrong_active_account";
+  }
+  const bodyEmails = uniqueLower(String(snapshot.text || "").match(EMAIL_RE) || []);
+  if (bodyEmails.length === 0) return "missing_active_account";
+  return bodyEmails.every(value => value === email) ? null : "wrong_active_account";
+}
 
 function validateRequest(request) {
   const url = new URL(request.url);
@@ -31,33 +65,38 @@ function validateRequest(request) {
 
 function consentAction(snapshot, request) {
   const url = new URL(snapshot.url);
-  if (url.origin !== "https://accounts.google.com") return { kind: "human" };
+  const urlPath = `${url.origin}${url.pathname}`;
+  const human = reason => ({ kind: "human", reason, urlPath });
+  if (url.origin !== "https://accounts.google.com") return human("unexpected_origin");
   const client = url.searchParams.get("client_id");
-  if (client && client !== request.clientId) return { kind: "human" };
+  if (client && client !== request.clientId) return human("client_id_mismatch");
   const scopes = url.searchParams.get("scope");
-  if (scopes && scopes.split(/\s+/).some(scope => !GMAIL_SCOPES.includes(scope))) return { kind: "human" };
+  if (scopes && scopes.split(/\s+/).some(scope => !GMAIL_SCOPES.includes(scope))) return human("unexpected_scope");
   if (/password|verification|2-step|verify it.s you|captcha|couldn.t sign you in/i.test(snapshot.text) ||
-      /challenge|\/signin\/v2\/identifier/.test(url.pathname)) return { kind: "human" };
+      /challenge|\/signin\/(?:v2\/)?identifier|\/v3\/signin\/identifier/.test(url.pathname)) {
+    return human("google_sign_in_required");
+  }
   if (url.pathname === "/signin/oauth/warning" && /Google hasn.t verified this app/.test(snapshot.text) &&
       snapshot.text.includes("You’ve been given access to an app that’s currently being tested.") &&
       snapshot.buttons.includes("Back to safety") && snapshot.buttons.includes("Continue")) {
     return { kind: "button", name: "Continue" };
   }
   const email = request.email.toLowerCase();
-  const account = snapshot.accounts.find(value => value.toLowerCase() === email);
-  if (/Choose an account/i.test(snapshot.text) && account) return { kind: "account", email: account };
-  const emails = snapshot.text.match(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || [];
-  if (!emails.some(value => value.toLowerCase() === email) ||
-      emails.some(value => value.toLowerCase() !== email)) return { kind: "human" };
-  if (!snapshot.text.includes(request.clientName)) return { kind: "human" };
+  const account = (snapshot.accounts || []).find(value => String(value || "").toLowerCase() === email);
+  if (/Choose an account/i.test(snapshot.text)) {
+    return account ? { kind: "account", email: account } : human("account_not_in_chooser");
+  }
+  const accountIssue = activeAccountIssue(snapshot, email);
+  if (accountIssue) return human(accountIssue);
+  if (!snapshot.text.includes(request.clientName)) return human("missing_client_name");
   if (/Google hasn.t verified this app/i.test(snapshot.text)) {
     if (snapshot.buttons.includes("Advanced")) return { kind: "button", name: "Advanced" };
     const name = `Go to ${request.clientName} (unsafe)`;
     if (snapshot.buttons.includes(name)) return { kind: "button", name };
-    return { kind: "human" };
+    return human("unverified_app_prompt");
   }
   if (snapshot.checkboxes.some(box => !PERMISSIONS.some(pattern => pattern.test(box.name)) &&
-      !/^Select all$/i.test(box.name))) return { kind: "human" };
+      !/^Select all$/i.test(box.name))) return human("unexpected_permission_checkbox");
   const unchecked = snapshot.checkboxes.find(box => !box.checked && PERMISSIONS.some(pattern => pattern.test(box.name)));
   if (unchecked) return { kind: "checkbox", name: unchecked.name, ...(unchecked.index === undefined ? {} : { index: unchecked.index }) };
   const existingAccess = url.pathname === "/signin/oauth/v3/consent" && snapshot.checkboxes.length === 0 &&
@@ -67,17 +106,17 @@ function consentAction(snapshot, request) {
       !existingAccess &&
       !snapshot.checkboxes.some(box => PERMISSIONS.some(pattern => pattern.test(box.name))) &&
       !PERMISSIONS.some(pattern => snapshot.text.split("\n").some(line => pattern.test(line.trim())))) {
-    return { kind: "human" };
+    return human("missing_known_permissions");
   }
   if (/Sign in to|wants access to your Google Account|already has some access/i.test(snapshot.text)) {
     const name = snapshot.buttons.find(value => /^(Continue|Allow)$/i.test(value));
     if (name) return { kind: "button", name };
   }
-  return { kind: "human" };
+  return human("unrecognized_consent_page");
 }
 
 async function snapshot(page) {
-  return page.evaluate(selector => {
+  return page.evaluate(({ checkboxSelector, accountSelector }) => {
     const visible = element => element.getClientRects().length > 0;
     const clean = text => (text || "").replace(/\s+/g, " ").trim();
     // A box on the consent page is named through aria-labelledby, not aria-label or a <label>.
@@ -87,15 +126,17 @@ async function snapshot(page) {
     return {
       url: location.href,
       text: document.body.innerText,
-      accounts: [...document.querySelectorAll("[data-identifier], [data-email]")].filter(visible)
-        .map(element => element.getAttribute("data-identifier") || element.getAttribute("data-email")),
+      accounts: [...document.querySelectorAll(accountSelector)].filter(visible)
+        .map(element => element.getAttribute("data-identifier") || element.getAttribute("data-email") ||
+          element.getAttribute("data-profile-identifier"))
+        .filter(Boolean),
       buttons: [...document.querySelectorAll("button, a, [role=button]")].filter(visible).map(name),
-      checkboxes: [...document.querySelectorAll(selector)].map((element, index) => ({ element, index }))
+      checkboxes: [...document.querySelectorAll(checkboxSelector)].map((element, index) => ({ element, index }))
         .filter(({ element }) => visible(element))
         .map(({ element, index }) => ({ name: clean(name(element) || element.labels?.[0]?.innerText), index,
           checked: element.checked || element.getAttribute("aria-checked") === "true" })),
     };
-  }, CHECKBOXES);
+  }, { checkboxSelector: CHECKBOXES, accountSelector: ACCOUNT_SELECTOR });
 }
 
 async function authorize(request, { launchChrome, progress, focusBrowser, returnFocus }) {
@@ -145,7 +186,8 @@ async function authorize(request, { launchChrome, progress, focusBrowser, return
           await openVisible();
           continue;
         }
-        return wait;
+        const urlPath = sanitizeUrlPath(page.url());
+        return { ...wait, ...(urlPath ? { url_path: urlPath } : {}) };
       }
       // The page settled and is the script's: read it once, click once, measure again. A read
       // that throws means Google moved on between the settle and the read (a redirect after load).
@@ -157,15 +199,26 @@ async function authorize(request, { launchChrome, progress, focusBrowser, return
       }
       if (action.kind === "human") {
         if (request.nonInteractive) {
-          return { status: "needs_user_action", message: "Google sign-in is needed to reconnect this mailbox." };
+          const reason = action.reason || "human_action_required";
+          const urlPath = action.urlPath || sanitizeUrlPath(page.url());
+          const where = urlPath ? ` at ${urlPath}` : "";
+          return {
+            status: "needs_user_action",
+            reason,
+            url_path: urlPath,
+            message: `Google sign-in is needed to reconnect this mailbox (${reason}${where}).`,
+          };
         }
         await openVisible();
         continue;
       }
       try {
         if (action.kind === "account") {
-          await page.locator(`[data-identifier=${JSON.stringify(action.email)}], [data-email=${JSON.stringify(action.email)}]`)
-            .first().click({ timeout: 2500 });
+          await page.locator(
+            `[data-identifier=${JSON.stringify(action.email)}], ` +
+            `[data-email=${JSON.stringify(action.email)}], ` +
+            `[data-profile-identifier=${JSON.stringify(action.email)}]`,
+          ).first().click({ timeout: 2500 });
         } else if (action.kind === "checkbox") {
           // The box the snapshot read, by its place on the page: its name is not always an accessible name.
           await (action.index === undefined ? page.getByRole("checkbox", { name: action.name, exact: true })
@@ -187,4 +240,4 @@ async function authorize(request, { launchChrome, progress, focusBrowser, return
   }
 }
 
-module.exports = { GMAIL_SCOPES, authorize, consentAction, snapshot, validateRequest };
+module.exports = { GMAIL_SCOPES, authorize, consentAction, sanitizeUrlPath, snapshot, validateRequest };

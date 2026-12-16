@@ -516,8 +516,27 @@ def renew_gmail() -> None:
         return
     check = accounts.check_accounts_payload(MSGVAULT_HOME, emails)
     for email in check["accounts_to_authorize"]:
-        accounts.add_account(MSGVAULT_HOME, email, "", headless=False, force=email in check["expired_accounts"],
-                             non_interactive=True)
+        result = accounts.add_account(
+            MSGVAULT_HOME, email, "", headless=False,
+            force=email in check["expired_accounts"],
+            non_interactive=True,
+        )
+        payload = result if isinstance(result, dict) else {}
+        status = str(payload.get("status") or "unknown")
+        if status == "ok":
+            print(f"[gmail-renew] {email}: ok", flush=True)
+            continue
+        parts = [f"status={status}"]
+        reason = str(payload.get("reason") or "").strip()
+        url_path = str(payload.get("url_path") or "").strip()
+        message = str(payload.get("message") or "").strip()
+        if reason:
+            parts.append(f"reason={reason}")
+        if url_path:
+            parts.append(f"url={url_path}")
+        if message:
+            parts.append(f"detail={message}")
+        print(f"[gmail-renew] {email}: failed ({', '.join(parts)})", flush=True)
 
 
 def _manifest_error(manifest: dict, step: dict | None = None) -> str:

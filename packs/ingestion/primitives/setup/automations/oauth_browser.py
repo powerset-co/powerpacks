@@ -341,10 +341,15 @@ def authorize_account(
                             }
                         if not browser.ok:
                             err_detail = str(payload.get("message") or "").strip() or tail(browser.stderr, 2)
-                            return {
+                            failure = {
                                 "status": "needs_user_action",
                                 "message": err_detail or "Google authorization browser stopped. Retry authorization.",
                             }
+                            if payload.get("reason"):
+                                failure["reason"] = str(payload["reason"])
+                            if payload.get("url_path"):
+                                failure["url_path"] = str(payload["url_path"])
+                            return failure
                         if payload["status"] != "ok":
                             return payload
                         success = proc.wait(timeout=30) == 0
