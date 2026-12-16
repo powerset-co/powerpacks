@@ -49,6 +49,21 @@ async function fixture(mode) {
           <p>local-msg-vault already has some access</p><p>See the 2 services that local-msg-vault has some access to.</p>
           <p>Make sure you trust local-msg-vault</p><button>Cancel</button>
           <button onclick="fixtureClicked('continue');location.href='${callback}'">Continue</button>`;
+      } else if (mode === "developer-email-with-chip") {
+        seenConsent = true;
+        body = `<h1>local-msg-vault wants access to your Google Account</h1>
+          <div data-identifier="casey@example.com">casey@example.com</div>
+          <p>Developer info: <a href="mailto:dev@powerset.co">dev@powerset.co</a></p>
+          <p>See your email messages and settings</p>
+          <p>Read, compose, and send emails from your Gmail account</p>
+          <button onclick="fixtureClicked('continue');location.href='${callback}'">Continue</button>`;
+      } else if (mode === "wrong-chip-with-dev-email") {
+        seenConsent = true;
+        body = `<h1>local-msg-vault wants access to your Google Account</h1>
+          <div data-identifier="other@example.com">other@example.com</div>
+          <p>Developer info: <a href="mailto:casey@example.com">casey@example.com</a></p>
+          <p>See your email messages and settings</p>
+          <button onclick="fixtureClicked('continue');location.href='${callback}'">Continue</button>`;
       } else {
         seenConsent = true;
         const email = mode.includes("wrong-account") ? "other@example.com" : "casey@example.com";
@@ -75,7 +90,7 @@ async function fixture(mode) {
     return context;
   };
   try {
-    const result = await authorize({ ...request, profileDir: temporary, timeoutSeconds: mode === "timeout" || mode.includes("wrong-account") || mode === "broad-scope" ? 3 : 8 },
+    const result = await authorize({ ...request, profileDir: temporary, timeoutSeconds: mode === "timeout" || mode.includes("wrong-account") || mode === "wrong-chip-with-dev-email" || mode === "broad-scope" ? 3 : 8 },
       { launchChrome, progress: stage => stages.push(stage), returnFocus: () => {} });
     return { result, launches, stages, clicked, seenConsent };
   } finally {
@@ -130,12 +145,19 @@ test("MFA timeout preserves human ownership; retry can complete", async () => {
 });
 
 test("wrong account and broader permission labels cannot approve consent", async () => {
-  for (const mode of ["wrong-account", "broad-scope"]) {
+  for (const mode of ["wrong-account", "wrong-chip-with-dev-email", "broad-scope"]) {
     const result = await fixture(mode);
     assert.equal(result.result.status, "needs_user_action");
     assert.equal(result.clicked.includes("continue"), false);
     assert.equal(result.seenConsent, true);
   }
+});
+
+test("developer support email in consent page does not block headless renewal when account chip matches", async () => {
+  const result = await fixture("developer-email-with-chip");
+  assert.equal(result.result.status, "ok");
+  assert.deepEqual(result.launches, [true]);
+  assert.deepEqual(result.clicked, ["account", "continue"]);
 });
 
 test("a rejected callback is not authorization success", async () => {

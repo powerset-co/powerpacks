@@ -5,7 +5,7 @@ import json
 import os
 import tempfile
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -385,18 +385,36 @@ class ConnectedSourcesTests(unittest.TestCase):
 
 
 class RenewTests(unittest.TestCase):
-    def test_every_mailbox_that_needs_a_sign_in_is_signed_back_in_once(self):
+    def test_every_mailbox_that_needs_a_sign_in_is_signed_back_in_once_and_logged(self):
+        from contextlib import redirect_stdout
         from packs.ingestion.primitives.setup.automations import accounts
+
         check = {"accounts_to_authorize": ["casey@example.com", "jordan@example.com"],
                  "expired_accounts": ["casey@example.com"]}
+        results = [
+            {"status": "ok", "email": "casey@example.com"},
+            {
+                "status": "needs_user_action",
+                "reason": "google_sign_in_required",
+                "url_path": "https://accounts.google.com/v3/signin/identifier",
+                "message": "Google sign-in is needed to reconnect this mailbox.",
+            },
+        ]
+        out = io.StringIO()
         with patch("packs.ingestion.primitives.setup.automations.accounts.stored_mailboxes",
                    return_value=("casey@example.com", "jordan@example.com")), \
                 patch.object(accounts, "check_accounts_payload", return_value=check), \
-                patch.object(accounts, "add_account") as signed:
+                patch.object(accounts, "add_account", side_effect=results) as signed, \
+                redirect_stdout(out):
             daily.renew_gmail()
         self.assertEqual([(call.args[1], call.kwargs["force"], call.kwargs["non_interactive"])
                           for call in signed.call_args_list],
                          [("casey@example.com", True, True), ("jordan@example.com", False, True)])
+        logged = out.getvalue()
+        self.assertIn("[gmail-renew] casey@example.com: ok", logged)
+        self.assertIn("[gmail-renew] jordan@example.com: failed", logged)
+        self.assertIn("reason=google_sign_in_required", logged)
+        self.assertIn("url=https://accounts.google.com/v3/signin/identifier", logged)
 
 
 class ApiTests(unittest.TestCase):
