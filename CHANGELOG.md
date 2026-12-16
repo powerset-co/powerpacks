@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.77.1](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.77.0...powerpacks-v3.77.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **sync-cloud:** raise timeout to 3h and double batch size to 100 with 413 halving ([#1321](https://github.com/powerset-co/powerpacks/issues/1321)) ([875c9fd](https://github.com/powerset-co/powerpacks/commit/875c9fd46f7b350b596fc58e0faa2d0936284fbe))
+
 ## [3.77.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.76.4...powerpacks-v3.77.0) (2026-12-16)
 
 
