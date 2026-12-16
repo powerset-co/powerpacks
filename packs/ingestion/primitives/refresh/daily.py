@@ -99,7 +99,7 @@ IMESSAGE_CONTACTS = Path(".powerpacks/messages/imessage.contacts.csv")
 MAX_RUNS = 60
 TICK_SECONDS = 60
 CLOUD_SYNC = "packs/indexing/primitives/sync_cloud/sync_cloud.py"
-CLOUD_SYNC_TIMEOUT_SECONDS = 30 * 60
+CLOUD_SYNC_TIMEOUT_SECONDS = 3 * 60 * 60
 LOGBOOK_REFRESH = "packs.ingestion.primitives.logbook.logbook_refresh"
 LOGBOOK_TIMEOUT_SECONDS = 30 * 60
 # A missed run waits for the next one instead when that is this close.

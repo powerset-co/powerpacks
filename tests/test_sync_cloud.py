@@ -278,6 +278,31 @@ class SyncCloudTest(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError):
                 sync_cloud.call_with_retry(bad, "/x", b"", lambda _: None)
 
+    def test_http_413_halves_batch_and_preserves_removals(self):
+        import urllib.error
+        from packs.ingestion.primitives.refresh import daily
+
+        self.assertEqual(sync_cloud.BATCH_PEOPLE, 100)
+        self.assertGreaterEqual(daily.CLOUD_SYNC_TIMEOUT_SECONDS, 3 * 60 * 60)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cloud = FakeCloud()
+            orig_call = cloud.__call__
+            rejected = []
+
+            def api(path, data):
+                if path == "/v2/network-sync/apply":
+                    body = json.loads(gzip.decompress(data))
+                    if len(body["people"]) > 1:
+                        rejected.append(len(body["people"]))
+                        raise urllib.error.HTTPError(path, 413, "too large", {}, None)
+                return orig_call(path, data)
+
+            result = sync_cloud.sync(build_root(Path(tmp)), api, log=lambda _: None)
+            self.assertEqual(rejected, [2])
+            self.assertEqual([len(b["people"]) for b in cloud.applied], [1, 1])
+            self.assertEqual(result["batches"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
