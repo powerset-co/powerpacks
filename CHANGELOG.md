@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.77.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.76.4...powerpacks-v3.77.0) (2026-12-16)
+
+
+### Features
+
+* **gmail:** the person's own Codex and Claude Code get the msgvault MCP server ([#1261](https://github.com/powerset-co/powerpacks/issues/1261)) ([7affe91](https://github.com/powerset-co/powerpacks/commit/7affe914ab004f9aad21e64c4cae59e493d71c4b))
+* relay_ask lets cloud sessions ask a teammate's install through the relay key ([#1272](https://github.com/powerset-co/powerpacks/issues/1272)) ([25e71f0](https://github.com/powerset-co/powerpacks/commit/25e71f08701ca58445f06ce831c814ba8a6cd923))
+
+
+### Bug Fixes
+
+* **indexing:** retry all 5xx (including Cloudflare 520) and preserve Modal caches on pipeline failure ([#1319](https://github.com/powerset-co/powerpacks/issues/1319)) ([b63afa0](https://github.com/powerset-co/powerpacks/commit/b63afa02becf5bc545a63d6aac2ccc44d7b0c2f9))
+* **linkedin:** LinkedIn's own Connections.csv export is read past its Notes lines everywhere ([#1269](https://github.com/powerset-co/powerpacks/issues/1269)) ([1f48803](https://github.com/powerset-co/powerpacks/commit/1f488031749e77053bd1b832e1071045ce831e06))
+
 ## [3.76.4](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.76.3...powerpacks-v3.76.4) (2026-12-15)
 
 
