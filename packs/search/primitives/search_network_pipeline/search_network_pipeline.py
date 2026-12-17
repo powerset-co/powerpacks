@@ -60,6 +60,7 @@ from packs.search.primitives.llm_rerank_candidates import capability_contract  #
 from packs.search.primitives.deep_search.results_web.model import record_quick_search  # noqa: E402
 from packs.search.primitives.search_feedback.search_feedback import log_edit  # noqa: E402
 from packs.search.primitives.search_network_pipeline.refine import rerank  # noqa: E402
+from packs.search.primitives.shared.hard_traits import soft_traits, with_hard_traits  # noqa: E402
 DEFAULT_FILTER_BATCH_SIZE = int(os.environ.get("POWERPACKS_LLM_FILTER_BATCH_SIZE", "2"))
 DEFAULT_FILTER_CONCURRENCY = int(os.environ.get("POWERPACKS_LLM_FILTER_CONCURRENCY", os.environ.get("SEARCH_V2_LLM_FILTER_MAX_CONCURRENT", "1000")))
 DEFAULT_RERANK_CONCURRENCY = int(os.environ.get("LLM_RERANK_CONCURRENCY", os.environ.get("SEARCH_V2_RERANK_MAX_CONCURRENT", "400")))
@@ -457,6 +458,11 @@ def pinned_bands_from_args(args) -> list[str]:
 def is_present(value: Any) -> bool:
     return value not in (None, "", [], {})
 
+def needs_judge(args, payload: dict[str, Any]) -> bool:
+    """False when every trait is hard: the filters decided them all, so no LLM scores anyone."""
+    traits = payload.get("traits") or []
+    return bool(getattr(args, "jd_file", None)) or not traits or bool(soft_traits(traits))
+
 def payload_filters(payload: dict[str, Any]) -> dict[str, Any]:
     filters = payload.get("role_search_filters")
     return dict(filters) if isinstance(filters, dict) else {}
@@ -468,7 +474,7 @@ def pin_payload_set_id(payload: dict[str, Any], set_id: str) -> dict[str, Any]:
     filters = payload_filters(out)
     filters["set_id"] = set_id
     out["role_search_filters"] = filters
-    return out
+    return with_hard_traits(out)
 
 # The card's edits, one JSON file: {"filters": {key: value | null}, "traits": [{value, temporal, meaning}]}.
 # The pipeline applies them and logs each one in the run folder's user-edits.jsonl; the agent never edits the payload.
@@ -503,7 +509,7 @@ def apply_card_edits(payload: dict[str, Any], edits: dict[str, Any], run_dir: Pa
                  before=json.dumps(out.get("traits")), after=json.dumps(edits["traits"]))
         out["traits"] = edits["traits"]
     out["role_search_filters"] = filters
-    return out
+    return with_hard_traits(out)
 
 def apply_prepare_edits(args, payload: dict[str, Any], payload_json: Path, out_dir: Path) -> dict[str, Any]:
     """A prepare over a run dir that already holds a payload is a query change: log it. The card's
@@ -618,7 +624,7 @@ def _with_local_title_clustering_status(payload: dict[str, Any], status: dict[st
     filters = payload_filters(out)
     filters["local_title_clustering_status"] = status
     out["role_search_filters"] = filters
-    return out
+    return with_hard_traits(out)
 
 def _title_pick_skip_reason(filters: dict[str, Any]) -> str | None:
     founder = "founder" in (filters.get("role_ids") or [])
@@ -1027,7 +1033,9 @@ def run_pipeline(args) -> dict[str, Any]:
         return _run_person_lookup(args, lp, l, state, payload)
     judge_changed = _capability_judge_changed(args, state)
     # The API filters, ranks and stores a set search; only a job-description run is screened here.
-    api_ranks = not args.jd_file and not args.search_only
+    # A search whose traits are all hard has nothing to judge: its filters already decided.
+    judged = needs_judge(args, payload)
+    api_ranks = not args.jd_file and not args.search_only and judged
     steps=[
         ("execute_role_search",[sys.executable,str(ROOT/"packs/search/primitives/cloud_search/cloud_search.py"),"--state",str(state),"--env-file",args.env_file,"--write-state","--limit",str(args.limit),
                                 *(["--set-id",args.set_id] if getattr(args,"set_id",None) else []), *(["--rerank"] if api_ranks else [])]),
@@ -1049,7 +1057,7 @@ def run_pipeline(args) -> dict[str, Any]:
             _export_first(args, lp, l, state)
         run_step("download_results",[*steps[0][1],"--rerank-rest"])
         run_step("hydrate_results",steps[1][1])
-    if not args.search_only and not api_ranks:
+    if not args.search_only and not api_ranks and judged:
         payload = _llm_approval_payload(args, state)
         aid=approval_id("llm",payload)
         if not is_approved(l,aid) and not args.confirm_llm and not args.execute_approved:
@@ -1163,7 +1171,7 @@ def run_pipeline_local(args) -> dict[str, Any]:
     # task state and call OpenAI only (the data path stays fully local). Skip
     # them when retrieval came back empty or when the caller asked search-only.
     hydrated_count=int((l.get("steps",{}).get("hydrate_people",{}) or {}).get("summary",{}).get("hydrated") or 0)
-    if not args.search_only and hydrated_count > 0:
+    if not args.search_only and hydrated_count > 0 and needs_judge(args, payload):
         eval_args=evaluation_child_args(args)
         filter_prompt_args=(["--system-file",args.filter_system_file]
                             if getattr(args,"filter_system_file",None) else [])
@@ -1344,7 +1352,7 @@ def cmd_prepare(args):
             payload=_apply_title_clusters(payload,[group for group in clusters if group["titles"]],
                                           adjacent_clusters=[group for group in adjacent_clusters if group["titles"]],
                                           model=args.expand_model, reasoning_effort=args.expand_reasoning_effort)
-        payload=apply_prepare_edits(args,payload,payload_json,out_dir)
+        payload=with_hard_traits(apply_prepare_edits(args,payload,payload_json,out_dir))
         write_json(expand_json,expand); write_json(payload_json,payload)
         extra=f"--query {shlex.quote(args.query)} --payload-json {shlex.quote(str(payload_json))} --execute-approved"
         if set_id: extra += f" --set-id {shlex.quote(set_id)}"
@@ -1391,7 +1399,7 @@ def cmd_prepare_local(args):
             load_env_file(ROOT / args.env_file)
             payload=_apply_title_clusters(payload, clusters, adjacent_clusters=adjacent_clusters,
                                           model=args.expand_model, reasoning_effort=args.expand_reasoning_effort)
-        payload=apply_prepare_edits(args,payload,payload_json,out_dir)
+        payload=with_hard_traits(apply_prepare_edits(args,payload,payload_json,out_dir))
         write_json(expand_json,expand); write_json(payload_json,payload)
         extra=(
             f"--backend local --db {shlex.quote(str(db_path))} "

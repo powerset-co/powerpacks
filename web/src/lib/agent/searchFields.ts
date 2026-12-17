@@ -274,16 +274,6 @@ export function previewTitle(field: Field): string {
   return field.label.replace(/\b[a-z]/g, (letter) => letter.toUpperCase())
 }
 
-/** The rows the preview shows for a saved search: the lead three first, then the rest in order. */
-export function previewFields(values: Values): Field[] {
-  const isLead = (field: Field) => "key" in field.control && LEAD_KEYS.includes(field.control.key)
-  const filled = filledFields(values, values).filter(previewShows)
-  const lead = LEAD_KEYS.flatMap((key) =>
-    filled.filter((field) => "key" in field.control && field.control.key === key),
-  )
-  return [...lead, ...filled.filter((field) => !isLead(field))]
-}
-
 /** A min and a max as one line; an unset bound reads "any". */
 export function range(low: string, high: string): string {
   return `${low === "" ? "any" : low} – ${high === "" ? "any" : high}`
@@ -295,4 +285,88 @@ export function pairText(key: string, low: string, high: string): string {
     return low && high ? `${low}–${high} years` : low ? `${low}+ years` : `≤ ${high} years`
   if (key === "age_min") return low && high ? `${low}–${high} years old` : low ? `${low}+` : `≤ ${high}`
   return range(low, high)
+}
+
+/** The only filters the preview shows as rows; every other filter shows as a hard trait. */
+export const FILTER_ROWS = [SENIORITY, KEYWORDS]
+
+/** A field's value in one line, as a derived hard trait reads it. */
+export function fieldText(field: Field, values: Values): string {
+  const control = field.control
+  switch (control.kind) {
+    case "chips":
+      return names(values.get(control.key)).join(", ")
+    case "kinds":
+      return Object.keys(control.keys)
+        .flatMap((key) => names(values.get(key)))
+        .join(", ")
+    case "text":
+      return scalar(values.get(control.key))
+    case "toggle":
+      return values.get(control.key) === true ? "yes" : "no"
+    case "select-pair":
+      return range(scalar(values.get(control.keys[0])), scalar(values.get(control.keys[1])))
+    case "pair": {
+      const shown = (key: string) => {
+        const value = values.get(key)
+        return control.scale && typeof value === "number" ? String(value / control.scale) : scalar(value)
+      }
+      return pairText(control.keys[0], shown(control.keys[0]), shown(control.keys[1]))
+    }
+  }
+}
+
+/** A filter as the card shows it: a hard trait's text and the filter keys it stands for. */
+export interface FilterTrait {
+  value: string
+  keys: string[]
+}
+
+/**
+ * The filters as hard traits, in order: each hard trait the search was prepared with, in its own
+ * words while its filters are as prepared (re-read from the values once edited), then any other
+ * filter set (by Edit Filters, or on a search saved before hard traits) as "Label: values". The
+ * filter rows (Seniority, Role Keywords), the role query and the hidden keys make none.
+ */
+export function filterTraits(
+  traits: readonly { value: string; hard?: boolean; keys?: string[] }[],
+  values: Values,
+  prepared: Values,
+): FilterTrait[] {
+  const filled = (key: string) => {
+    const value = values.get(key)
+    return value !== null && value !== undefined && !(Array.isArray(value) && value.length === 0)
+  }
+  const derived = (field: Field): FilterTrait => ({
+    value: `${previewTitle(field)}: ${fieldText(field, values)}`,
+    keys: fieldKeys(field),
+  })
+  const out: FilterTrait[] = []
+  const covered = new Set<string>()
+  for (const trait of traits) {
+    if (!trait.hard) continue
+    const keys = trait.keys ?? []
+    keys.forEach((key) => covered.add(key))
+    if (!keys.some(filled)) continue
+    const same = keys.every(
+      (key) => JSON.stringify(values.get(key) ?? null) === JSON.stringify(prepared.get(key) ?? null),
+    )
+    if (same) out.push({ value: trait.value, keys })
+    else
+      out.push(
+        ...FIELDS.filter(
+          (field) => fieldKeys(field).some((key) => keys.includes(key)) && fieldHasValue(field, values),
+        ).map(derived),
+      )
+  }
+  const shown = (field: Field) =>
+    previewShows(field) &&
+    !(field.control.kind === "chips" && field.control.readonly) &&
+    !fieldKeys(field).some((key) => key === ROLE_QUERY || FILTER_ROWS.includes(key) || covered.has(key))
+  out.push(
+    ...filledFields(values, values)
+      .filter((field) => shown(field) && fieldHasValue(field, values))
+      .map(derived),
+  )
+  return out
 }
