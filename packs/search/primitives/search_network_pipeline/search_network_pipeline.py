@@ -358,11 +358,15 @@ def compact_preview(payload: dict[str, Any], payload_json: Path, quality_issues:
     }
 
 def prepare_output_dir(query: str, explicit: str|None) -> Path:
+    rid = hashlib.sha1(f"{query}:{time.time_ns()}:{os.urandom(4).hex()}".encode()).hexdigest()[:8]
     if explicit:
-        p=Path(explicit); return p if p.is_absolute() else ROOT/p
-    slug=re.sub(r"[^a-z0-9]+","-",query.lower()).strip("-")[:60] or "query"
-    rid=hashlib.sha1(f"{query}:{time.time()}".encode()).hexdigest()[:10]
-    return ROOT/".powerpacks/search"/f"{rid}-{slug}"
+        p = Path(explicit)
+        resolved = p if p.is_absolute() else ROOT / p
+        if (resolved / "pipeline.ledger.json").exists():
+            return resolved.parent / f"{resolved.name}-{rid}"
+        return resolved
+    slug = re.sub(r"[^a-z0-9]+", "-", query.lower()).strip("-")[:60] or "query"
+    return ROOT / ".powerpacks/search" / f"{rid}-{slug}"
 
 def block(lp: Path, l: dict[str, Any], args, kind: str, step: str, payload: dict[str, Any], msg: str):
     aid=approval_id(kind,payload)
