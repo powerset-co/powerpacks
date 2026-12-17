@@ -32,6 +32,8 @@ REPO = Path("/repo")
 sys.path.insert(0, str(REPO))
 
 from packs.indexing.modal.sandbox_common import (  # noqa: E402
+    APP_COMMIT_BARRIER_ENV,
+    READY_STATUS_NAME,
     copy_atomic_with_digest,
     now_iso,
     sync_volume,
@@ -164,17 +166,18 @@ def main() -> int:
     sync_volume(people_out.parent)
     sync_volume(run_vol)
     print(f"[run-linkedin] people={people_count} stats={json.dumps(stats)}", flush=True)
-    write_status(
-        run_vol,
-        status | {
-            "status": "completed",
-            "phase": "done",
-            "code": "done",
-            "stats": stats,
-            "artifacts": {"people.csv": people_artifact},
-            "finished_at": now_iso(),
-        },
-    )
+    completed_payload = status | {
+        "status": "completed",
+        "phase": "done",
+        "code": "done",
+        "stats": stats,
+        "artifacts": {"people.csv": people_artifact},
+        "finished_at": now_iso(),
+    }
+    if os.environ.get(APP_COMMIT_BARRIER_ENV) == "1":
+        write_status(run_vol, completed_payload, filename=READY_STATUS_NAME)
+    else:
+        write_status(run_vol, completed_payload)
     return 0
 
 

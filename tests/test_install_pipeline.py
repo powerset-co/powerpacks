@@ -558,6 +558,33 @@ class InstallPipelineTests(unittest.TestCase):
         self.assertTrue(self.indexed())
         self.assertFalse(self.did("index-interactions"))
 
+    def test_reused_index_failing_validation_self_heals_in_same_run(self):
+        self.assertEqual(self.run_pipeline()["status"], "completed")
+        self.calls.clear()
+        self.paid_commands.clear()
+        statuses = iter(["fail", "ok"])
+
+        def validate_side_effect(*_args, **_kwargs):
+            status = next(statuses)
+            return {"status": status, "total_people": 1, "summary": f"status={status}"}
+
+        with patch.object(pipeline, "validate_search_index", side_effect=validate_side_effect):
+            result = self.run_pipeline()
+        self.assertEqual((result["step"], result["status"]), ("ready", "completed"))
+        self.assertTrue(self.did("index-interactions"))
+        self.assertTrue(self.indexed())
+        self.assertEqual(self.paid_commands, ["index"])
+
+    def test_corrupt_duckdb_during_write_interactions_self_heals_in_same_run(self):
+        self.assertEqual(self.run_pipeline()["status"], "completed")
+        self.calls.clear()
+        self.paid_commands.clear()
+        with patch.object(pipeline, "write_interactions", side_effect=duckdb.IOException("corrupt db")):
+            result = self.run_pipeline()
+        self.assertEqual((result["step"], result["status"]), ("ready", "completed"))
+        self.assertTrue(self.indexed())
+        self.assertEqual(self.paid_commands, ["index"])
+
     def test_local_validation_preserves_verified_hosted_network_count(self):
         self.status.write('step.waiting', step=InstallStep.DEEP_CONTEXT, pid=0, retry_command=self.retry, network_name="Personal Network", person_count=328)
         result = self.run_pipeline()

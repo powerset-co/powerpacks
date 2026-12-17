@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import http.client
 import json
 import os
 import shutil
@@ -16,6 +17,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -25,15 +27,36 @@ from packs.powerset.primitives.pull_runtime_keys.pull_runtime_keys import DEFAUL
 PREFIX = "/v2/powerpacks/modal"
 
 
+TRANSIENT_HTTP_CODES: frozenset[int] = frozenset({408, 429, 500, 502, 503, 504})
+DEFAULT_API_RETRY_BACKOFF: tuple[float, ...] = (2.0, 5.0, 15.0)
+DEFAULT_STALE_RETRY_BACKOFF: tuple[float, ...] = (5.0, 15.0, 30.0)
+
+
 class RunError(RuntimeError):
     """The API refused or could not answer; the message is what it said."""
+
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+    @property
+    def transient(self) -> bool:
+        return self.status_code in TRANSIENT_HTTP_CODES
 
 
 class StaleArtifactError(RunError):
     """A downloaded run artifact did not match the run's published digest or manifest."""
 
 
-DEFAULT_STALE_RETRY_BACKOFF: tuple[float, ...] = (5.0, 15.0, 30.0)
+def is_transient_error(exc: BaseException) -> bool:
+    """Whether `exc` is a retryable transport, server 5xx/429, truncated stream, or stale-volume error."""
+    if isinstance(exc, StaleArtifactError):
+        return True
+    if isinstance(exc, RunError):
+        return exc.transient
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in TRANSIENT_HTTP_CODES
+    return isinstance(exc, (OSError, http.client.HTTPException, EOFError, zlib.error))
 
 
 def _base() -> str:
@@ -47,33 +70,67 @@ def _token() -> str:
     return str(credentials["access_token"])
 
 
-def _call(method: str, path: str, body: dict | None = None, timeout: int = 60) -> dict:
+def _call(
+    method: str,
+    path: str,
+    body: dict | None = None,
+    timeout: int = 60,
+    *,
+    backoff: tuple[float, ...] = DEFAULT_API_RETRY_BACKOFF,
+) -> dict:
     data = json.dumps(body).encode() if body is not None else None
-    request = urllib.request.Request(_base() + path, data=data, method=method, headers={
-        "Authorization": f"Bearer {_token()}", "Accept": "application/json",
-        **({"Content-Type": "application/json"} if data is not None else {})})
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404 and method == "GET":
-            return {}
-        raise RunError(f"{method} {path}: HTTP {exc.code} {exc.read().decode('utf-8', 'replace')[:300]}") from exc
+    for attempt in range(len(backoff) + 1):
+        request = urllib.request.Request(_base() + path, data=data, method=method, headers={
+            "Authorization": f"Bearer {_token()}", "Accept": "application/json",
+            **({"Content-Type": "application/json"} if data is not None else {})})
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404 and method == "GET":
+                return {}
+            err = RunError(
+                f"{method} {path}: HTTP {exc.code} {exc.read().decode('utf-8', 'replace')[:300]}",
+                status_code=exc.code,
+            )
+            if err.transient and attempt < len(backoff):
+                delay = backoff[attempt]
+                print(f"retrying {method} {path} after HTTP {exc.code}; waiting {delay:g}s", flush=True)
+                time.sleep(delay)
+                continue
+            raise err from exc
+        except (OSError, http.client.HTTPException) as exc:
+            if attempt < len(backoff):
+                delay = backoff[attempt]
+                print(f"retrying {method} {path} after {type(exc).__name__} ({exc}); waiting {delay:g}s", flush=True)
+                time.sleep(delay)
+                continue
+            raise
+    raise AssertionError("unreachable")
 
 
-def upload(path: Path, name: str) -> str:
+def upload(path: Path, name: str, *, backoff: tuple[float, ...] = DEFAULT_API_RETRY_BACKOFF) -> str:
     """Puts one input file where the API can reach it; returns the object name to start a run with."""
     with tempfile.TemporaryFile() as handle:
         with path.open("rb") as source, gzip.GzipFile(fileobj=handle, mode="wb", compresslevel=6, mtime=0) as compressed:
             shutil.copyfileobj(source, compressed, length=1 << 20)
         size = handle.tell()
-        handle.seek(0)
-        session = _call("POST", "/uploads", {"name": name + ".gz"})
-        request = urllib.request.Request(session["upload_url"], data=handle, method="PUT", headers={
-            "Content-Type": "application/octet-stream", "Content-Length": str(size)})
-        with urllib.request.urlopen(request, timeout=3600):
-            pass
-    return str(session["object"])
+        for attempt in range(len(backoff) + 1):
+            handle.seek(0)
+            session = _call("POST", "/uploads", {"name": name + ".gz"}, backoff=backoff)
+            request = urllib.request.Request(session["upload_url"], data=handle, method="PUT", headers={
+                "Content-Type": "application/octet-stream", "Content-Length": str(size)})
+            try:
+                with urllib.request.urlopen(request, timeout=3600):
+                    return str(session["object"])
+            except Exception as exc:  # noqa: BLE001 - retry transient GCS upload transport/5xx errors
+                if is_transient_error(exc) and attempt < len(backoff):
+                    delay = backoff[attempt]
+                    print(f"retrying upload {name} after {type(exc).__name__} ({exc}); waiting {delay:g}s", flush=True)
+                    time.sleep(delay)
+                    continue
+                raise
+    raise AssertionError("unreachable")
 
 
 def start(kind: str, object_name: str, **params: object) -> str:
@@ -83,7 +140,8 @@ def start(kind: str, object_name: str, **params: object) -> str:
 
 def status(label: str) -> dict | None:
     """The run's status.json, or None before the run has written one."""
-    return _call("GET", f"/runs/{label}") or None
+    # Single attempt here: callers (`watch_run`, `linkedin_setup.watch`) own the poll/backoff loop.
+    return _call("GET", f"/runs/{label}", backoff=()) or None
 
 
 def download(
@@ -109,7 +167,7 @@ def download(
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return -1
-        raise RunError(f"GET {label}/files/{name}: HTTP {exc.code}") from exc
+        raise RunError(f"GET {label}/files/{name}: HTTP {exc.code}", status_code=exc.code) from exc
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")
     written = 0
@@ -213,10 +271,11 @@ def download_with_retry(
     for attempt in range(len(backoff) + 1):
         try:
             return download(label, name, target, **kwargs)
-        except StaleArtifactError as exc:
-            if attempt >= len(backoff):
+        except Exception as exc:  # noqa: BLE001 - retry stale volume reads and transient transfer errors
+            if not is_transient_error(exc) or attempt >= len(backoff):
                 raise
             delay = backoff[attempt]
-            print(f"retrying {label}/{name} after stale volume read ({exc}); waiting {delay:g}s", flush=True)
+            reason = "stale volume read" if isinstance(exc, StaleArtifactError) else type(exc).__name__
+            print(f"retrying {label}/{name} after {reason} ({exc}); waiting {delay:g}s", flush=True)
             time.sleep(delay)
     raise AssertionError("unreachable")

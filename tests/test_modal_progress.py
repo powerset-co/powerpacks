@@ -111,6 +111,70 @@ class ModalProgressTests(unittest.TestCase):
             self.assertEqual(linkedin_modal_pipeline.watch_run(read), terminal)
         self.assertIn("status check failed (The read operation timed out); asking again", output.getvalue())
 
+    def test_watcher_survives_transient_5xx_and_fails_fast_on_403(self):
+        from packs.indexing.modal import api_runs
+
+        terminal = {"status": "completed", "code": "done"}
+        answers = iter([api_runs.RunError("GET /runs/index: HTTP 503", status_code=503), terminal])
+
+        def read():
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with patch.object(linkedin_modal_pipeline.time, "sleep"), patch.object(sys, "stdout", io.StringIO()) as output:
+            self.assertEqual(linkedin_modal_pipeline.watch_run(read), terminal)
+        self.assertIn("HTTP 503", output.getvalue())
+
+        with patch.object(linkedin_modal_pipeline.time, "sleep") as sleep, self.assertRaises(api_runs.RunError):
+            linkedin_modal_pipeline.watch_run(
+                lambda: (_ for _ in ()).throw(api_runs.RunError("GET /runs/index: HTTP 403", status_code=403))
+            )
+        sleep.assert_not_called()
+
+    def test_app_two_phase_commit_barrier_and_commit_retry(self):
+        with patch("modal.App"), patch("modal.Volume.from_name"), patch("modal.Secret.from_name"), \
+             patch.object(linkedin_modal_pipeline, "build_image"), \
+             patch.object(linkedin_modal_pipeline, "powerset_api_secret"):
+            wrapper = runpy.run_path(str(Path(run_indexing.__file__).with_name("app.py")))["_run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            events = []
+            commit_calls = [0]
+
+            def commit():
+                commit_calls[0] += 1
+                if commit_calls[0] == 2:
+                    events.append("commit-error")
+                    raise RuntimeError("transient volume commit RPC error")
+                status_now = json.loads((root / "status.json").read_text())["status"]
+                events.append(f"commit:{status_now}")
+
+            polls = [0]
+
+            def poll():
+                polls[0] += 1
+                if polls[0] == 1:
+                    # Child stages ready status; status.json must remain running until Phase 1 commit succeeds.
+                    write_status(root, {"status": "completed", "code": "done"}, filename="status.json.ready")
+                    return None
+                return 0
+
+            with patch.dict(wrapper.__globals__, {"Path": lambda _path: root}), \
+                 patch.object(wrapper.__globals__["subprocess"], "Popen") as process, \
+                 patch.object(wrapper.__globals__["time"], "sleep"), \
+                 patch.object(wrapper.__globals__["volume"], "commit", side_effect=commit):
+                process.return_value.poll.side_effect = poll
+                process.return_value.returncode = 0
+                wrapper("index", "synthetic", ["index"])
+            self.assertEqual(process.call_args.kwargs["env"]["POWERPACKS_MODAL_APP_COMMIT_BARRIER"], "1")
+            # Initial commit (running), transient error retried and succeeded STILL while status.json=running,
+            # then status.json.ready promoted and committed as completed!
+            self.assertEqual(events[:4], ["commit:running", "commit-error", "commit:running", "commit:completed"])
+            self.assertFalse((root / "status.json.ready").exists())
+            self.assertEqual(json.loads((root / "status.json").read_text())["status"], "completed")
+
     def test_company_fetch_keeps_its_line_until_finished(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

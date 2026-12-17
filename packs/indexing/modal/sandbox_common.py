@@ -69,11 +69,15 @@ def sync_volume(path: Path) -> None:
             pass
 
 
-def write_status(run_vol: Path, payload: dict) -> None:
+APP_COMMIT_BARRIER_ENV = "POWERPACKS_MODAL_APP_COMMIT_BARRIER"
+READY_STATUS_NAME = "status.json.ready"
+
+
+def write_status(run_vol: Path, payload: dict, *, filename: str = "status.json") -> None:
     run_vol.mkdir(parents=True, exist_ok=True)
-    tmp = run_vol / "status.json.tmp"
+    tmp = run_vol / f"{filename}.tmp"
     tmp.write_text(json.dumps(payload | {"updated_at": now_iso()}, indent=2))
-    tmp.replace(run_vol / "status.json")
+    tmp.replace(run_vol / filename)
 
 
 def row_key(row: dict, key_fields: tuple[str, ...]) -> str:

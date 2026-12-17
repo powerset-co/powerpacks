@@ -48,7 +48,13 @@ def main(argv: list[str] | None = None) -> int:
     def watch(label: str, event: str) -> dict:
         previous = None
         while True:
-            payload = api_runs.status(label) or {}
+            try:
+                payload = api_runs.status(label) or {}
+            except Exception as error:  # noqa: BLE001 - survive sleep / transient 5xx while Modal runs
+                if not api_runs.is_transient_error(error):
+                    raise
+                time.sleep(10)
+                continue
             current = tuple(payload.get(key) for key in ("code", "done", "total", "left_seconds"))
             if payload.get("code") and current != previous:
                 # Modal writes a code and numbers; the words are status_prose.py's ("<event>.<code>").

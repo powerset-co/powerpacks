@@ -29,7 +29,10 @@ from pathlib import Path
 REPO = Path("/repo")
 sys.path.insert(0, str(REPO))
 
+from packs.indexing.lib.people import index_fingerprint  # noqa: E402
 from packs.indexing.modal.sandbox_common import (  # noqa: E402
+    APP_COMMIT_BARRIER_ENV,
+    READY_STATUS_NAME,
     copy_atomic_with_digest,
     merge_cache_file,
     now_iso,
@@ -144,7 +147,11 @@ def main() -> int:
     os.environ.setdefault("POWERPACKS_DUCKDB_MEMORY_LIMIT", "12GB")
     os.environ.setdefault("POWERPACKS_DUCKDB_THREADS", str(max(1, args.compute_threads)))
     os.environ.setdefault("POWERPACKS_CACHE_THREADS", "8")
+    people_csv_path = Path(args.people_csv)
+    input_fp = index_fingerprint(people_csv_path) if people_csv_path.is_file() else ""
     status = {"status": "running", "phase": "seed", "started_at": now_iso()}
+    if input_fp:
+        status["input_fingerprint"] = input_fp
     write_status(run_vol, status | {"code": "seed", "left_seconds": seconds_left("estimate")})
 
     (work / "unified/roles").mkdir(parents=True, exist_ok=True)
@@ -277,16 +284,17 @@ def main() -> int:
             shutil.copytree(work / "records", run_vol / "records", dirs_exist_ok=True)
         sync_volume(run_vol)
 
-        write_status(
-            run_vol,
-            status | {
-                "status": "completed",
-                "phase": "done",
-                "code": "done",
-                "artifacts": persisted_artifacts,
-                "finished_at": now_iso(),
-            },
-        )
+        completed_payload = status | {
+            "status": "completed",
+            "phase": "done",
+            "code": "done",
+            "artifacts": persisted_artifacts,
+            "finished_at": now_iso(),
+        }
+        if os.environ.get(APP_COMMIT_BARRIER_ENV) == "1":
+            write_status(run_vol, completed_payload, filename=READY_STATUS_NAME)
+        else:
+            write_status(run_vol, completed_payload)
         print("[run-in-sandbox] completed", flush=True)
         return 0
     finally:

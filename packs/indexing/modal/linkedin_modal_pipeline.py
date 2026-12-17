@@ -50,6 +50,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -307,8 +308,10 @@ def watch_run(read: Callable[[], dict | None], timeout_s: int = 7200) -> dict | 
     while time.monotonic() < deadline:
         try:
             payload = read()
-        except OSError as error:
-            # The laptop slept or lost its network; the run goes on server-side. Keep asking.
+        except Exception as error:  # noqa: BLE001 - transient network/5xx errors must not abort a live run
+            if not api_runs.is_transient_error(error):
+                raise
+            # The laptop slept, lost its network, or hit a transient 5xx; the run goes on server-side. Keep asking.
             print(f"status check failed ({error}); asking again", flush=True)
             time.sleep(30)
             continue
@@ -439,40 +442,34 @@ def people_csv_rows(path: Path) -> int:
         return sum(1 for _ in reader)
 
 
-def cmd_index_people(args: argparse.Namespace) -> int:
-    """Index an already-enriched people.csv on Modal, through the Powerset API (no Modal token here).
+def _is_fresh_running(payload: dict | None, *, max_age_seconds: int = 900) -> bool:
+    """Whether `payload` describes a live Modal run updated recently enough to reattach."""
+    if not isinstance(payload, dict) or payload.get("status") != "running":
+        return False
+    stamp = str(payload.get("updated_at") or "").strip()
+    if not stamp:
+        return False
+    try:
+        updated = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    age = (datetime.now(timezone.utc) - updated.astimezone(timezone.utc)).total_seconds()
+    return age <= max_age_seconds
 
-    Gmail enriches locally (Parallel email+context); this ships the resulting people.csv up and
-    the API runs the SAME indexing entrypoint the LinkedIn pipeline uses, so Modal only does
-    role/company/age classification + duckdb. Downloads local-search.duckdb + manifest.json.
-    """
-    people_path = Path(args.people_csv).expanduser()
-    if not people_path.exists():
-        raise SystemExit(f"missing people.csv: {people_path}")
-    rows = people_csv_rows(people_path)
-    # Enrich already happened locally (Parallel) before this command runs.
-    uploaded = api_runs.upload(people_path, "people.csv")
 
-    label = api_runs.start("index-people", uploaded, max_usd=args.max_usd)
-    payload = watch_run(lambda: api_runs.status(label))
-    if not payload or payload.get("status") != "completed":
-        return 1
-
-    dest = Path(args.dest).expanduser() if args.dest else Path.cwd() / ".powerpacks/search-index"
+def _download_index_artifacts(label: str, payload: dict, dest: Path) -> bool:
+    """Download and verify manifest.json + local-search.duckdb before replacing either on disk."""
     artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
     manifest_target = dest / "manifest.json"
     manifest_staging = dest / ".manifest.json.incoming"
     started = time.time()
     try:
-        # Pull manifest.json first (tiny) into a staging file so local-search.duckdb is verified
-        # against both status.json's artifact digest and manifest.json's table counts before
-        # replacing either file on disk.
         manifest_written = api_runs.download_with_retry(
             label, "manifest.json", manifest_staging, artifact=artifacts.get("manifest.json"),
         )
         if manifest_written < 0:
             print("missing from the run: manifest.json", flush=True)
-            return 1
+            return False
         db_started = time.time()
         db_written = api_runs.download_with_retry(
             label,
@@ -483,7 +480,7 @@ def cmd_index_people(args: argparse.Namespace) -> int:
         )
         if db_written < 0:
             print("missing from the run: local-search.duckdb", flush=True)
-            return 1
+            return False
         print(f"downloaded {label}/local-search.duckdb -> {dest / 'local-search.duckdb'} ({db_written / 1e6:.0f} MB, {db_written / 1e6 / max(time.time() - db_started, 0.001):.0f} MB/s)")
         if manifest_target.exists():
             backup = manifest_target.with_name(manifest_target.name + ".bkup")
@@ -491,14 +488,74 @@ def cmd_index_people(args: argparse.Namespace) -> int:
             print(f"existing {manifest_target.name} renamed to {backup.name}")
         manifest_staging.replace(manifest_target)
         print(f"downloaded {label}/manifest.json -> {manifest_target} ({manifest_written / 1e6:.0f} MB, {manifest_written / 1e6 / max(time.time() - started, 0.001):.0f} MB/s)")
-    except api_runs.StaleArtifactError as exc:
-        print(f"stale index artifact after retries: {exc}", flush=True)
-        return 1
+        return True
+    except Exception as exc:  # noqa: BLE001 - return clean failure on exhausted transport/API retries
+        if not (isinstance(exc, api_runs.RunError) or api_runs.is_transient_error(exc)):
+            raise
+        print(f"index artifact download failed after retries: {exc}", flush=True)
+        return False
     finally:
         manifest_staging.unlink(missing_ok=True)
+
+
+def cmd_index_people(args: argparse.Namespace) -> int:
+    """Index an already-enriched people.csv on Modal, through the Powerset API (no Modal token here).
+
+    Gmail enriches locally (Parallel email+context); this ships the resulting people.csv up and
+    the API runs the SAME indexing entrypoint the LinkedIn pipeline uses, so Modal only does
+    role/company/age classification + duckdb. Downloads local-search.duckdb + manifest.json.
+
+    If Modal already completed (or is actively running) an index for this exact people.csv
+    fingerprint, reuse or reattach to that run instead of paying for a duplicate build.
+    """
+    people_path = Path(args.people_csv).expanduser()
+    if not people_path.exists():
+        raise SystemExit(f"missing people.csv: {people_path}")
+    rows = people_csv_rows(people_path)
+    fingerprint = index_fingerprint(people_path)
+    dest = Path(args.dest).expanduser() if args.dest else Path.cwd() / ".powerpacks/search-index"
+    dest.mkdir(parents=True, exist_ok=True)
+
+    existing: dict | None = None
+    try:
+        existing = api_runs.status("index")
+    except Exception:  # noqa: BLE001 - best-effort resume check; fall through to normal start
+        existing = None
+
+    if isinstance(existing, dict) and existing.get("input_fingerprint") == fingerprint:
+        if existing.get("status") == "completed":
+            print("reusing completed Modal index run for matching people.csv", flush=True)
+            if _download_index_artifacts("index", existing, dest):
+                (dest / "people.sha256").write_text(fingerprint, encoding="utf-8")
+                result = {"people_csv": str(people_path), "contacts": rows,
+                          "duckdb": str(dest / "local-search.duckdb")}
+                print(json.dumps({"status": "completed", **result}))
+                return 0
+            print("reused Modal artifacts unusable; starting a fresh index run", flush=True)
+        elif _is_fresh_running(existing):
+            print("reattaching to in-flight Modal index run for matching people.csv", flush=True)
+            payload = watch_run(lambda: api_runs.status("index"))
+            if payload and payload.get("status") == "completed" and _download_index_artifacts("index", payload, dest):
+                (dest / "people.sha256").write_text(fingerprint, encoding="utf-8")
+                result = {"people_csv": str(people_path), "contacts": rows,
+                          "duckdb": str(dest / "local-search.duckdb")}
+                print(json.dumps({"status": "completed", **result}))
+                return 0
+            return 1
+
+    # Enrich already happened locally (Parallel) before this command runs.
+    uploaded = api_runs.upload(people_path, "people.csv")
+
+    label = api_runs.start("index-people", uploaded, max_usd=args.max_usd)
+    payload = watch_run(lambda: api_runs.status(label))
+    if not payload or payload.get("status") != "completed":
+        return 1
+
+    if not _download_index_artifacts(label, payload, dest):
+        return 1
     # The fingerprint of the people file this index was built from, beside it: setup rebuilds only
     # when the file differs (install/pipeline.py _build_index).
-    (dest / "people.sha256").write_text(index_fingerprint(people_path), encoding="utf-8")
+    (dest / "people.sha256").write_text(fingerprint, encoding="utf-8")
     result = {"people_csv": str(people_path), "contacts": rows,
               "duckdb": str(dest / "local-search.duckdb")}
     print(json.dumps({"status": "completed", **result}))
