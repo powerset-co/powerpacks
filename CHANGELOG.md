@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.78.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.77.1...powerpacks-v3.78.0) (2026-12-17)
+
+
+### Features
+
+* **gmail,chat:** preset inbox mining (4-tab XLSX) and in-chat artifact viewer with native Save As ([#1326](https://github.com/powerset-co/powerpacks/issues/1326)) ([653910f](https://github.com/powerset-co/powerpacks/commit/653910f63d2182a08919fa217e3965fced2869c8))
+
+
+### Bug Fixes
+
+* **gmail:** verify active account chip on OAuth consent and log renew_gmail failures ([#1323](https://github.com/powerset-co/powerpacks/issues/1323)) ([f312a29](https://github.com/powerset-co/powerpacks/commit/f312a292032a03508d29459839b8ff212ba632f1))
+* **indexing:** make Modal indexing, transfers, and validation resilient to failures ([#1325](https://github.com/powerset-co/powerpacks/issues/1325)) ([0d017a4](https://github.com/powerset-co/powerpacks/commit/0d017a4c5f5c595637c9d887f13f3f5f7add9267))
+
 ## [3.77.1](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.77.0...powerpacks-v3.77.1) (2026-12-16)
 
 
