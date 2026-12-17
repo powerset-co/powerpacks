@@ -281,7 +281,12 @@ def persistent_handler(root: Path) -> type[BaseHTTPRequestHandler]:
                     reply = json.loads(body)
                 except json.JSONDecodeError:
                     reply = {"error": body}
-                if isinstance(reply, dict) and "error" not in reply and isinstance(reply.get("detail"), str):
+                if (
+                    parsed.path == "/api/team/leaderboard"
+                    and isinstance(reply, dict)
+                    and "error" not in reply
+                    and isinstance(reply.get("detail"), str)
+                ):
                     reply = {"error": reply["detail"]}
                 self._json(reply, error.code)
             except ValueError as error:
