@@ -18,11 +18,13 @@ export function DataTable({
   head,
   rows,
   cell = (text) => text,
+  maxHeight = MAX_HEIGHT,
   className,
 }: {
   head: readonly string[]
   rows: readonly (readonly string[])[]
   cell?: (text: string) => ReactNode
+  maxHeight?: string
   className?: string
 }) {
   const scroller = useRef<HTMLDivElement>(null)
@@ -63,7 +65,7 @@ export function DataTable({
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
-      <div ref={scroller} className="overflow-auto" style={long ? { maxHeight: MAX_HEIGHT } : undefined}>
+      <div ref={scroller} className="overflow-auto" style={long ? { maxHeight } : undefined}>
         <table className="w-full border-collapse text-xs">
           <thead className="sticky top-0 z-10 bg-card">
             <tr>

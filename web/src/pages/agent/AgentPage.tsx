@@ -16,6 +16,7 @@ import { searchRunKey } from "@/pages/searches/hooks/useSearchRun"
 import { RunColumn } from "@/pages/searches/RunColumn"
 
 import { ApprovalCard } from "./ApprovalCard"
+import { ArtifactPane } from "./ArtifactPane"
 import { CodexGate } from "./CodexGate"
 import { Composer } from "./Composer"
 import { FullAccessTip } from "./FullAccessTip"
@@ -59,7 +60,15 @@ function ChatHeader({ runTitle }: { runTitle: string | null }) {
   )
 }
 
-function Conversation({ runTitle }: { runTitle: string | null }) {
+function Conversation({
+  runTitle,
+  onOpenArtifact,
+  activeArtifactPath,
+}: {
+  runTitle: string | null
+  onOpenArtifact: (path: string) => void
+  activeArtifactPath: string | null
+}) {
   const agent = useAgent()
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
@@ -103,7 +112,12 @@ function Conversation({ runTitle }: { runTitle: string | null }) {
           ) : agent.entries.length === 0 ? (
             <Welcome />
           ) : (
-            <Transcript entries={agent.entries} running={agent.running} />
+            <Transcript
+              entries={agent.entries}
+              running={agent.running}
+              onOpenArtifact={onOpenArtifact}
+              activeArtifactPath={activeArtifactPath}
+            />
           )}
           {tip.shown && agent.approvals.length > 0 && !agent.fullAccess && (
             <FullAccessTip onEnable={() => fullAccess(true)} onDismiss={tip.dismiss} />
@@ -195,9 +209,15 @@ function Workspace() {
       writeStored("local", `search-thread:${runId}`, agent.threadId)
   }, [runId, agent.threadId, listed])
 
-  // Results open beside the chat, splitting the room 2:3 until the divider is dragged; the results
-  // keep 380px at the narrowest window (960px).
-  const showing = runId !== null && listed.has(runId)
+  // Results or an opened artifact share the pane beside the chat, splitting the room 2:3 until the
+  // divider is dragged; the right pane keeps 380px at the narrowest window (960px).
+  const [artifactState, setArtifactState] = useState<{ threadId: string | null; path: string } | null>(null)
+  const openArtifact = artifactState?.threadId === agent.threadId ? artifactState.path : null
+  const setOpenArtifact = (path: string | null) =>
+    setArtifactState(path ? { threadId: agent.threadId, path } : null)
+
+  const hasSearch = runId !== null && listed.has(runId)
+  const showing = openArtifact !== null || hasSearch
   const [share, setShare] = useStoredSize(SPLIT_KEY, DEFAULT_SHARE)
   const room = useRef<HTMLElement>(null)
   const bounded = (next: number) => {
@@ -215,11 +235,14 @@ function Workspace() {
           : "minmax(0, 1fr)",
       }}
     >
-      <Conversation runTitle={runTitle} />
-      {runId && listed.has(runId) && (
-        <div className="searches-main relative border-l border-line" aria-label="Search results">
+      <Conversation runTitle={runTitle} onOpenArtifact={setOpenArtifact} activeArtifactPath={openArtifact} />
+      {showing && (
+        <div
+          className="searches-main relative min-h-0 border-l border-line"
+          aria-label={openArtifact ? "Artifact preview" : "Search results"}
+        >
           <ResizeHandle
-            label="Resize search results"
+            label={openArtifact ? "Resize artifact preview" : "Resize search results"}
             edge="left"
             onDrag={(clientX) => {
               const box = room.current?.getBoundingClientRect()
@@ -228,7 +251,17 @@ function Workspace() {
             onStep={(direction) => setShare(bounded(share + direction * 0.03))}
             onReset={() => setShare(DEFAULT_SHARE)}
           />
-          <RunColumn runId={runId} />
+          {openArtifact ? (
+            <ArtifactPane
+              key={openArtifact}
+              path={openArtifact}
+              onClose={() => setOpenArtifact(null)}
+              onOpenArtifact={setOpenArtifact}
+              onBackToSearch={hasSearch ? () => setOpenArtifact(null) : undefined}
+            />
+          ) : runId ? (
+            <RunColumn runId={runId} />
+          ) : null}
         </div>
       )}
     </main>

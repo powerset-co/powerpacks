@@ -66,7 +66,7 @@ from typing import Any
 
 from packs.powerset.primitives.install.controller import InstallController, permission_app
 from packs.powerset.primitives.install.status import InstallStatus
-from packs.shared.web import account, features, feedback, providers, search_scope
+from packs.shared.web import account, artifacts, features, feedback, providers, search_scope
 from packs.shared.web.app import AppRoutes
 
 PRIMITIVE = "reconcile_review_web"  # the health identity every Powerpacks page has answered with
@@ -366,6 +366,28 @@ def persistent_handler(root: Path) -> type[BaseHTTPRequestHandler]:
                 except Exception as error:
                     logging.getLogger(__name__).exception("Reading set %s failed", set_id)
                     self._json({"error": str(error)}, HTTPStatus.BAD_GATEWAY)
+                return
+            if parsed.path == "/api/artifact/preview":
+                raw_path = urllib.parse.parse_qs(parsed.query).get("path", [""])[0]
+                try:
+                    self._json(artifacts.preview(root, raw_path))
+                except artifacts.ArtifactError as error:
+                    self._json({"error": str(error)}, HTTPStatus(error.status))
+                return
+            if parsed.path == "/api/artifact/download":
+                raw_path = urllib.parse.parse_qs(parsed.query).get("path", [""])[0]
+                try:
+                    body, mime, filename = artifacts.read_bytes(root, raw_path)
+                except artifacts.ArtifactError as error:
+                    self._json({"error": str(error)}, HTTPStatus(error.status))
+                    return
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
                 return
             if parsed.path == "/api/status":
                 stage = "linkedin" if (root / STORE).is_file() else "install"
