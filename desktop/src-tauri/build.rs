@@ -25,6 +25,8 @@ const COMMANDS: &[&str] = &[
     "setup_done",
     "setup_skip",
     "report_crash",
+    "save_artifact",
+    "reveal_artifact",
 ];
 
 fn main() {

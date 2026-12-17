@@ -6,6 +6,7 @@
 //! Links that leave the local page open in the system browser, where Google, ChatGPT and
 //! LinkedIn allow sign-in.
 
+mod artifacts;
 mod boot;
 mod children;
 mod codex;
@@ -300,6 +301,18 @@ fn main_window(app: &AppHandle) -> tauri::Result<()> {
         .on_new_window(move |url, _features| {
             open_outside(&popup_app, &url);
             NewWindowResponse::Deny
+        })
+        .on_download(|_webview, event| {
+            if let tauri::webview::DownloadEvent::Requested { destination, .. } = event {
+                if let Some(downloads_dir) = dirs::download_dir() {
+                    let fname = destination
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "download".into());
+                    *destination = artifacts::unique_download_path(&downloads_dir, &fname);
+                }
+            }
+            true
         });
     #[cfg(target_os = "macos")]
     let builder = builder
@@ -341,6 +354,59 @@ fn quit_on_signal(app: AppHandle) {
         }
         app.exit(0);
     });
+}
+
+/// Save a validated `.powerpacks/` artifact via the native Save dialog (defaults to ~/Downloads).
+#[tauri::command]
+async fn save_artifact(
+    app: AppHandle,
+    boot: State<'_, Arc<Boot>>,
+    path: String,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::{DialogExt, FilePath};
+
+    let root = boot::require_root(&boot)?;
+    let src = artifacts::resolve_artifact(&root, &path)?;
+    let filename = src
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "download".into());
+    let downloads = dirs::download_dir().unwrap_or_else(|| root.clone());
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_directory(downloads)
+        .set_file_name(&filename)
+        .save_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+    let picked = rx
+        .await
+        .map_err(|_| "Save dialog was closed unexpectedly.".to_string())?;
+
+    let Some(FilePath::Path(dest)) = picked else {
+        return Ok(None);
+    };
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        artifacts::copy_artifact(&root, &path, &dest)
+    })
+    .await
+    .map_err(|e| format!("Save failed: {e}"))??;
+    Ok(Some(saved.display().to_string()))
+}
+
+/// Reveal a validated `.powerpacks/` artifact in Finder / Explorer.
+#[tauri::command]
+fn reveal_artifact(
+    app: AppHandle,
+    boot: State<'_, Arc<Boot>>,
+    path: String,
+) -> Result<(), String> {
+    let root = boot::require_root(&boot)?;
+    let src = artifacts::resolve_artifact(&root, &path)?;
+    app.opener()
+        .reveal_item_in_dir(&src)
+        .map_err(|e| format!("Could not reveal file: {e}"))
 }
 
 /// A page threw (the web error boundary): Codex looks into it in the background.
@@ -402,6 +468,8 @@ pub fn run() {
             debug_reset_data,
             setup_done,
             setup_skip,
+            save_artifact,
+            reveal_artifact,
             report_crash,
         ])
         // On a Mac, closing the window keeps Powerpacks running in the Dock (setup, the page server

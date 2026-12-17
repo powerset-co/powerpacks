@@ -98,6 +98,8 @@ DEEP_CONTEXT_IDENTITY = "gpt-6-luna"
 DEEP_CONTEXT_DECISIONS = "gpt-6-luna"   # worth and labels on the Decisions API
 DEEP_CONTEXT_DEDUPE = "gpt-6.1-sol"     # are these two people the same person
 DEEP_CONTEXT_LINKEDIN = "gpt-6.1-sol"   # is this LinkedIn profile this person (sol_identity)
+INBOX_MINE_CLASSIFY = "gpt-6-luna"      # msgvault-mine Stage-2 org/thread classification
+INBOX_MINE_EFFORT = "low"
 
 # ── Imports and scheduled tasks ────────────────────────────────────────────────────────────────
 TWITTER_EXPERTS = "gpt-4o-mini"         # the Twitter import's expert evaluation
