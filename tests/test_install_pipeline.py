@@ -548,6 +548,15 @@ class InstallPipelineTests(unittest.TestCase):
         result = self.run_pipeline()
         self.assertEqual((result["step"], result["status"]), ("validate", "failed"))
         self.assertNotIn("ready", result["steps"])
+        self.assertFalse((self.index / "people.sha256").exists())
+        # Next run with the same people.csv must rebuild on Modal instead of reusing the failed index.
+        self.validation_status = "ok"
+        self.calls.clear()
+        self.paid_commands.clear()
+        result = self.run_pipeline()
+        self.assertEqual((result["step"], result["status"]), ("ready", "completed"))
+        self.assertTrue(self.indexed())
+        self.assertFalse(self.did("index-interactions"))
 
     def test_local_validation_preserves_verified_hosted_network_count(self):
         self.status.write('step.waiting', step=InstallStep.DEEP_CONTEXT, pid=0, retry_command=self.retry, network_name="Personal Network", person_count=328)

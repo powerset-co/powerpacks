@@ -191,6 +191,8 @@ class ModalProgressTests(unittest.TestCase):
                     if duckdb_code == 0:
                         self.assertEqual((run / "local-search.duckdb").read_bytes(), b"search index")
                         self.assertEqual(json.loads((run / "manifest.json").read_text()), {"people": 1})
+                        self.assertEqual(terminal["artifacts"]["local-search.duckdb"]["bytes"], len(b"search index"))
+                        self.assertEqual(terminal["artifacts"]["manifest.json"]["bytes"], len('{"people": 1}'))
                     events.append("merge")
                     return merge_cache_file(src, dest, keys)
 

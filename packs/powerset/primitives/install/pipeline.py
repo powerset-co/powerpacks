@@ -210,8 +210,15 @@ class ProcessingOnboarding:
         else:
             self._run("index-interactions", lambda: write_interactions(duckdb_path, people), "index.preparing")
         self._write("index.done")
-        validation = self._run("validate-search-index", lambda: validate_search_index(
-                               self.index / "local-search.duckdb", people), "validate.checking")
+        def _validate() -> dict:
+            result = validate_search_index(duckdb_path, people)
+            if result.get("status") in {"failed", "not_ready", "fail", "missing"}:
+                # Never keep a fingerprint that claims an invalid index matches `people.csv`:
+                # otherwise the next refresh skips Modal rebuild and fails validation forever.
+                built.unlink(missing_ok=True)
+            return result
+
+        validation = self._run("validate-search-index", _validate, "validate.checking")
         self._write("validate.done", people=validation["total_people"])
         # Search is ready; whatever was deferred is listed with what it needs. The page offers
         # the matches the judges left, counted live by the review queue.

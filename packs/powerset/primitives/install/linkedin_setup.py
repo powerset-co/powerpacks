@@ -62,8 +62,9 @@ def main(argv: list[str] | None = None) -> int:
                 return payload
             time.sleep(3)
 
-    def download(label: str, name: str, dest: Path) -> None:
-        if api_runs.download(label, name, dest) < 0:
+    def download(label: str, name: str, dest: Path, *, payload: dict | None = None) -> None:
+        artifacts = payload.get("artifacts") if isinstance(payload, dict) and isinstance(payload.get("artifacts"), dict) else {}
+        if api_runs.download_with_retry(label, name, dest, artifact=artifacts.get(name)) < 0:
             raise RuntimeError(f"{name} missing from Modal run {label}")
 
     with chdir(root):
@@ -82,8 +83,8 @@ def main(argv: list[str] | None = None) -> int:
             write("index.linkedin")
             uploaded = api_runs.upload(root / CONNECTIONS_CSV, "connections.csv")
             label = api_runs.start("import-linkedin", uploaded, source_user="linkedin")
-            watch(label, "index.linkedin")
-            download(label, "people.csv", data_root / LINKEDIN_CSV)
+            linkedin_payload = watch(label, "index.linkedin")
+            download(label, "people.csv", data_root / LINKEDIN_CSV, payload=linkedin_payload)
 
             write("index.preparing")
             with closing(open_store(store_path(data_root))) as conn:
@@ -93,9 +94,9 @@ def main(argv: list[str] | None = None) -> int:
             write("index.building")
             uploaded = api_runs.upload(people_csv, "people.csv")
             label = api_runs.start("index-people", uploaded, max_usd=float(INDEX_MAX_USD))
-            watch(label, "index.building")
+            index_payload = watch(label, "index.building")
             for name in ("local-search.duckdb", "manifest.json"):
-                download(label, name, index / name)
+                download(label, name, index / name, payload=index_payload)
             write("index.done")
 
             write("validate.checking")

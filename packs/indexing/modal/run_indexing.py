@@ -29,7 +29,13 @@ from pathlib import Path
 REPO = Path("/repo")
 sys.path.insert(0, str(REPO))
 
-from packs.indexing.modal.sandbox_common import merge_cache_file, now_iso, write_status  # noqa: E402
+from packs.indexing.modal.sandbox_common import (  # noqa: E402
+    copy_atomic_with_digest,
+    merge_cache_file,
+    now_iso,
+    sync_volume,
+    write_status,
+)
 from packs.indexing.primitives.build_processing_pipeline.build_processing_pipeline import STEPS  # noqa: E402
 from packs.indexing.primitives.enrich_companies_checkpointed.rapidapi_company import DEFAULT_COMPANY_MAX_RPM  # noqa: E402
 
@@ -257,6 +263,7 @@ def main() -> int:
 
         write_status(run_vol, status | {"phase": "persist", "code": "persist", "left_seconds": seconds_left("persist")})
         keep = ["ledger.json", "manifest.json", "stats", "local-search.duckdb"]
+        persisted_artifacts: dict[str, dict[str, int | str]] = {}
         for name in keep:
             src = work / name
             if not src.exists():
@@ -265,11 +272,21 @@ def main() -> int:
             if src.is_dir():
                 shutil.copytree(src, dest, dirs_exist_ok=True)
             else:
-                shutil.copyfile(src, dest)
+                persisted_artifacts[name] = copy_atomic_with_digest(src, dest)
         if args.persist_artifacts and (work / "records").exists():
             shutil.copytree(work / "records", run_vol / "records", dirs_exist_ok=True)
+        sync_volume(run_vol)
 
-        write_status(run_vol, status | {"status": "completed", "phase": "done", "code": "done", "finished_at": now_iso()})
+        write_status(
+            run_vol,
+            status | {
+                "status": "completed",
+                "phase": "done",
+                "code": "done",
+                "artifacts": persisted_artifacts,
+                "finished_at": now_iso(),
+            },
+        )
         print("[run-in-sandbox] completed", flush=True)
         return 0
     finally:

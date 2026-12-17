@@ -459,14 +459,43 @@ def cmd_index_people(args: argparse.Namespace) -> int:
         return 1
 
     dest = Path(args.dest).expanduser() if args.dest else Path.cwd() / ".powerpacks/search-index"
+    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    manifest_target = dest / "manifest.json"
+    manifest_staging = dest / ".manifest.json.incoming"
     started = time.time()
-    for name in ("local-search.duckdb", "manifest.json"):
-        written = api_runs.download(label, name, dest / name)
-        if written < 0:
-            print(f"missing from the run: {name}", flush=True)
+    try:
+        # Pull manifest.json first (tiny) into a staging file so local-search.duckdb is verified
+        # against both status.json's artifact digest and manifest.json's table counts before
+        # replacing either file on disk.
+        manifest_written = api_runs.download_with_retry(
+            label, "manifest.json", manifest_staging, artifact=artifacts.get("manifest.json"),
+        )
+        if manifest_written < 0:
+            print("missing from the run: manifest.json", flush=True)
             return 1
-        print(f"downloaded {label}/{name} -> {dest / name} ({written / 1e6:.0f} MB, {written / 1e6 / max(time.time() - started, 0.001):.0f} MB/s)")
-        started = time.time()
+        db_started = time.time()
+        db_written = api_runs.download_with_retry(
+            label,
+            "local-search.duckdb",
+            dest / "local-search.duckdb",
+            artifact=artifacts.get("local-search.duckdb"),
+            verify=lambda staged_db: api_runs.verify_duckdb_matches_manifest(staged_db, manifest_staging),
+        )
+        if db_written < 0:
+            print("missing from the run: local-search.duckdb", flush=True)
+            return 1
+        print(f"downloaded {label}/local-search.duckdb -> {dest / 'local-search.duckdb'} ({db_written / 1e6:.0f} MB, {db_written / 1e6 / max(time.time() - db_started, 0.001):.0f} MB/s)")
+        if manifest_target.exists():
+            backup = manifest_target.with_name(manifest_target.name + ".bkup")
+            manifest_target.replace(backup)
+            print(f"existing {manifest_target.name} renamed to {backup.name}")
+        manifest_staging.replace(manifest_target)
+        print(f"downloaded {label}/manifest.json -> {manifest_target} ({manifest_written / 1e6:.0f} MB, {manifest_written / 1e6 / max(time.time() - started, 0.001):.0f} MB/s)")
+    except api_runs.StaleArtifactError as exc:
+        print(f"stale index artifact after retries: {exc}", flush=True)
+        return 1
+    finally:
+        manifest_staging.unlink(missing_ok=True)
     # The fingerprint of the people file this index was built from, beside it: setup rebuilds only
     # when the file differs (install/pipeline.py _build_index).
     (dest / "people.sha256").write_text(index_fingerprint(people_path), encoding="utf-8")
@@ -637,7 +666,12 @@ def cmd_import_linkedin(args: argparse.Namespace) -> int:
 
     # Pull the enriched people.csv to the canonical LinkedIn import path so the fan-in merge can pick it up.
     dest = Path(args.dest).expanduser() if args.dest else LOCAL_POWERPACKS / "network-import/import/linkedin/people.csv"
-    written = api_runs.download(label, "people.csv", dest)
+    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    try:
+        written = api_runs.download_with_retry(label, "people.csv", dest, artifact=artifacts.get("people.csv"))
+    except api_runs.StaleArtifactError as exc:
+        print(json.dumps({"status": "failed", "error": f"stale people.csv after retries: {exc}"}))
+        return 1
     if written < 0:
         print(json.dumps({"status": "failed", "error": "people.csv missing from the run"}))
         return 1
