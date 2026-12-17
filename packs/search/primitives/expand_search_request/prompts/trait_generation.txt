@@ -41,9 +41,10 @@ Determine the query's intent first — this shapes everything.
 
 **Default: prefer to split.** Only bundle when there's explicit intent to combine. Splitting is safer — the user can always narrow results, but bundled traits miss partial matches.
 
-### 1. PERSON ATTRIBUTES — always split
-Age, demographics, social metrics are about the individual. Users often need to relax these.
-→ "<role> under <age> at <company>" → "<role> at <company>" + "Under <age>"
+### 1. PERSON ATTRIBUTES — never a trait
+Age, years of experience, follower and connection counts are exact filters that the other
+extractors set, and the search shows them as traits of their own. Never emit a trait for them.
+→ "<role> under <age> at <company>" → "<role> at <company>" (the age is a filter)
 
 ### 2. EDUCATION — singular school = bundle, plural = split
 One school = precise target, keep degree + school together.

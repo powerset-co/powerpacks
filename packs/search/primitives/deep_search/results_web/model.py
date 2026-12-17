@@ -71,6 +71,8 @@ class TraitScore:
     confidence: float
     reason: str
     meaning: str = ""
+    # A filter the search applied (a hard trait): met by every result, never scored by an LLM.
+    hard: bool = False
 
 
 @dataclass(frozen=True)
@@ -223,6 +225,9 @@ class Trait:
     value: str
     temporal: str
     meaning: str
+    # A filter the search applied, shown as a trait; its keys are the filters it stands for.
+    hard: bool = False
+    keys: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -474,13 +479,15 @@ def _traits(value: Any) -> tuple[TraitScore, ...]:
         return ()
     traits: list[TraitScore] = []
     for name, raw in value.items():
+        hard = False
         if isinstance(raw, dict):
             score = _number(raw.get("score"))
             confidence = _number(raw.get("confidence"))
             reason = _text(raw.get("reason"))
+            hard = raw.get("hard") is True
         else:
             score, confidence, reason = _number(raw), 0.0, ""
-        traits.append(TraitScore(_text(name), score, confidence, reason))
+        traits.append(TraitScore(_text(name), score, confidence, reason, hard=hard))
     return tuple(traits)
 
 
@@ -690,7 +697,8 @@ def _search(root: Path, run_id: str, payload: dict[str, Any],
             candidates=rows,
             filters=dict(raw.get("filters") or {}),
             traits=tuple(Trait(value=_text(trait.get("value")), temporal=_text(trait.get("temporal")),
-                               meaning=_text(trait.get("meaning")))
+                               meaning=_text(trait.get("meaning")), hard=trait.get("hard") is True,
+                               keys=tuple(str(key) for key in trait.get("keys") or []))
                          for trait in raw.get("traits") or []),
         ))
     raw_groups = summary.get("groups") or {}

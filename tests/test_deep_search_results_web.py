@@ -375,7 +375,7 @@ class ResultsWebTest(unittest.TestCase):
         self.assertEqual(pond.query, "technical recruiters in Austin")
         self.assertEqual(pond.filters, filters)
         self.assertEqual(pond.traits, (Trait(value="Technical recruiter", temporal="current", meaning="role"),))
-        self.assertEqual(json.loads(json.dumps(asdict(pond)))["traits"], traits)
+        self.assertEqual(json.loads(json.dumps(asdict(pond)))["traits"], [{**traits[0], "hard": False, "keys": []}])
 
     def test_powerset_ranked_search_lists_its_first_people_and_loads_the_bad_ones_apart(self):
         from packs.search.primitives.deep_search.results_web.model import load_bad

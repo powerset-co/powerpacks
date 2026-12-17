@@ -12,7 +12,14 @@ export function TraitList({ traits }: { traits: readonly TraitScore[] }) {
     <ul className="traits" data-traits>
       {traits.map((trait) => (
         <li key={trait.name}>
-          <Badge variant={TRAIT_VARIANT[scoreBand(trait.score)]}>{Math.round(trait.score * 100)}%</Badge>
+          {trait.hard ? (
+            // A filter the search applied: met by everyone, so a check rather than a score.
+            <Badge variant="ok" aria-label="Met">
+              ✓
+            </Badge>
+          ) : (
+            <Badge variant={TRAIT_VARIANT[scoreBand(trait.score)]}>{Math.round(trait.score * 100)}%</Badge>
+          )}
           <p>
             <b>{trait.name}:</b> {trait.reason || "No evidence reason recorded."}
           </p>

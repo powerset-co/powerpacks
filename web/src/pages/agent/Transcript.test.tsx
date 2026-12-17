@@ -132,7 +132,8 @@ it("shows a prepared search as a card in its command's place, its query, traits 
       .getAllByRole("listitem")
       .map((item) => item.textContent)
   expect(within(card).getByRole("button", { name: "VP of Finance: current" })).toBeTruthy()
-  expect(within(card).getByText("New York Metropolitan Area")).toBeTruthy()
+  // A filter prepared without a hard trait (an older prepare) shows as one read from its value.
+  expect(within(card).getByText("Location: New York Metropolitan Area")).toBeTruthy()
   expect(within(card).getByText("Vice-President")).toBeTruthy()
   expect(within(card).getByText("VP Finance")).toBeTruthy()
   // The traits carry currentness, so the current-only toggle is not offered beside them.

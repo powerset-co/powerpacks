@@ -227,15 +227,23 @@ describe("RunView", () => {
     expect(filters.queryByText("Role ids")).toBeNull()
     expect(filters.queryByText("Technical_recruiter")).toBeNull()
     expect(filters.queryByText(/Role function/i)).toBeNull()
-    expect(filters.getByText("Location")).toBeTruthy()
-    expect(filters.getByText("Austin Metropolitan Area").textContent).toBe("Austin Metropolitan Area · metro")
-    expect(filters.getByText("Experience")).toBeTruthy()
-    expect(filters.getByText("3+ years")).toBeTruthy()
+    // Every other filter is a hard trait: in the words prepare wrote, or (saved without one) read
+    // from its value.
+    expect(filters.getByText("Based in Austin Metropolitan Area").textContent).toBe(
+      "Based in Austin Metropolitan Area",
+    )
+    expect(filters.getByText("Experience: 3+ years").textContent).toBe("Experience: 3+ years")
+    expect(filters.queryByText("Location")).toBeNull()
     // As the cloud app's row: each trait's share with its name and reason, nothing else. The
     // pond's own score (80%) only orders the list; the overall reasoning is the drawer's.
     const jordan = row("p-jordan")
     expect(jordan.queryByText("Leads the current reliability platform.")).toBeNull()
     expect(jordan.getAllByText(/%$/).map((badge) => badge.textContent)).toEqual(["90%"])
+    // A hard trait is met by everyone: a check and its template line, never a score.
+    expect(jordan.getByLabelText("Met").textContent).toBe("✓")
+    expect(jordan.getByText("Based in Austin Metropolitan Area:").parentElement?.textContent).toContain(
+      "Lives in Austin, Texas.",
+    )
     expect(jordan.getByText("Backend depth:").parentElement?.textContent).toContain("Built the API layer.")
     fireEvent.click(main("p-jordan"))
     expect(
@@ -248,6 +256,11 @@ describe("RunView", () => {
     renderRun(null, NOT_STOPPED, ORIGINAL_STEP_RUN)
     const jordan = row("p-jordan")
     expect(jordan.getAllByText(/%$/).map((badge) => badge.textContent)).toEqual(["90%"])
+    // A hard trait is met by everyone: a check and its template line, never a score.
+    expect(jordan.getByLabelText("Met").textContent).toBe("✓")
+    expect(jordan.getByText("Based in Austin Metropolitan Area:").parentElement?.textContent).toContain(
+      "Lives in Austin, Texas.",
+    )
     expect(document.querySelector("[data-person-id='p-jordan'] .result-score")).toBeNull()
     expect(jordan.queryByText("Leads the current reliability platform.")).toBeNull()
     expect(jordan.queryByText("Rerank Insight")).toBeNull()
