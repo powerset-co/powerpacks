@@ -1,11 +1,13 @@
 """Offline unit tests for packs.ingestion.primitives.discover.gmail.msgvault.mine."""
 from __future__ import annotations
 
+import asyncio
 import csv
 import json
 import sqlite3
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 from packs.ingestion.primitives.discover.gmail.msgvault import mine
@@ -272,6 +274,130 @@ class MsgvaultMineTests(unittest.TestCase):
         summary_json = json.dumps(res["summary"])
         for sensitive in ("alice@oakendowment.org", "Alice Endowment", "oakendowment.org", "owner@acme.vc", "Fund II LP diligence"):
             self.assertNotIn(sensitive, summary_json)
+        self.assertGreaterEqual(res["summary"]["candidate_groups_org"], 1)
+        group_keys = {g["group_key"] for g in res["groups"]}
+        self.assertIn("org:oakendowment.org", group_keys)
+
+    def test_classify_checkpoint_strips_hallucinated_ids_and_builds_4tab_xlsx(self) -> None:
+        disc = mine.run_discover(self.db_path, preset_name="lps")
+        out_dir = Path(self.tmp.name) / "run_out"
+        ckpt = out_dir / "classify_checkpoint.jsonl"
+        calls = []
+
+        class FakeCaller:
+            async def call(self, *, system_prompt, user_prompt, schema, schema_name, context):
+                calls.append(context)
+                if context == "org:oakendowment.org":
+                    return {
+                        "keep": True,
+                        "exclude_category": "",
+                        "exclude_reason": "",
+                        "group_name": "Oak Endowment",
+                        "entity_type": "Group",
+                        "quick_summary": "Endowment evaluating Fund II data room.",
+                        "relationship": "Fund outreach / discussion",
+                        "invested": "No",
+                        "funds": "Fund II",
+                        "invested_funds": "",
+                        "decisions": "Deferred to Q3 committee (May 2026)",
+                        "latest_relevant": "2026-05-02",
+                        "context": "Requested Fund II data room after warm intro.",
+                        "next_step": "Follow up in Q3",
+                        # Include one valid msg_id (103) and one hallucinated msg_id (999999)
+                        "evidence_ids": [103, 999999],
+                        "historical_decisions": [
+                            {
+                                "date": "2026-05-02",
+                                "decision_type": "Deferred / revisit later",
+                                "subject_or_fund": "Fund II",
+                                "reason": "Waiting for Q3 IC meeting",
+                                "evidence_id": 103,
+                            }
+                        ],
+                    }
+                return {
+                    "keep": False,
+                    "exclude_category": "Other introducer",
+                    "exclude_reason": "Excluded in test",
+                    "group_name": context,
+                    "entity_type": "Group",
+                    "quick_summary": "",
+                    "relationship": "Excluded",
+                    "invested": "No",
+                    "funds": "",
+                    "invested_funds": "",
+                    "decisions": "",
+                    "latest_relevant": "",
+                    "context": "",
+                    "next_step": "",
+                    "evidence_ids": [],
+                    "historical_decisions": [],
+                }
+
+        classified = asyncio.run(
+            mine._classify_groups_async(
+                db_path=self.db_path,
+                discover_data=disc,
+                preset=mine.PRESETS["lps"],
+                checkpoint_path=ckpt,
+                model="test-model",
+                effort="low",
+                concurrency=4,
+                max_groups=50,
+                min_score=0,
+                owner_only=False,
+                max_msgs_per_group=10,
+                max_chars_per_msg=700,
+                topic_hint="",
+                caller=FakeCaller(),
+            )
+        )
+        self.assertEqual(classified["classification_summary"]["kept_entities"], 1)
+        self.assertEqual(classified["classification_summary"]["historical_decisions_count"], 1)
+        # Hallucinated msg_id 999999 must be stripped!
+        self.assertEqual(classified["entities"][0]["evidence_ids"], [103])
+
+        # Second run uses checkpoint -> 0 new LLM calls!
+        first_call_count = len(calls)
+        classified2 = asyncio.run(
+            mine._classify_groups_async(
+                db_path=self.db_path,
+                discover_data=disc,
+                preset=mine.PRESETS["lps"],
+                checkpoint_path=ckpt,
+                model="test-model",
+                effort="low",
+                concurrency=4,
+                max_groups=50,
+                min_score=0,
+                owner_only=False,
+                max_msgs_per_group=10,
+                max_chars_per_msg=700,
+                topic_hint="",
+                caller=FakeCaller(),
+            )
+        )
+        self.assertEqual(len(calls), first_call_count)
+        self.assertEqual(classified2["classification_summary"]["cached_from_checkpoint"], first_call_count)
+
+        # Build 4-tab .xlsx + CSV + verify
+        meta = mine.run_build(self.db_path, classified, out_dir, slug="oak_lps")
+        xlsx_path = Path(meta["xlsx_path"])
+        self.assertTrue(xlsx_path.exists())
+        self.assertEqual(meta["historical_decisions_rows"], 1)
+        with zipfile.ZipFile(xlsx_path) as zf:
+            names = set(zf.namelist())
+            for sheet in ("xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml", "xl/worksheets/sheet3.xml", "xl/worksheets/sheet4.xml"):
+                self.assertIn(sheet, names)
+            wb_xml = zf.read("xl/workbook.xml").decode("utf-8")
+            self.assertIn("Groups &amp; Individuals", wb_xml)
+            self.assertIn("Historical Decisions", wb_xml)
+            self.assertIn("Audit Footnotes", wb_xml)
+            fn_xml = zf.read("xl/worksheets/sheet4.xml").decode("utf-8")
+            self.assertIn("hyperlinks", fn_xml)
+
+        ver = mine.verify_csv_file(self.db_path, Path(meta["csv_path"]))
+        self.assertTrue(ver["ok"], ver["errors"])
 
 
 if __name__ == "__main__":

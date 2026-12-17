@@ -5,11 +5,13 @@
 # No LLM calls, no network calls, no writes to msgvault.db.
 #
 # Usage:
-#   bin/msgvault-mine presets [--json]
-#   bin/msgvault-mine discover --preset lps [--query ...] [--out .powerpacks/research/lps/discover.json] [--summary-only]
+#   bin/msgvault-mine presets  [--json]
+#   bin/msgvault-mine discover --preset lps [--query ...] [--out .powerpacks/exports/lps/discover.json] [--summary-only]
 #   bin/msgvault-mine threads  --from-discover discover.json --top 40 [--out threads.txt]
-#   bin/msgvault-mine build    --entities entities.json --out-dir .powerpacks/research/lps
-#   bin/msgvault-mine verify   --csv .powerpacks/research/lps/lps_research.csv
+#   bin/msgvault-mine classify --discover discover.json --out entities.json [--dry-run] [--owner-only]
+#   bin/msgvault-mine build    --entities entities.json --out-dir .powerpacks/exports/lps
+#   bin/msgvault-mine verify   --csv .powerpacks/exports/lps/lps_research.csv
+#   bin/msgvault-mine run      --preset lps --out-dir .powerpacks/exports/lps [--dry-run] [--owner-only]
 
 set -euo pipefail
 

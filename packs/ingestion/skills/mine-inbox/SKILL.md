@@ -68,62 +68,39 @@ owner-replied threads first.
 Inspect `discover.json` (`threads` and `contacts`) to see the candidate pool and
 decide whether to add extra `--query` terms before reading threads.
 
-### Stage 2 — Read thread bundles & classify (`threads`)
+### Stage 2 — Classify candidate orgs/individuals (batched LLM or direct thread read)
 
-Dump compact, quote-stripped thread bundles for the top candidate threads (or
-specific `--cids` / `--emails`):
+For medium/large mailboxes (20+ candidate orgs), run the resumable parallel
+classifier — always check `--dry-run` first so the user sees the group count and
+approximate USD cost before calling OpenAI:
 
 ```bash
-bin/msgvault-mine threads \
-  --from-discover .powerpacks/exports/<slug>/discover.json \
-  --top 60 \
-  --out .powerpacks/exports/<slug>/threads.txt
+bin/msgvault-mine classify \
+  --discover .powerpacks/exports/<slug>/discover.json \
+  --out .powerpacks/exports/<slug>/entities.json \
+  --dry-run
 ```
 
-Read the thread bundles carefully and filter out false positives (for example, under
-`lps`: inbound founder pitches, scout/child-fund notifications, escrow/bank wire
-emails, recruiting blasts, and hotel/travel receipts; under `recruiting`: inbound
-recruiters pitching roles to the user).
+Then run classification (checkpointed in `classify_checkpoint.jsonl` so interrupted
+runs resume cleanly without re-paying; pass `--owner-only` for a fast high-signal
+sweep over orgs the user personally emailed or replied to, and `--topic` for fund
+names or custom focus):
 
-Write `.powerpacks/exports/<slug>/entities.json`:
-
-```json
-{
-  "preset": "lps",
-  "slug": "lp_outreach",
-  "entities": [
-    {
-      "group": "Organization or Person Name",
-      "type": "Group",
-      "quick_summary": "1-2 sentence grounded summary",
-      "emails": ["contact@org.com"],
-      "display_people": {"contact@org.com": "Full Name"},
-      "mentioned_people": "",
-      "relationship": "Fund outreach / discussion",
-      "invested": "No",
-      "funds": "Fund I",
-      "invested_funds": "",
-      "decisions": "Deferred to next close (May 2026)",
-      "evidence_ids": [1234, 1235],
-      "latest_relevant": "2026-05-10",
-      "context": "Grounded summary of what happened across the cited emails.",
-      "next_step": "Concrete follow-up action"
-    }
-  ],
-  "excluded": [
-    {
-      "category": "Startup founder pitches",
-      "examples": "Company A, Company B",
-      "reason": "Founders raising seed rounds, not LPs"
-    }
-  ]
-}
+```bash
+bin/msgvault-mine classify \
+  --discover .powerpacks/exports/<slug>/discover.json \
+  --out .powerpacks/exports/<slug>/entities.json \
+  --owner-only \
+  --summary-only
 ```
 
-(Check `bin/msgvault-mine presets --json` for the exact preset-specific fields such
-as `role`, `stage`, `referrer`, `comp_details`, `coinvestors`, `relevance`, `signals`.)
+(Or for a small mailbox / manual deep dive, dump quote-stripped thread bundles with
+`bin/msgvault-mine threads --from-discover ... --top 40` and write `entities.json`
+directly.)
 
-### Stage 3 — Exact stats, CSV, audit report, and verification (`build` + `verify`)
+Or run all 3 stages in one command with `bin/msgvault-mine run --preset <preset> --out-dir .powerpacks/exports/<slug> [--dry-run]`.
+
+### Stage 3 — Exact stats, 4-tab `.xlsx`, CSV, audit report, and verification (`build` + `verify`)
 
 ```bash
 bin/msgvault-mine build \
@@ -140,8 +117,9 @@ archive for every entity's email addresses, enforces
 `Sent + Received + Other shared == Total unique emails`, validates every `msg_id`,
 deduplicates footnotes, and writes:
 
-- `<slug>.csv` — spreadsheet-ready export with clickable Gmail URLs
+- `<slug>.xlsx` — 4-tab Excel workbook (`Groups & Individuals`, `Historical Decisions`, `Scope & interpretation`, `Audit Footnotes`) with frozen headers and clickable Gmail links
+- `<slug>.csv` & `<slug>_decisions.csv` — spreadsheet-ready CSV exports
 - `<slug>_audit.md` — Markdown report with summary table, false-positive audit, and numbered footnotes
 - `<slug>_meta.json` — strictly sanitized counts (zero contact PII)
 
-Report the verified row count, CSV/audit paths, and a Markdown table of up to 25 rows.
+Report the verified row count, `.xlsx`/`.csv`/audit paths, and a Markdown table of up to 25 rows.
