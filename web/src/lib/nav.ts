@@ -10,6 +10,7 @@ export type PageKey =
   | "companies"
   | "accounts"
   | "sets"
+  | "leaderboard"
   | "team"
   | "tasks"
   | "settings"
@@ -31,7 +32,8 @@ const BROWSER_PAGES: readonly Page[] = [
   { key: "accounts", label: "Accounts", href: "/accounts" },
   { key: "sets", label: "Sets", href: "/sets" },
   { key: "tasks", label: "Scheduled tasks", href: "/tasks" },
-  // The Powerset team only (Sidebar hides it otherwise): teammates' agents and support threads.
+  // The Powerset team only (Sidebar hides these otherwise).
+  { key: "leaderboard", label: "Leaderboard", href: "/leaderboard" },
   { key: "team", label: "Team", href: "/team" },
 ]
 

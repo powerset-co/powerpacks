@@ -51,3 +51,45 @@ export async function askAgent(operatorId: string, text: string): Promise<Suppor
   if (!response.ok) throw await failure(response, "Couldn't send that.")
   return (await body<{ messages: SupportMessage[] }>(response)).messages
 }
+
+export type LeaderboardSourceKey = "linkedin" | "gmail" | "whatsapp" | "imessage"
+
+export interface LeaderboardSourceStatus {
+  linked: boolean
+  contacts: number
+}
+
+export interface LeaderboardEntry {
+  rank: number
+  operator_id: string
+  user_id: string
+  name: string
+  email: string
+  is_current_user: boolean
+  sources_linked_count: number
+  total_sources: number
+  total_contacts: number
+  last_synced_at: string | null
+  sources: Record<LeaderboardSourceKey, LeaderboardSourceStatus>
+}
+
+export interface LeaderboardSummary {
+  total_members: number
+  fully_linked_members: number
+  avg_sources_linked: number
+  team_unique_contacts: number
+  source_adoption: Record<LeaderboardSourceKey, number>
+}
+
+export interface LeaderboardPayload {
+  sources: LeaderboardSourceKey[]
+  entries: LeaderboardEntry[]
+  summary: LeaderboardSummary
+  generated_at: string
+}
+
+export async function fetchLeaderboard(signal?: AbortSignal): Promise<LeaderboardPayload> {
+  const response = await fetch(`${URL}/leaderboard`, { cache: "no-store", signal })
+  if (!response.ok) throw await failure(response, "Couldn't load the leaderboard.")
+  return body<LeaderboardPayload>(response)
+}

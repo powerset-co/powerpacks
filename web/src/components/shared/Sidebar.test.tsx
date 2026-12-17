@@ -160,3 +160,25 @@ it("flags Accounts in the sidebar when a connected source needs sign-in, not on 
   )
   expect(screen.getByLabelText("Needs sign-in")).toBeTruthy()
 })
+
+it("shows Leaderboard in the sidebar only for @powerset.co accounts", async () => {
+  auth.fetchAccount.mockResolvedValue({
+    signed_in: true,
+    email: "casey@example.com",
+    name: "Casey Example",
+    picture: null,
+  })
+  mount()
+  await waitFor(() => expect(screen.getByRole("link", { name: "People" })).toBeTruthy())
+  expect(screen.queryByRole("link", { name: "Leaderboard" })).toBeNull()
+
+  cleanup()
+  auth.fetchAccount.mockResolvedValue({
+    signed_in: true,
+    email: "jordan@powerset.co",
+    name: "Jordan Bravo",
+    picture: null,
+  })
+  mount()
+  expect(await screen.findByRole("link", { name: "Leaderboard" })).toBeTruthy()
+})

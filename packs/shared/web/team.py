@@ -27,6 +27,12 @@ def members(root: Path, email: str) -> dict:
     return {"me": {"email": email}, "members": rows}
 
 
+def leaderboard(root: Path) -> dict:
+    """The @powerset.co Powerpacks source-linking leaderboard from the Powerset API."""
+    env_file = root / ".env"
+    return agent_inbox._request(auth.api_base(env_file), "/v2/team/leaderboard", auth.bearer_token(env_file))
+
+
 def thread(root: Path, operator_id: str) -> dict:
     operator_id = str(UUID(operator_id))
     messages = []

@@ -7,6 +7,7 @@ import { routeExternalLinks } from "@/lib/externalLinks"
 import { isDesktop } from "@/lib/desktop"
 import { CodexAccountProvider } from "@/lib/agent/CodexAccountProvider"
 import { HOME, pageAt } from "@/lib/nav"
+import { LeaderboardPage } from "./pages/leaderboard/LeaderboardPage"
 import { TeamPage } from "./pages/team/TeamPage"
 import { AgentPage } from "@/pages/agent/AgentPage"
 import { CompaniesPage } from "@/pages/companies/CompaniesPage"
@@ -91,6 +92,7 @@ export function App() {
               <Route path="run" element={null} />
             </Route>
             <Route path="/sets" element={<SetsPage />} />
+            <Route path="/leaderboard" element={<LeaderboardPage />} />
             <Route path="/accounts" element={<AccountsPage />} />
             <Route path="/team" element={<TeamPage />} />
             <Route path="/tasks" element={<RefreshPage />} />

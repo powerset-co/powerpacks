@@ -23,7 +23,7 @@ import {
   TeamIcon,
 } from "./icons/nav"
 import { BookIcon, HiveIcon } from "./icons/actions"
-import { Building2, CircleUserRound } from "lucide-react"
+import { Building2, CircleUserRound, Trophy } from "lucide-react"
 import { PowersetMark } from "./PowersetMark"
 import { useStoredSize } from "@/hooks/useStoredSize"
 
@@ -40,6 +40,7 @@ const ICONS: Record<PageKey, ComponentType<SVGProps<SVGSVGElement>>> = {
   logbook: BookIcon,
   companies: Building2,
   sets: HiveIcon,
+  leaderboard: Trophy,
   team: TeamIcon,
   tasks: TasksIcon,
   settings: SettingsIcon,
@@ -144,7 +145,11 @@ export function Sidebar() {
         </button>
       </div>
       <ul className="m-0 flex shrink-0 list-none flex-col gap-0.5 p-2">
-        {PAGES.filter((page) => page.key !== "team" || (onTeam && features.team)).map((page) => (
+        {PAGES.filter((page) => {
+          if (page.key === "team") return onTeam && features.team
+          if (page.key === "leaderboard") return onTeam
+          return true
+        }).map((page) => (
           <li key={page.key}>
             <Item page={page} rail={rail} alert={page.key === "accounts" && accountsNeedAttention} />
           </li>
