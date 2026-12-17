@@ -206,6 +206,7 @@ export function ArtifactPane({
   const [mdMode, setMdMode] = useState<"preview" | "raw">("preview")
   const [copied, setCopied] = useState(false)
   const [downloading, setDownloading] = useState(false)
+  const [saved, setSaved] = useState(false)
   const [downloadError, setDownloadError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -241,6 +242,12 @@ export function ArtifactPane({
     setDownloading(true)
     setDownloadError(null)
     void downloadArtifact(data?.path ?? path, name)
+      .then((result) => {
+        if (result.saved) {
+          setSaved(true)
+          setTimeout(() => setSaved(false), 1800)
+        }
+      })
       .catch((error: unknown) => setDownloadError(errorText(error)))
       .finally(() => setDownloading(false))
   }
@@ -333,8 +340,8 @@ export function ArtifactPane({
             disabled={downloading}
             className="h-7 gap-1.5 px-2.5 text-xs"
           >
-            <Download className="size-3.5" />
-            {downloading ? "Saving…" : "Download"}
+            {saved ? <Check className="size-3.5 text-ok" /> : <Download className="size-3.5" />}
+            {downloading ? "Saving…" : saved ? "Saved" : "Download"}
           </Button>
 
           <Button

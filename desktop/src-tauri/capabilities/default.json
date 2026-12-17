@@ -35,6 +35,8 @@
     "allow-permission-begin",
     "allow-permission-end",
     "allow-open-external",
+    "allow-save-artifact",
+    "allow-reveal-artifact",
     "allow-update-check",
     "allow-update-install",
     "allow-update-restart"
