@@ -16,6 +16,7 @@ from unittest import mock
 from packs.search.primitives.cloud_search import cloud_search
 from packs.search.primitives.hydrate_people import hydrate_people
 from packs.search.primitives.persist_search_results import results_io
+from packs.search.primitives.shared.hard_traits import hard_traits, soft_traits
 
 EXPANDED = {
     "company_ids": [{"id": "urn:co:1", "type": "company", "display_value": "Acme"}],
@@ -275,7 +276,10 @@ from packs.search.primitives.search_network_pipeline import search_network_pipel
             self.assertEqual(card["company_names"], ["Acme", "Acme Labs"])
             self.assertEqual(card["investor_names"], ["Example Ventures"])
             self.assertEqual((card["set_id"], card["set_interaction_min"]), ("s1", 2))
-            self.assertEqual(payload["traits"], expansion["traits"])
+            # The expansion's traits, then the filters as hard traits written from them.
+            self.assertEqual(soft_traits(payload["traits"]), expansion["traits"])
+            self.assertEqual([trait for trait in payload["traits"] if isinstance(trait, dict) and trait.get("hard")],
+                             hard_traits(card))
             self.assertFalse(payload["has_domain_intent"])
             self.assertTrue(any("Missing" in note for note in payload["notes"]))
             pick.assert_awaited_once_with(

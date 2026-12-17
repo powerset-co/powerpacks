@@ -187,7 +187,11 @@ class RerankDecision:
 # =============================================================================
 
 def normalize_trait_specs(traits: Sequence[Any]) -> list[dict[str, str]]:
-    """Normalize str, dict, or Trait-like objects into {value, temporal, meaning} dicts."""
+    """Normalize str, dict, or Trait-like objects into {value, temporal, meaning} dicts.
+
+    Hard traits (``hard: True``) represent filters every candidate already passed and are
+    excluded so LLM filters and judges never score them.
+    """
     out: list[dict[str, str]] = []
     for t in traits or ():
         if isinstance(t, str):
@@ -195,6 +199,8 @@ def normalize_trait_specs(traits: Sequence[Any]) -> list[dict[str, str]]:
             if val:
                 out.append({"value": val, "temporal": "all", "meaning": "general"})
         elif isinstance(t, Mapping):
+            if t.get("hard") is True:
+                continue
             val = str(t.get("value") or t.get("trait") or "").strip()
             if val:
                 out.append({
@@ -203,6 +209,8 @@ def normalize_trait_specs(traits: Sequence[Any]) -> list[dict[str, str]]:
                     "meaning": str(t.get("meaning") or t.get("tier") or "general"),
                 })
         else:
+            if getattr(t, "hard", False) is True:
+                continue
             val = str(getattr(t, "value", "") or "").strip()
             if val:
                 out.append({

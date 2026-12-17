@@ -291,6 +291,9 @@ class SearchNetworkMockOpenAITests(unittest.TestCase):
         self.assertTrue(payload_exists)
         self.assertEqual(payload_value["traits"], [
             {"value": "Software engineer", "temporal": "current", "meaning": "role"},
+            # The place filters as a hard trait, written from them; no judge scores it.
+            {"value": "Based in San Francisco Bay Area or San Francisco", "temporal": "current",
+             "meaning": "location", "hard": True, "keys": ["metro_areas", "cities"]},
         ])
         self.assertIs(payload_value["has_domain_intent"], False)
         self.assertIs(payload_value["role_search_filters"]["has_domain_intent"], False)
