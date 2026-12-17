@@ -35,6 +35,7 @@ class CoreLayoutTests(unittest.TestCase):
                 "import-messages",
                 "import-twitter",
                 "logbook",
+                "mine-inbox",
                 "msgvault",
             ],
         )
