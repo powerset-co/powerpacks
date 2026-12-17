@@ -13,16 +13,18 @@ import re
 import zipfile
 from pathlib import Path
 from typing import Any, Sequence
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
 _INVALID_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]")
 _INVALID_SHEET_CHARS_RE = re.compile(r"[:\\/?*\[\]]")
 
 
-def _xml_text(value: Any) -> str:
+def _xml_text(value: Any, max_len: int = 32767) -> str:
     if value is None:
         return ""
     s = _INVALID_XML_CTRL_RE.sub("", str(value))
+    if len(s) > max_len:
+        s = s[: max_len - 1] + "…"
     return escape(s)
 
 
@@ -193,7 +195,7 @@ def write_xlsx(path: Path, sheets: Sequence[tuple[str, Sequence[str], Sequence[S
                 f'<Override PartName="/xl/worksheets/sheet{idx}.xml" '
                 'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
             )
-            workbook_sheets.append(f'<sheet name="{_xml_text(sname)}" sheetId="{idx}" r:id="rId{idx}"/>')
+            workbook_sheets.append(f"<sheet name={quoteattr(sname)} sheetId=\"{idx}\" r:id=\"rId{idx}\"/>")
             workbook_rels.append(
                 f'<Relationship Id="rId{idx}" '
                 f'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
@@ -203,7 +205,7 @@ def write_xlsx(path: Path, sheets: Sequence[tuple[str, Sequence[str], Sequence[S
                 rel_items = "".join(
                     f'<Relationship Id="{rid}" '
                     'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" '
-                    f'Target="{_xml_text(url)}" TargetMode="External"/>'
+                    f'Target={quoteattr(url)} TargetMode="External"/>'
                     for rid, url in rels
                 )
                 rels_xml = (

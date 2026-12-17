@@ -211,10 +211,15 @@ function Workspace() {
 
   // Results or an opened artifact share the pane beside the chat, splitting the room 2:3 until the
   // divider is dragged; the right pane keeps 380px at the narrowest window (960px).
-  const [artifactState, setArtifactState] = useState<{ threadId: string | null; path: string } | null>(null)
-  const openArtifact = artifactState?.threadId === agent.threadId ? artifactState.path : null
+  const [artifactState, setArtifactState] = useState<{
+    threadId: string | null
+    runId: string | null
+    path: string
+  } | null>(null)
+  const openArtifact =
+    artifactState?.threadId === agent.threadId && artifactState.runId === runId ? artifactState.path : null
   const setOpenArtifact = (path: string | null) =>
-    setArtifactState(path ? { threadId: agent.threadId, path } : null)
+    setArtifactState(path ? { threadId: agent.threadId, runId, path } : null)
 
   const hasSearch = runId !== null && listed.has(runId)
   const showing = openArtifact !== null || hasSearch
@@ -238,7 +243,7 @@ function Workspace() {
       <Conversation runTitle={runTitle} onOpenArtifact={setOpenArtifact} activeArtifactPath={openArtifact} />
       {showing && (
         <div
-          className="searches-main relative min-h-0 border-l border-line"
+          className="searches-main relative min-h-0 min-w-0 overflow-hidden border-l border-line"
           aria-label={openArtifact ? "Artifact preview" : "Search results"}
         >
           <ResizeHandle

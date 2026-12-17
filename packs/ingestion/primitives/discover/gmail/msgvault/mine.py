@@ -24,6 +24,7 @@ import argparse
 import asyncio
 import csv
 import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -46,22 +47,18 @@ PERSONAL_DOMAINS: frozenset[str] = frozenset({
     "zoho.com", "comcast.net", "verizon.net", "att.net", "sbcglobal.net",
 })
 
-# Automated / bulk / transactional senders filtered from candidate discovery
+# Automated / bulk / transactional senders filtered from candidate discovery.
+# Matches automated local-parts and pure bulk/ESP domains only — never blocks real employee
+# addresses at tech companies (Stripe, Apple, Amazon, Uber, Airbnb, Figma, GitHub, etc.).
 DEFAULT_AUTO_SENDER_RE = re.compile(
-    r"(no-?reply|noreply|donotreply|do-not-reply|notifications?@|newsletter|"
-    r"mailer-daemon|postmaster|bounces?@|automated|calendar-notification|"
-    r"digest@|marketing@|billing@|receipts?@|invoices?@|support@|hello@|"
-    r"news@|press@|alerts?@|invitations@linkedin|messages-noreply@|dmarc|"
-    r"unsubscribe@|updates@|info@|events@|@substack\.com$|@beehiiv\.com$|"
-    r"@mailchimp\.|@sendgrid\.|@amazonses\.|@docs\.google\.com$|"
-    r"@calendar\.google\.com$|@github\.com$|@linkedin\.com$|@stripe\.com$|"
-    r"@docusign\.|@dropbox\.com$|@calendly\.com$|@zoom\.us$|@slack\.com$|"
-    r"@linear\.app$|@notion\.so$|@figma\.com$|@vercel\.com$|@cloudflare\.com$|"
-    r"@amazon\.com$|@uber\.com$|@airbnb\.com$|@doordash\.com$|@instacart\.com$|"
-    r"@delta\.com$|@united\.com$|@aa\.com$|@southwest\.com$|@netflix\.com$|"
-    r"@spotify\.com$|@apple\.com$|@chase\.com$|@americanexpress\.com$|"
-    r"@fidelity\.com$|@schwab\.com$|@vanguard\.com$|@startengine\.com$|"
-    r"@gust\.com$|@carta\.com$)",
+    r"(^|[.+_-])(no-?reply|noreply|donotreply|do-not-reply|notifications?|newsletter|"
+    r"mailer-daemon|postmaster|bounces?|automated|calendar-notification|"
+    r"digest|marketing|billing|receipts?|invoices?|support|hello|"
+    r"news|press|alerts?|invitations|messages-noreply|dmarc|"
+    r"unsubscribe|updates|info|events)@|"
+    r"(@substack\.com$|@beehiiv\.com$|@mailchimp\.|@sendgrid\.|@amazonses\.|"
+    r"@docs\.google\.com$|@calendar\.google\.com$|@docusign\.|"
+    r"@startengine\.com$|@gust\.com$)",
     re.IGNORECASE,
 )
 
@@ -121,9 +118,9 @@ PRESETS: dict[str, Preset] = {
             ),
         ),
         domain_regex=(
-            r"(cap(ital)?|ventures?|partners?|fund|vc|invest|holdings?|equity|"
-            r"asset|wealth|endow|family|trust|foundation|mgmt|management|advis|"
-            r"pension|sovereign|allocation)\b"
+            r"(cap(ital)?|ventures?|partners?|fund|vc|invest\w*|holdings?|equity|"
+            r"asset|wealth|endow\w*|family|trust|foundation|mgmt|management|advis\w*|"
+            r"pension|sovereign|allocat\w*)"
         ),
         strong_tags=("lp_explicit", "fundraising", "lp_institution"),
         relationship_taxonomy=(
@@ -204,7 +201,7 @@ PRESETS: dict[str, Preset] = {
                 'OR "talent partner" OR "comp expectations" OR "equity package"',
             ),
         ),
-        domain_regex=r"(recruit|talent|search|staffing|headhunt|people|hiring)\b",
+        domain_regex=r"(recruit\w*|talent|search|staffing|headhunt\w*|people|hiring)",
         strong_tags=("candidate_sourcing", "interviews_offers"),
         relationship_taxonomy=(
             "Active candidate",
@@ -278,7 +275,7 @@ PRESETS: dict[str, Preset] = {
                 'OR "Series A" OR "Series B" OR "Series C" OR "Pre-Seed" OR "Seed"',
             ),
         ),
-        domain_regex=r"(recruit|talent|search|staffing|ventures?|capital|partners?|vc)\b",
+        domain_regex=r"(recruit\w*|talent|search|staffing|ventures?|capital|partners?|vc)",
         strong_tags=("inbound_roles", "job_search"),
         relationship_taxonomy=(
             "Interviewed / active process",
@@ -346,7 +343,7 @@ PRESETS: dict[str, Preset] = {
                 'OR "accredited investor" OR AIQ',
             ),
         ),
-        domain_regex=r"(ventures?|capital|vc|angels?|labs?|ai)\b",
+        domain_regex=r"(ventures?|capital|vc|angels?|labs?)",
         strong_tags=("deal_pitches", "angel_docs_updates"),
         relationship_taxonomy=(
             "Portfolio company / invested",
@@ -712,7 +709,7 @@ def run_discover(
                         FROM messages m
                         JOIN messages_fts f ON f.rowid = m.id
                         WHERE messages_fts MATCH ? AND {from_me_expr} = 1 AND {where_date}
-                        ORDER BY m.id DESC
+                        ORDER BY m.sent_at DESC, m.id DESC
                         LIMIT ?
                         """,
                         [fts_q] + date_params + [max_owner_per_query],
@@ -723,7 +720,7 @@ def run_discover(
                         FROM messages m
                         JOIN messages_fts f ON f.rowid = m.id
                         WHERE messages_fts MATCH ? AND {from_me_expr} = 0 AND {where_date}
-                        ORDER BY m.id DESC
+                        ORDER BY m.sent_at DESC, m.id DESC
                         LIMIT ?
                         """,
                         [fts_q] + date_params + [max_per_query],
@@ -763,6 +760,7 @@ def run_discover(
                     domain_matched_pids.append(int(pid))
 
         domain_msg_ids: set[int] = set()
+        domain_participants_capped = len(domain_matched_pids) > 6000
         if domain_matched_pids:
             chunk = 400
             for i in range(0, min(len(domain_matched_pids), 6000), chunk):
@@ -773,7 +771,7 @@ def run_discover(
                     SELECT DISTINCT mr.message_id FROM message_recipients mr
                     JOIN messages m ON m.id = mr.message_id
                     WHERE mr.participant_id IN ({ph}) AND {from_me_expr} = 1 AND {where_date}
-                    ORDER BY mr.message_id DESC LIMIT ?
+                    ORDER BY m.sent_at DESC, mr.message_id DESC LIMIT ?
                     """,
                     sub + date_params + [max_domain_contacts * 10],
                 ):
@@ -782,7 +780,7 @@ def run_discover(
                     f"""
                     SELECT m.id FROM messages m
                     WHERE m.sender_id IN ({ph}) AND {where_date}
-                    ORDER BY m.id DESC LIMIT ?
+                    ORDER BY m.sent_at DESC, m.id DESC LIMIT ?
                     """,
                     sub + date_params + [max_domain_contacts * 6],
                 ):
@@ -950,7 +948,8 @@ def run_discover(
             ):
                 conv_stats[int(cid)] = (int(tot), int(me_cnt or 0), (fdt or "")[:10], (ldt or "")[:10])
 
-        strong_set = set(preset.strong_tags)
+        # Treat explicit user `--query` custom_N tags as strong so `--preset custom` isn't dropped by min_score
+        strong_set = set(preset.strong_tags) | {t for t, _ in queries if t.startswith("custom_")}
         ranked_threads = []
         two_way_threads = 0
         owner_replied_threads = 0
@@ -1110,8 +1109,14 @@ def run_discover(
                 + min(len(g["matched_msg_ids"]) * 2, 20)
                 + (5 if len(g["emails"]) >= 2 else 0)
             )
-            # Keep newest & earliest matched msg_ids (up to 25) for fast Stage-2 evidence packing
+            # Keep newest 20 AND earliest 10 matched msg_ids so multi-year history (initial intro/pass) is preserved
             sorted_mids = [mid for mid, _ in sorted(g["matched_msg_ids"].items(), key=lambda kv: kv[1], reverse=True)]
+            if len(sorted_mids) > 30:
+                newest_mids = sorted_mids[:20]
+                oldest_mids = [m for m in sorted_mids[-10:] if m not in newest_mids]
+                kept_group_mids = newest_mids + oldest_mids
+            else:
+                kept_group_mids = sorted_mids
             ranked_groups.append(
                 {
                     "group_key": g["group_key"],
@@ -1125,7 +1130,7 @@ def run_discover(
                     "thread_count": len(g["cids"]),
                     "emails": sorted(g["emails"].keys()),
                     "display_people": g["emails"],
-                    "matched_msg_ids": sorted_mids[:25],
+                    "matched_msg_ids": kept_group_mids,
                     "cids": sorted([c for c in g["cids"] if isinstance(c, int)])[:20],
                     "tags": sorted(g["tags"]),
                     "first_at": g["first_at"],
@@ -1146,7 +1151,9 @@ def run_discover(
             "archive_date_range": [meta["min_sent_at"], meta["max_sent_at"]],
             "has_fts": meta["has_fts"],
             "query_hits": query_hits,
+            "query_errors": {t: info["error"] for t, info in query_hits.items() if "error" in info},
             "domain_matched_participants": len(domain_matched_pids),
+            "domain_participants_capped": domain_participants_capped,
             "raw_candidate_messages": len(raw_ids),
             "excluded_draft_spam_trash": len(excluded_ids),
             "dedup_candidate_messages": len(dedup_matched),
@@ -1264,7 +1271,9 @@ def run_threads(
 
         target_cids = target_cids[:max_threads]
         body_join = "LEFT JOIN message_bodies mb ON mb.message_id = m.id" if meta["has_bodies"] else ""
-        body_expr = "COALESCE(mb.body_text, m.snippet, '')" if meta["has_bodies"] else "COALESCE(m.snippet, '')"
+        body_expr = (
+            "COALESCE(NULLIF(mb.body_text, ''), m.snippet, '')" if meta["has_bodies"] else "COALESCE(m.snippet, '')"
+        )
         email_col_expr = (
             "COALESCE(NULLIF(p.email_address,''), mr.email_address, '')"
             if "email_address" in mr_cols
@@ -1496,8 +1505,11 @@ def _pack_group_evidence(
     msg_cols = meta["msg_cols"]
     acct_expr = _account_expr(msg_cols)
     from_me_expr = _is_from_me_expr(msg_cols)
+    own_emails: set[str] = meta["own_emails"]
     body_join = "LEFT JOIN message_bodies mb ON mb.message_id = m.id" if meta["has_bodies"] else ""
-    body_expr = "COALESCE(mb.body_text, m.snippet, '')" if meta["has_bodies"] else "COALESCE(m.snippet, '')"
+    body_expr = (
+        "COALESCE(NULLIF(mb.body_text, ''), m.snippet, '')" if meta["has_bodies"] else "COALESCE(m.snippet, '')"
+    )
 
     mids: list[int] = [int(m) for m in group.get("matched_msg_ids", [])]
     # Keep spread: newest (max_msgs - 2) + oldest 2 so we capture both earliest intro and latest decision
@@ -1535,7 +1547,8 @@ def _pack_group_evidence(
     for mid, sent, is_me, acct, subj, sname, semail, body in rows:
         mid_int = int(mid)
         allowed_ids.add(mid_int)
-        direction = "SENT_BY_OWNER" if is_me else "RECEIVED_OR_SHARED"
+        sem_l = (semail or "").strip().lower()
+        direction = "SENT_BY_OWNER" if (bool(is_me) or sem_l in own_emails) else "RECEIVED_OR_SHARED"
         clean_body = strip_quoted_body(body or "", max_chars=max_chars)
         lines.append(
             f"\n[msg_id={mid_int} | {(sent or '')[:10]} | {direction} | acct={acct} | from={sname} <{semail}> | subj={subj}]\n{clean_body}"
@@ -1559,6 +1572,51 @@ def _system_prompt_for_preset(preset: Preset, own_emails: list[str], topic_hint:
         "5. If the evidence shows NO genuine match (e.g. cold spam, vendor, unrelated keyword hit, personal errand), set keep=false, relationship='Excluded', and give a concise exclude_category and exclude_reason.\n"
         "6. Capture explicit passes, deferrals, declines, or commitments in `historical_decisions` with exact dates and `evidence_id`."
     )
+
+
+def _group_cache_key(
+    group: dict[str, Any],
+    *,
+    preset_name: str,
+    model: str,
+    effort: str,
+    topic_hint: str,
+    max_msgs: int,
+    max_chars: int,
+) -> str:
+    raw_sig = json.dumps(
+        {
+            "preset": preset_name,
+            "model": model,
+            "effort": effort,
+            "topic": topic_hint,
+            "max_msgs": max_msgs,
+            "max_chars": max_chars,
+            "mids": sorted(int(m) for m in group.get("matched_msg_ids", [])),
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(raw_sig.encode("utf-8")).hexdigest()[:24]
+
+
+def _load_checkpoint(checkpoint_path: Path, expected_ckey: dict[str, str]) -> dict[str, dict[str, Any]]:
+    """Read checkpoint JSONL line-by-line (never `.splitlines()`, which splits U+2028/U+0085)."""
+    done_by_key: dict[str, dict[str, Any]] = {}
+    if not checkpoint_path.exists():
+        return done_by_key
+    with checkpoint_path.open("r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+                gk = rec.get("group_key")
+                if gk and "result" in rec and rec.get("cache_key") == expected_ckey.get(gk):
+                    done_by_key[gk] = rec
+            except json.JSONDecodeError:
+                continue
+    return done_by_key
 
 
 async def _classify_groups_async(
@@ -1586,27 +1644,28 @@ async def _classify_groups_async(
         if g.get("score", 0) >= min_score and (not owner_only or g.get("owner_engaged"))
     ][:max_groups]
 
-    # Load existing checkpoint entries for resumability
-    done_by_key: dict[str, dict[str, Any]] = {}
-    if checkpoint_path.exists():
-        for line in checkpoint_path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rec = json.loads(line)
-                if "group_key" in rec and "result" in rec:
-                    done_by_key[rec["group_key"]] = rec
-            except json.JSONDecodeError:
-                continue
+    expected_ckey = {
+        g["group_key"]: _group_cache_key(
+            g,
+            preset_name=preset.name,
+            model=model,
+            effort=effort,
+            topic_hint=topic_hint,
+            max_msgs=max_msgs_per_group,
+            max_chars=max_chars_per_msg,
+        )
+        for g in selected
+    }
+    done_by_key = _load_checkpoint(checkpoint_path, expected_ckey)
 
     pending = [g for g in selected if g["group_key"] not in done_by_key]
 
-    # Pre-pack evidence synchronously from read-only SQLite (fast, avoids cross-thread SQLite locking)
+    # Pre-pack evidence synchronously from read-only SQLite (carrying discover's own_emails)
+    own_override = {e.strip().lower() for e in discover_data.get("own_emails", []) if e and e.strip()}
     packs: list[tuple[dict[str, Any], str, set[int]]] = []
     con = connect_ro(db_path)
     try:
-        meta = _load_archive_meta(con)
+        meta = _load_archive_meta(con, own_override=own_override or None)
         for g in pending:
             text, allowed = _pack_group_evidence(
                 con, meta, g, max_msgs=max_msgs_per_group, max_chars=max_chars_per_msg
@@ -1638,22 +1697,28 @@ async def _classify_groups_async(
                         schema_name=f"mine_{preset.name.replace('-', '_')}_entity",
                         context=group["group_key"],
                     )
-                    # Hard-validate evidence_ids against exact msg_ids provided to the model
+                    # Hard-validate evidence_ids strictly against allowed_ids; NEVER fabricate/substitute citations
                     valid_ev = [int(m) for m in raw.get("evidence_ids", []) if int(m) in allowed_ids]
-                    if not valid_ev and allowed_ids:
-                        valid_ev = [next(iter(sorted(allowed_ids, reverse=True)))]
+                    if raw.get("keep") and not valid_ev:
+                        raw["keep"] = False
+                        raw["relationship"] = "Excluded"
+                        raw["exclude_category"] = "Ungrounded citation"
+                        raw["exclude_reason"] = "Classifier returned no valid evidence msg_id from the candidate pack."
                     raw["evidence_ids"] = valid_ev
                     valid_hd = []
                     for hd in raw.get("historical_decisions", []):
                         ev_id = int(hd.get("evidence_id") or 0)
-                        if ev_id not in allowed_ids:
-                            ev_id = valid_ev[0] if valid_ev else 0
-                        if ev_id:
+                        if ev_id in allowed_ids:
                             hd["evidence_id"] = ev_id
                             valid_hd.append(hd)
                     raw["historical_decisions"] = valid_hd
 
-                    entry = {"group_key": group["group_key"], "group": group, "result": raw}
+                    entry = {
+                        "group_key": group["group_key"],
+                        "cache_key": expected_ckey[group["group_key"]],
+                        "group": group,
+                        "result": raw,
+                    }
                     async with lock:
                         done_by_key[group["group_key"]] = entry
                         with open(checkpoint_path, "a", encoding="utf-8") as cf:
@@ -1752,6 +1817,7 @@ async def _classify_groups_async(
     return {
         "preset": preset.name,
         "slug": f"{preset.name}_research",
+        "own_emails": discover_data.get("own_emails", []),
         "classification_summary": sanitized_summary,
         "entities": entities_out,
         "excluded": excluded_audit,
@@ -1779,22 +1845,24 @@ def cmd_classify(args: argparse.Namespace) -> int:
         else out_path.parent / "classify_checkpoint.jsonl"
     )
 
-    cached_keys: set[str] = set()
-    if checkpoint_path.exists():
-        for line in checkpoint_path.read_text(encoding="utf-8").splitlines():
-            try:
-                rec = json.loads(line)
-                if "group_key" in rec and "result" in rec:
-                    cached_keys.add(rec["group_key"])
-            except Exception:
-                continue
-
-    uncovered = [g for g in selected if g["group_key"] not in cached_keys]
+    expected_ckey = {
+        g["group_key"]: _group_cache_key(
+            g,
+            preset_name=preset.name,
+            model=args.model,
+            effort=args.effort,
+            topic_hint=args.topic or "",
+            max_msgs=args.max_msgs,
+            max_chars=args.max_chars,
+        )
+        for g in selected
+    }
+    cached_by_key = _load_checkpoint(checkpoint_path, expected_ckey)
+    uncovered = [g for g in selected if g["group_key"] not in cached_by_key]
 
     if args.dry_run:
         est_in_tokens = len(uncovered) * 1650
         est_out_tokens = len(uncovered) * 320
-        # Rough order-of-magnitude estimate for Luna-class synthesis models
         est_usd = round((est_in_tokens / 1_000_000) * 0.25 + (est_out_tokens / 1_000_000) * 1.50, 3)
         print(
             json.dumps(
@@ -1833,6 +1901,20 @@ def cmd_classify(args: argparse.Namespace) -> int:
             topic_hint=args.topic or "",
         )
     )
+    failed_cnt = payload["classification_summary"]["failed"]
+    if failed_cnt > 0 and not args.allow_partial:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": "Classification incomplete; checkpoint preserved. Re-run to resume or pass --allow-partial.",
+                    **payload["classification_summary"],
+                },
+                indent=2,
+            )
+        )
+        return 1
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
@@ -2040,6 +2122,23 @@ def run_build(
                 prev["historical_decisions"] = list(prev.get("historical_decisions", [])) + list(ent.get("historical_decisions", []))
                 if (ent.get("latest_relevant") or "") > (prev.get("latest_relevant") or ""):
                     prev["latest_relevant"] = ent["latest_relevant"]
+                for json_key, _col, _desc in preset.extra_fields:
+                    old_v = str(prev.get(json_key, "") or "").strip()
+                    new_v = str(ent.get(json_key, "") or "").strip()
+                    if not new_v or new_v == old_v:
+                        continue
+                    if not old_v:
+                        prev[json_key] = new_v
+                    elif json_key == "invested":
+                        if new_v.lower().startswith("yes") and not old_v.lower().startswith("yes"):
+                            prev[json_key] = new_v
+                    elif new_v.lower() not in old_v.lower():
+                        prev[json_key] = f"{old_v}; {new_v}"
+                for text_key in ("quick_summary", "context"):
+                    old_t = str(prev.get(text_key, "") or "").strip()
+                    new_t = str(ent.get(text_key, "") or "").strip()
+                    if new_t and new_t not in old_t:
+                        prev[text_key] = f"{old_t} {new_t}".strip() if old_t else new_t
                 continue
             copy_ent = dict(ent)
             copy_ent["emails"] = list(ent.get("emails", []))
@@ -2051,9 +2150,10 @@ def run_build(
         else:
             entities.append(ent)
 
+    own_override = {e.strip().lower() for e in entities_payload.get("own_emails", []) if e and e.strip()}
     con = connect_ro(db_path)
     try:
-        meta = _load_archive_meta(con)
+        meta = _load_archive_meta(con, own_override=own_override or None)
         msg_cols = meta["msg_cols"]
         acct_expr = _account_expr(msg_cols)
         rfc_expr = _rfc_expr(msg_cols)
@@ -2278,6 +2378,9 @@ def run_build(
             ],
         )
 
+        def _md_cell(val: Any) -> str:
+            return str(val or "").replace("\r", " ").replace("\n", " ").replace("|", "\\|").strip()
+
         with open(audit_path, "w", encoding="utf-8") as f:
             f.write(f"# {preset.title} — Local `msgvault` Audit Report\n\n")
             f.write(f"- **Preset:** `{preset.name}`\n")
@@ -2291,8 +2394,8 @@ def run_build(
             for r in rows[:200]:
                 sro = f"{r['Total unique emails']} ({r['Sent by owner']}/{r['Received from contacts']}/{r['Other shared emails']})"
                 f.write(
-                    f"| {r['Group / individual']} | {r['Type']} | {r['Relationship']} | "
-                    f"{sro} | {r['Latest relevant interaction']} | {r['Quick summary']} |\n"
+                    f"| {_md_cell(r['Group / individual'])} | {_md_cell(r['Type'])} | {_md_cell(r['Relationship'])} | "
+                    f"{sro} | {_md_cell(r['Latest relevant interaction'])} | {_md_cell(r['Quick summary'])} |\n"
                 )
             if len(rows) > 200:
                 f.write(f"\n*(Showing first 200 of {len(rows)} rows; see `{xlsx_path.name}` and `{csv_path.name}` for all rows.)*\n")
@@ -2301,7 +2404,7 @@ def run_build(
                 f.write("\n## Excluded / False-Positive Audit\n\n")
                 f.write("| Category | Examples | Why Excluded |\n|---|---|---|\n")
                 for ex in excluded_audit:
-                    f.write(f"| {ex.get('category','')} | {ex.get('examples','')} | {ex.get('reason','')} |\n")
+                    f.write(f"| {_md_cell(ex.get('category',''))} | {_md_cell(ex.get('examples',''))} | {_md_cell(ex.get('reason',''))} |\n")
 
             f.write("\n## Audit Footnotes (Deduplicated & Verified Against `msgvault.db`)\n\n")
             for fn_num, m in footnotes:
@@ -2416,6 +2519,19 @@ def cmd_run(args: argparse.Namespace) -> int:
     disc_path = out_dir / "discover.json"
     disc_path.write_text(json.dumps(disc, indent=2, ensure_ascii=False), encoding="utf-8")
 
+    if disc["summary"].get("query_errors"):
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": "One or more FTS5 queries failed; fix query syntax and retry.",
+                    "query_errors": disc["summary"]["query_errors"],
+                },
+                indent=2,
+            )
+        )
+        return 1
+
     selected = [
         g
         for g in disc.get("groups", [])
@@ -2458,6 +2574,20 @@ def cmd_run(args: argparse.Namespace) -> int:
             topic_hint=args.topic or "",
         )
     )
+    if classified["classification_summary"]["failed"] > 0 and not args.allow_partial:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": "Classification incomplete; checkpoint preserved. Re-run to resume or pass --allow-partial.",
+                    "discover": disc["summary"],
+                    "classify": classified["classification_summary"],
+                },
+                indent=2,
+            )
+        )
+        return 1
+
     entities_path = out_dir / "entities.json"
     entities_path.write_text(json.dumps(classified, indent=2, ensure_ascii=False), encoding="utf-8")
 
@@ -2527,6 +2657,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_cls.add_argument("--max-chars", type=int, default=700, help="Max chars per evidence email")
     sp_cls.add_argument("--topic", default="", help="Extra research focus / fund names hint for classifier")
     sp_cls.add_argument("--dry-run", action="store_true", help="Show group count and token/cost estimate without calling OpenAI")
+    sp_cls.add_argument("--allow-partial", action="store_true", help="Write entities.json even if some classify calls failed")
     sp_cls.add_argument("--summary-only", action="store_true", help="Print strictly sanitized aggregate stats only")
     sp_cls.set_defaults(func=cmd_classify)
 
@@ -2563,6 +2694,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_run.add_argument("--max-chars", type=int, default=700)
     sp_run.add_argument("--topic", default="")
     sp_run.add_argument("--dry-run", action="store_true")
+    sp_run.add_argument("--allow-partial", action="store_true", help="Build exports even if some classify calls failed")
     sp_run.set_defaults(func=cmd_run)
 
     return p

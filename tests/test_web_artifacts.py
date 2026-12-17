@@ -72,6 +72,10 @@ class WebArtifactsTests(unittest.TestCase):
         codex_file = self.root / ".powerpacks" / "codex-home" / "auth.json"
         codex_file.parent.mkdir(parents=True)
         codex_file.write_text('{"token":"x"}', encoding="utf-8")
+        cred_file = self.root / ".powerpacks" / "credentials.json"
+        cred_file.write_text('{"secret":"y"}', encoding="utf-8")
+        token_file = self.root / ".powerpacks" / "exports" / "oauth_token.json"
+        token_file.write_text('{"access_token":"z"}', encoding="utf-8")
 
         for bad, expected_status in (
             (".env", 403),
@@ -79,6 +83,8 @@ class WebArtifactsTests(unittest.TestCase):
             (".powerpacks/../.env", 403),
             (".powerpacks/deep-context.sqlite", 415),
             (".powerpacks/codex-home/auth.json", 403),
+            (".powerpacks/credentials.json", 403),
+            (".powerpacks/exports/oauth_token.json", 403),
             (".powerpacks/exports/lps/does_not_exist.csv", 404),
         ):
             with self.subTest(path=bad):

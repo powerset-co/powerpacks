@@ -25,7 +25,7 @@ function Inline({ text, onOpenArtifact }: { text: string; onOpenArtifact?: (path
                 type="button"
                 onClick={() => onOpenArtifact(artifactPath)}
                 title={`Preview ${artifactPath}`}
-                className="inline cursor-pointer rounded border border-line bg-secondary px-1.5 py-px font-mono text-[12px] text-info transition-colors duration-fast hover:border-info/50 hover:bg-surface-2 hover:underline"
+                className="inline cursor-pointer break-all rounded border border-line bg-secondary px-1.5 py-px text-left font-mono text-[12px] text-info transition-colors duration-fast hover:border-info/50 hover:bg-surface-2 hover:underline"
               >
                 {inner}
               </button>
@@ -64,6 +64,11 @@ function Inline({ text, onOpenArtifact }: { text: string; onOpenArtifact?: (path
                 {label}
               </button>
             )
+          }
+          const safeExternal =
+            href.startsWith("https://") || href.startsWith("http://") || href.startsWith("mailto:")
+          if (!safeExternal) {
+            return <Fragment key={key}>{label}</Fragment>
           }
           return (
             <a

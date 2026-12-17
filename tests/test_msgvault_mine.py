@@ -201,6 +201,13 @@ class MsgvaultMineTests(unittest.TestCase):
             extra_queries=['olympiad OR "math olympiad" OR IPhO'],
         )
         self.assertEqual([t["cid"] for t in cust["threads"]], [40])
+        # Single inbound match on custom preset must score >= default min_score (15)
+        self.assertEqual(len(cust["groups"]), 1)
+        self.assertGreaterEqual(cust["groups"][0]["score"], 15)
+        # Real employee emails at tech companies must NOT be filtered as automated senders
+        self.assertIsNone(mine.DEFAULT_AUTO_SENDER_RE.search("alice@stripe.com"))
+        self.assertIsNone(mine.DEFAULT_AUTO_SENDER_RE.search("bob@apple.com"))
+        self.assertIsNotNone(mine.DEFAULT_AUTO_SENDER_RE.search("noreply@stripe.com"))
 
     def test_threads_strips_quotes_and_dedups(self) -> None:
         bundles = mine.run_threads(self.db_path, cids=[10])
@@ -398,6 +405,86 @@ class MsgvaultMineTests(unittest.TestCase):
 
         ver = mine.verify_csv_file(self.db_path, Path(meta["csv_path"]))
         self.assertTrue(ver["ok"], ver["errors"])
+
+    def test_classify_rejects_ungrounded_citations_and_invalidates_stale_checkpoint(self) -> None:
+        disc = mine.run_discover(self.db_path, preset_name="lps")
+        out_dir = Path(self.tmp.name) / "ungrounded_out"
+        ckpt = out_dir / "classify_checkpoint.jsonl"
+        calls = []
+
+        class BadCitationCaller:
+            async def call(self, *, system_prompt, user_prompt, schema, schema_name, context):
+                calls.append(context)
+                return {
+                    "keep": True,
+                    "exclude_category": "",
+                    "exclude_reason": "",
+                    "group_name": "Hallucinated Firm",
+                    "entity_type": "Group",
+                    "quick_summary": "Claims investment without valid msg_id.",
+                    "relationship": "Existing investor / representative",
+                    "invested": "Yes",
+                    "funds": "Fund II",
+                    "invested_funds": "Fund II",
+                    "decisions": "",
+                    "latest_relevant": "2026-05-02",
+                    "context": "",
+                    "next_step": "",
+                    "evidence_ids": [999999],
+                    "historical_decisions": [
+                        {
+                            "date": "2026-05-02",
+                            "decision_type": "Committed / invested",
+                            "subject_or_fund": "Fund II",
+                            "reason": "Bogus citation",
+                            "evidence_id": 888888,
+                        }
+                    ],
+                }
+
+        res = asyncio.run(
+            mine._classify_groups_async(
+                db_path=self.db_path,
+                discover_data=disc,
+                preset=mine.PRESETS["lps"],
+                checkpoint_path=ckpt,
+                model="test-model",
+                effort="low",
+                concurrency=4,
+                max_groups=50,
+                min_score=0,
+                owner_only=False,
+                max_msgs_per_group=10,
+                max_chars_per_msg=700,
+                topic_hint="topic A",
+                caller=BadCitationCaller(),
+            )
+        )
+        # Must NOT fabricate citations or keep an entity with zero valid evidence_ids
+        self.assertEqual(res["classification_summary"]["kept_entities"], 0)
+        self.assertEqual(res["classification_summary"]["historical_decisions_count"], 0)
+        first_calls = len(calls)
+
+        # Changing topic_hint must invalidate checkpoint and re-run classification
+        asyncio.run(
+            mine._classify_groups_async(
+                db_path=self.db_path,
+                discover_data=disc,
+                preset=mine.PRESETS["lps"],
+                checkpoint_path=ckpt,
+                model="test-model",
+                effort="low",
+                concurrency=4,
+                max_groups=50,
+                min_score=0,
+                owner_only=False,
+                max_msgs_per_group=10,
+                max_chars_per_msg=700,
+                topic_hint="topic B",
+                caller=BadCitationCaller(),
+            )
+        )
+        self.assertEqual(len(calls), first_calls * 2)
 
 
 if __name__ == "__main__":

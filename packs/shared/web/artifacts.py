@@ -8,7 +8,6 @@ folders, and database files.
 from __future__ import annotations
 
 import csv
-import io
 import json
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -40,9 +39,22 @@ BLOCKED_PATH_PARTS: frozenset[str] = frozenset({
     "cookies",
     "secrets",
 })
+BLOCKED_FILENAME_FRAGMENTS: tuple[str, ...] = (
+    "credential",
+    "secret",
+    "token",
+    "cookie",
+    "auth",
+    ".env",
+    "apikey",
+    "api_key",
+    "api-key",
+    "password",
+)
 
 MAX_PREVIEW_ROWS = 2000
 MAX_PREVIEW_TEXT_BYTES = 512 * 1024
+MAX_XLSX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
 MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
 
 _XLSX_NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
@@ -93,6 +105,9 @@ def resolve_artifact_path(root: Path, raw_path: str) -> tuple[Path, str]:
     parts_lower = {p.lower() for p in rel_inside_pp.parts}
     if parts_lower & BLOCKED_PATH_PARTS:
         raise ArtifactError("Access to protected directory denied", status=403)
+    fname_lower = resolved.name.lower()
+    if any(frag in fname_lower for frag in BLOCKED_FILENAME_FRAGMENTS):
+        raise ArtifactError("Access to protected file denied", status=403)
 
     if not resolved.exists():
         raise ArtifactError("Artifact not found", status=404)
@@ -108,29 +123,30 @@ def resolve_artifact_path(root: Path, raw_path: str) -> tuple[Path, str]:
 
 
 def _parse_delimited(path: Path, delimiter: str) -> list[dict[str, Any]]:
-    raw = path.read_bytes().decode("utf-8", errors="replace")
-    reader = csv.reader(io.StringIO(raw), delimiter=delimiter)
-    all_rows = list(reader)
-    if not all_rows:
-        return [{"name": path.stem, "head": [], "rows": [], "total_rows": 0, "truncated": False}]
-    head = [str(c) for c in all_rows[0]]
-    body = all_rows[1:]
-    total_rows = len(body)
-    truncated = total_rows > MAX_PREVIEW_ROWS
-    width = len(head)
-    preview_rows = []
-    for row in body[:MAX_PREVIEW_ROWS]:
-        padded = [str(c) for c in row[:width]]
-        if len(padded) < width:
-            padded.extend([""] * (width - len(padded)))
-        preview_rows.append(padded)
+    with path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
+        reader = csv.reader(handle, delimiter=delimiter)
+        try:
+            first = next(reader)
+        except StopIteration:
+            return [{"name": path.stem, "head": [], "rows": [], "total_rows": 0, "truncated": False}]
+        head = [str(c) for c in first]
+        width = len(head)
+        preview_rows: list[list[str]] = []
+        total_rows = 0
+        for row in reader:
+            total_rows += 1
+            if len(preview_rows) < MAX_PREVIEW_ROWS:
+                padded = [str(c) for c in row[:width]]
+                if len(padded) < width:
+                    padded.extend([""] * (width - len(padded)))
+                preview_rows.append(padded)
     return [
         {
             "name": path.stem,
             "head": head,
             "rows": preview_rows,
             "total_rows": total_rows,
-            "truncated": truncated,
+            "truncated": total_rows > MAX_PREVIEW_ROWS,
         }
     ]
 
@@ -148,6 +164,9 @@ def _parse_xlsx(path: Path) -> list[dict[str, Any]]:
     sheets_out: list[dict[str, Any]] = []
     try:
         with zipfile.ZipFile(path, "r") as zf:
+            total_uncompressed = sum(info.file_size for info in zf.infolist())
+            if total_uncompressed > MAX_XLSX_UNCOMPRESSED_BYTES:
+                raise ArtifactError("Workbook is too large for inline preview; use Download instead.", status=413)
             names = set(zf.namelist())
             shared_strings: list[str] = []
             if "xl/sharedStrings.xml" in names:
@@ -239,7 +258,7 @@ def _parse_xlsx(path: Path) -> list[dict[str, Any]]:
                         "truncated": truncated,
                     }
                 )
-    except (zipfile.BadZipFile, ET.ParseError) as exc:
+    except (zipfile.BadZipFile, ET.ParseError, RuntimeError, OSError) as exc:
         raise ArtifactError(f"Could not read workbook: {exc}", status=422) from exc
     return sheets_out
 
@@ -263,19 +282,23 @@ def preview(root: Path, raw_path: str) -> dict[str, Any]:
         "download_url": download_url,
     }
 
-    if ext == ".csv":
-        base["sheets"] = _parse_delimited(resolved, ",")
-        return base
-    if ext == ".tsv":
-        base["sheets"] = _parse_delimited(resolved, "\t")
-        return base
-    if ext == ".xlsx":
-        base["sheets"] = _parse_xlsx(resolved)
-        return base
+    try:
+        if ext == ".csv":
+            base["sheets"] = _parse_delimited(resolved, ",")
+            return base
+        if ext == ".tsv":
+            base["sheets"] = _parse_delimited(resolved, "\t")
+            return base
+        if ext == ".xlsx":
+            base["sheets"] = _parse_xlsx(resolved)
+            return base
 
-    raw_bytes = resolved.read_bytes()
-    truncated = len(raw_bytes) > MAX_PREVIEW_TEXT_BYTES
-    text = raw_bytes[:MAX_PREVIEW_TEXT_BYTES].decode("utf-8", errors="replace")
+        with resolved.open("rb") as handle:
+            chunk = handle.read(MAX_PREVIEW_TEXT_BYTES + 1)
+    except (csv.Error, OSError) as exc:
+        raise ArtifactError(f"Could not read artifact: {exc}", status=422) from exc
+    truncated = len(chunk) > MAX_PREVIEW_TEXT_BYTES
+    text = chunk[:MAX_PREVIEW_TEXT_BYTES].decode("utf-8", errors="replace")
     if ext == ".json" and not truncated:
         try:
             text = json.dumps(json.loads(text), indent=2, ensure_ascii=False)

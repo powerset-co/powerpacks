@@ -1,10 +1,11 @@
 import { Download } from "lucide-react"
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 
 import { Spinner } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { extractArtifacts, type ArtifactRef } from "@/lib/agent/artifacts"
 import { downloadArtifact } from "@/lib/api/artifacts"
+import { errorText } from "@/lib/api/http"
 import {
   ASKS,
   failedRefine,
@@ -221,52 +222,65 @@ function ArtifactCards({
   activeArtifactPath?: string | null
   onOpenArtifact: (path: string) => void
 }) {
+  const [downloadError, setDownloadError] = useState<string | null>(null)
   if (artifacts.length === 0) return null
   return (
-    <div className="mt-2.5 flex flex-wrap gap-2" aria-label="Message artifacts">
-      {artifacts.map((artifact) => {
-        const active = activeArtifactPath === artifact.path
-        return (
-          <div
-            key={artifact.path}
-            className={cn(
-              "flex max-w-full items-center overflow-hidden rounded-[var(--radius-m)] border bg-card transition-colors duration-fast",
-              active
-                ? "border-info bg-surface-2"
-                : "border-line hover:border-foreground/25 hover:bg-surface-2/60",
-            )}
-          >
-            <button
-              type="button"
-              onClick={() => onOpenArtifact(artifact.path)}
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left"
-              title={`Preview ${artifact.path}`}
+    <div className="mt-2.5 flex flex-col gap-1.5" aria-label="Message artifacts">
+      <div className="flex flex-wrap gap-2">
+        {artifacts.map((artifact) => {
+          const active = activeArtifactPath === artifact.path
+          return (
+            <div
+              key={artifact.path}
+              className={cn(
+                "flex max-w-full items-center overflow-hidden rounded-[var(--radius-m)] border bg-card transition-colors duration-fast",
+                active
+                  ? "border-info bg-surface-2"
+                  : "border-line hover:border-foreground/25 hover:bg-surface-2/60",
+              )}
             >
-              <ArtifactTypeIcon ext={artifact.ext} className="size-4 shrink-0 text-muted-foreground" />
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-[13px] font-medium text-foreground">{artifact.name}</span>
-                  <span className="shrink-0 rounded bg-surface-2 px-1 py-px font-mono text-[10px] font-medium uppercase text-muted-foreground">
-                    {artifact.ext}
-                  </span>
+              <button
+                type="button"
+                onClick={() => onOpenArtifact(artifact.path)}
+                className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left"
+                title={`Preview ${artifact.path}`}
+              >
+                <ArtifactTypeIcon ext={artifact.ext} className="size-4 shrink-0 text-muted-foreground" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-[13px] font-medium text-foreground">{artifact.name}</span>
+                    <span className="shrink-0 rounded bg-surface-2 px-1 py-px font-mono text-[10px] font-medium uppercase text-muted-foreground">
+                      {artifact.ext}
+                    </span>
+                  </div>
+                  {artifact.folder ? (
+                    <p className="m-0 truncate font-mono text-[11px] text-faint">{artifact.folder}</p>
+                  ) : null}
                 </div>
-                {artifact.folder ? (
-                  <p className="m-0 truncate font-mono text-[11px] text-faint">{artifact.folder}</p>
-                ) : null}
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={() => void downloadArtifact(artifact.path, artifact.name)}
-              aria-label={`Download ${artifact.name}`}
-              title={`Download ${artifact.name}`}
-              className="flex h-full cursor-pointer items-center border-0 border-l border-line bg-transparent px-2.5 text-muted-foreground transition-colors duration-fast hover:bg-surface-2 hover:text-foreground"
-            >
-              <Download className="size-3.5" />
-            </button>
-          </div>
-        )
-      })}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDownloadError(null)
+                  void downloadArtifact(artifact.path, artifact.name).catch((error: unknown) =>
+                    setDownloadError(`Couldn't download ${artifact.name}: ${errorText(error)}`),
+                  )
+                }}
+                aria-label={`Download ${artifact.name}`}
+                title={`Download ${artifact.name}`}
+                className="flex h-full cursor-pointer items-center border-0 border-l border-line bg-transparent px-2.5 text-muted-foreground transition-colors duration-fast hover:bg-surface-2 hover:text-foreground"
+              >
+                <Download className="size-3.5" />
+              </button>
+            </div>
+          )
+        })}
+      </div>
+      {downloadError ? (
+        <p role="alert" className="m-0 rounded-[var(--radius-s)] bg-bad-soft px-2.5 py-1.5 text-xs text-bad">
+          {downloadError}
+        </p>
+      ) : null}
     </div>
   )
 }

@@ -71,13 +71,15 @@ decide whether to add extra `--query` terms before reading threads.
 ### Stage 2 — Classify candidate orgs/individuals (batched LLM or direct thread read)
 
 For medium/large mailboxes (20+ candidate orgs), run the resumable parallel
-classifier — always check `--dry-run` first so the user sees the group count and
-approximate USD cost before calling OpenAI:
+classifier — always check `--dry-run` with the exact same flags first, report the
+group count and approximate USD cost to the user, and wait for their go-ahead
+before calling OpenAI:
 
 ```bash
 bin/msgvault-mine classify \
   --discover .powerpacks/exports/<slug>/discover.json \
   --out .powerpacks/exports/<slug>/entities.json \
+  --owner-only \
   --dry-run
 ```
 

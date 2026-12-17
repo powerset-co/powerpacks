@@ -50,5 +50,6 @@ export async function downloadArtifact(path: string, filename: string): Promise<
   document.body.append(link)
   link.click()
   link.remove()
-  URL.revokeObjectURL(url)
+  // Delay revoking the Blob URL so WebKit / Tauri desktop webviews finish initiating the save.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }

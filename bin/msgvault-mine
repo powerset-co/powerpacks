@@ -2,7 +2,8 @@
 # Read-only, index-backed inbox research & mining runner over local msgvault.db.
 #
 # Presets: lps, recruiting, job-hunting, angels-founders, custom
-# No LLM calls, no network calls, no writes to msgvault.db.
+# Always opens msgvault.db strictly read-only. `discover`/`threads`/`build`/`verify` are
+# free and local-only; `classify` and `run` (without `--dry-run`) call OpenAI via `.env`.
 #
 # Usage:
 #   bin/msgvault-mine presets  [--json]

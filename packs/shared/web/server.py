@@ -381,9 +381,14 @@ def persistent_handler(root: Path) -> type[BaseHTTPRequestHandler]:
                 except artifacts.ArtifactError as error:
                     self._json({"error": str(error)}, HTTPStatus(error.status))
                     return
+                ascii_name = filename.encode("ascii", "ignore").decode("ascii").strip() or "download"
+                utf8_name = urllib.parse.quote(filename, safe="")
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", mime)
-                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+                self.send_header(
+                    "Content-Disposition",
+                    f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}',
+                )
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()

@@ -91,7 +91,7 @@ function TablePreview({
   if (!sheet) return <EmptyState>This file has no rows.</EmptyState>
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {sheets.length > 1 ? (
         <div
           role="tablist"
@@ -135,7 +135,9 @@ function TablePreview({
         </div>
         <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
           {filter.trim()
-            ? `${filteredRows.length.toLocaleString()} of ${sheet.total_rows.toLocaleString()} rows`
+            ? sheet.truncated
+              ? `${filteredRows.length.toLocaleString()} of first ${sheet.rows.length.toLocaleString()} rows`
+              : `${filteredRows.length.toLocaleString()} of ${sheet.total_rows.toLocaleString()} rows`
             : `${sheet.total_rows.toLocaleString()} ${sheet.total_rows === 1 ? "row" : "rows"}`}
         </span>
       </div>
@@ -155,7 +157,7 @@ function TablePreview({
         </div>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-auto p-3">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3">
         {sheet.head.length === 0 ? (
           <EmptyState>Empty sheet.</EmptyState>
         ) : (
@@ -196,6 +198,8 @@ export function ArtifactPane({
   const query = useQuery({
     queryKey: artifactKey(path),
     queryFn: ({ signal }) => fetchArtifactPreview(path, signal),
+    staleTime: 0,
+    refetchOnMount: "always",
   })
   const [activeSheet, setActiveSheet] = useState(0)
   const [filter, setFilter] = useState("")
@@ -206,7 +210,15 @@ export function ArtifactPane({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose()
+      if (event.key !== "Escape" || event.defaultPrevented) return
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      ) {
+        return
+      }
+      onClose()
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
@@ -234,7 +246,10 @@ export function ArtifactPane({
   }
 
   return (
-    <section aria-label={`Artifact preview: ${name}`} className="flex h-full min-h-0 flex-col bg-background">
+    <section
+      aria-label={`Artifact preview: ${name}`}
+      className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background"
+    >
       <header className="flex shrink-0 items-center gap-2 border-b border-line bg-card px-3 py-2.5">
         {onBackToSearch ? (
           <Button
@@ -376,7 +391,7 @@ export function ArtifactPane({
           <Markdown text={data.text ?? ""} onOpenArtifact={onOpenArtifact} />
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-auto p-3">
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3">
           {data.truncated ? (
             <p className="mb-2 rounded-[var(--radius-s)] bg-surface-2 px-3 py-1.5 text-xs text-muted-foreground">
               Preview truncated at 512 KB. Use Download for the full file.
