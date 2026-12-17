@@ -199,19 +199,55 @@ class ProcessingOnboarding:
     def _build_index(self, people: Path) -> None:
         """The Modal index of `people` unless the index on disk was built from the same people apart
         from their message counts (the fingerprint the download wrote beside it): then those counts
-        are written into it here. Then the search check."""
+        are written into it here. If a reused local index fails to update or fails validation, drop
+        its fingerprint and self-heal with one fresh Modal rebuild in the same run."""
         fingerprint = index_fingerprint(people)
         built = self.index / "people.sha256"
         duckdb_path = self.index / "local-search.duckdb"
-        if (not (self.index / "manifest.json").is_file() or not duckdb_path.is_file()
-                or not built.is_file() or built.read_text(encoding="utf-8").strip() != fingerprint):
+        reused = (
+            (self.index / "manifest.json").is_file()
+            and duckdb_path.is_file()
+            and built.is_file()
+            and built.read_text(encoding="utf-8").strip() == fingerprint
+        )
+
+        def _rebuild_on_modal() -> None:
             command = index_command(self.data_root, people)
             self._run(shlex.join(command), lambda: self._modal(command), "index.building")
+
+        if not reused:
+            _rebuild_on_modal()
         else:
-            self._run("index-interactions", lambda: write_interactions(duckdb_path, people), "index.preparing")
+            try:
+                self._run("index-interactions", lambda: write_interactions(duckdb_path, people), "index.preparing")
+            except (duckdb.Error, OSError):
+                # Corrupt or unreadable local DuckDB on the fast path: drop fingerprint and rebuild now.
+                built.unlink(missing_ok=True)
+                reused = False
+                _rebuild_on_modal()
         self._write("index.done")
-        validation = self._run("validate-search-index", lambda: validate_search_index(
-                               self.index / "local-search.duckdb", people), "validate.checking")
+
+        def _validate() -> dict:
+            result = validate_search_index(duckdb_path, people)
+            if result.get("status") in {"failed", "not_ready", "fail", "missing"}:
+                # Never keep a fingerprint that claims an invalid index matches `people.csv`:
+                # otherwise the next refresh skips Modal rebuild and fails validation forever.
+                built.unlink(missing_ok=True)
+            return result
+
+        if reused:
+            self._write("validate.checking")
+            initial = validate_search_index(duckdb_path, people)
+            if initial.get("status") in {"failed", "not_ready", "fail", "missing"}:
+                # Stale/broken reused index: invalidate fingerprint and self-heal with one Modal rebuild.
+                built.unlink(missing_ok=True)
+                _rebuild_on_modal()
+                self._write("index.done")
+                validation = self._run("validate-search-index", _validate, "validate.checking")
+            else:
+                validation = self._run("validate-search-index", lambda: initial, "validate.checking")
+        else:
+            validation = self._run("validate-search-index", _validate, "validate.checking")
         self._write("validate.done", people=validation["total_people"])
         # Search is ready; whatever was deferred is listed with what it needs. The page offers
         # the matches the judges left, counted live by the review queue.

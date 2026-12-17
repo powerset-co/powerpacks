@@ -23,7 +23,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import sys
 import time
 from contextlib import redirect_stderr
@@ -32,7 +31,14 @@ from pathlib import Path
 REPO = Path("/repo")
 sys.path.insert(0, str(REPO))
 
-from packs.indexing.modal.sandbox_common import now_iso, write_status  # noqa: E402
+from packs.indexing.modal.sandbox_common import (  # noqa: E402
+    APP_COMMIT_BARRIER_ENV,
+    READY_STATUS_NAME,
+    copy_atomic_with_digest,
+    now_iso,
+    sync_volume,
+    write_status,
+)
 from packs.ingestion.primitives.common.paths import resolve_discover_source_dir  # noqa: E402
 from packs.ingestion.primitives.enrich.rapidapi_client import (  # noqa: E402
     DEFAULT_RAPIDAPI_FAILURE_RETRY_HOURS,
@@ -151,14 +157,27 @@ def main() -> int:
         return 1
     people_out = Path(args.people_out)
     people_out.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(people_csv, people_out)
+    people_artifact = copy_atomic_with_digest(Path(people_csv), people_out)
     with Path(people_csv).open(newline="", encoding="utf-8-sig") as handle:
         people_count = sum(1 for _ in CsvIO.dict_reader(handle))
 
     stats = enrichment_stats(manifest) | {"people": people_count}
     (run_vol / "import-stats.json").write_text(json.dumps(stats, indent=2))
+    sync_volume(people_out.parent)
+    sync_volume(run_vol)
     print(f"[run-linkedin] people={people_count} stats={json.dumps(stats)}", flush=True)
-    write_status(run_vol, status | {"status": "completed", "phase": "done", "code": "done", "stats": stats, "finished_at": now_iso()})
+    completed_payload = status | {
+        "status": "completed",
+        "phase": "done",
+        "code": "done",
+        "stats": stats,
+        "artifacts": {"people.csv": people_artifact},
+        "finished_at": now_iso(),
+    }
+    if os.environ.get(APP_COMMIT_BARRIER_ENV) == "1":
+        write_status(run_vol, completed_payload, filename=READY_STATUS_NAME)
+    else:
+        write_status(run_vol, completed_payload)
     return 0
 
 

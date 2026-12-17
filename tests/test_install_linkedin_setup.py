@@ -162,6 +162,19 @@ class LinkedInSetupTests(unittest.TestCase):
         self.assertEqual(self.records[-1]["action"]["details"]["error"], "Index missing people")
         self.assertNotIn("ready", self.records[-1]["steps"])
 
+    def test_watch_survives_transient_503_while_modal_runs(self):
+        self.payloads.insert(2, api_runs.RunError("GET /runs/import-linkedin: HTTP 503", status_code=503))
+
+        def status_poll(_label):
+            item = self.payloads.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        self.poll.side_effect = status_poll
+        self.assertEqual(self.run_setup(), 0)
+        self.assertEqual(self.records[-1]["event"], "search.ready")
+
 
 if __name__ == "__main__":
     unittest.main()

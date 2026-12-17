@@ -7,6 +7,7 @@ genuinely share: volume status writes and the key-union cache merge.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from datetime import datetime, timezone
@@ -17,11 +18,66 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def write_status(run_vol: Path, payload: dict) -> None:
+def copy_atomic_with_digest(src: Path, dest: Path) -> dict[str, int | str]:
+    """Copy `src` to `dest` via a hidden temp file, fsync, and atomic replace.
+
+    Returns `{"bytes": <int>, "sha256": <hex>}` computed in the same pass so
+    callers can publish exact artifact metadata in `status.json` with no extra
+    disk read and without exposing a partially-copied file to concurrent volume
+    commits.
+    """
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f".{dest.name}.tmp-{os.getpid()}")
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with src.open("rb") as inp, tmp.open("wb") as out:
+            for chunk in iter(lambda: inp.read(1 << 20), b""):
+                out.write(chunk)
+                digest.update(chunk)
+                size += len(chunk)
+            out.flush()
+            os.fsync(out.fileno())
+        tmp.replace(dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return {"bytes": size, "sha256": digest.hexdigest()}
+
+
+def sync_volume(path: Path) -> None:
+    """Flush directory metadata and mounted volume buffers before publishing status.json.
+
+    On Modal Volumes v2, writing a small `status.json` immediately after a large
+    file without syncing can let `status.json` become visible to external
+    `vol.read_file()` readers before the large file's blocks finish committing.
+    """
+    target = path if path.is_dir() else path.parent
+    try:
+        fd = os.open(str(target), os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+    sync_fn = getattr(os, "sync", None)
+    if callable(sync_fn):
+        try:
+            sync_fn()
+        except OSError:
+            pass
+
+
+APP_COMMIT_BARRIER_ENV = "POWERPACKS_MODAL_APP_COMMIT_BARRIER"
+READY_STATUS_NAME = "status.json.ready"
+
+
+def write_status(run_vol: Path, payload: dict, *, filename: str = "status.json") -> None:
     run_vol.mkdir(parents=True, exist_ok=True)
-    tmp = run_vol / "status.json.tmp"
+    tmp = run_vol / f"{filename}.tmp"
     tmp.write_text(json.dumps(payload | {"updated_at": now_iso()}, indent=2))
-    tmp.replace(run_vol / "status.json")
+    tmp.replace(run_vol / filename)
 
 
 def row_key(row: dict, key_fields: tuple[str, ...]) -> str:

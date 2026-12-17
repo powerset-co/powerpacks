@@ -19,6 +19,7 @@ Created: 2026-10-26
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -26,7 +27,7 @@ from pathlib import Path
 import modal
 
 from packs.indexing.modal.linkedin_modal_pipeline import APP_NAME, CACHE_ROOT, VOLUME_NAME, build_image, powerset_api_secret
-from packs.indexing.modal.sandbox_common import write_status
+from packs.indexing.modal.sandbox_common import APP_COMMIT_BARRIER_ENV, READY_STATUS_NAME, write_status
 
 IMPORT_LABEL = "linkedin-import"
 INDEX_LABEL = "index"
@@ -37,20 +38,58 @@ volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
 image = build_image()
 
 
+def _commit_with_retry(attempts: int = 3, delay: float = 2.0) -> bool:
+    """Commit mounted volume changes; retry transient RPC errors instead of crashing the run."""
+    for attempt in range(attempts):
+        try:
+            volume.commit()
+            return True
+        except Exception as exc:  # noqa: BLE001 - transient Modal RPC errors should not kill a live run
+            print(f"[modal-app] volume.commit failed (attempt {attempt + 1}/{attempts}): {exc}", flush=True)
+            if attempt + 1 < attempts:
+                time.sleep(delay * (attempt + 1))
+    return False
+
+
+def _promote_ready_status(run_vol: Path) -> None:
+    """Phase 2 of the commit barrier: only expose completed status.json after artifacts committed."""
+    ready = run_vol / READY_STATUS_NAME
+    if ready.is_file():
+        ready.replace(run_vol / "status.json")
+        _commit_with_retry()
+
+
+def _read_status_safe(run_vol: Path) -> dict:
+    try:
+        parsed = json.loads((run_vol / "status.json").read_text())
+        return parsed if isinstance(parsed, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
 def _run(label: str, operator_id: str, command: list[str]) -> None:
     """The entrypoint as a subprocess, the volume committed every few seconds so the API can follow
-    status.json; a non-zero exit without a reported failure is recorded as failed."""
+    status.json; a non-zero exit without a reported failure is recorded as failed.
+
+    Uses a two-phase commit barrier (APP_COMMIT_BARRIER_ENV=1) so large persisted artifacts like
+    local-search.duckdb are durably committed on the volume BEFORE status.json flips to completed.
+    """
     run_vol = Path(f"/data/operators/{operator_id}/runs/{label}")
+    (run_vol / READY_STATUS_NAME).unlink(missing_ok=True)
     write_status(run_vol, {"status": "running", "phase": "queued", "code": "queued"})
-    volume.commit()
-    process = subprocess.Popen(command)
+    _commit_with_retry()
+    env = {**os.environ, APP_COMMIT_BARRIER_ENV: "1"}
+    process = subprocess.Popen(command, env=env)
     while process.poll() is None:
         time.sleep(5)
-        volume.commit()
-    if process.returncode != 0 and json.loads((run_vol / "status.json").read_text())["status"] != "failed":
+        if _commit_with_retry():
+            _promote_ready_status(run_vol)
+    if process.returncode != 0 and _read_status_safe(run_vol).get("status") != "failed":
+        (run_vol / READY_STATUS_NAME).unlink(missing_ok=True)
         write_status(run_vol, {"status": "failed", "code": "failed",
                                "error": f"the Modal run exited with code {process.returncode}"})
-    volume.commit()
+    if _commit_with_retry():
+        _promote_ready_status(run_vol)
 
 
 @app.function(image=image, volumes={"/data": volume}, secrets=[powerset_api_secret()], cpu=2, memory=4096, timeout=TIMEOUT)
