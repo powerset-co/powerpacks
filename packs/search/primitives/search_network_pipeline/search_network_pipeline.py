@@ -32,7 +32,7 @@ Changelog:
 """
 from __future__ import annotations
 
-import argparse, asyncio, hashlib, json, os, re, shlex, subprocess, sys, threading, time
+import argparse, asyncio, hashlib, json, os, re, shlex, shutil, subprocess, sys, threading, time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -357,11 +357,42 @@ def compact_preview(payload: dict[str, Any], payload_json: Path, quality_issues:
         "runtime_blockers": quality_issues,
     }
 
+def _is_executed_run_dir(path: Path) -> bool:
+    """True once a search dir has a ledger or a recorded quick-search result."""
+    if (path / "pipeline.ledger.json").exists():
+        return True
+    try:
+        if path.parent.resolve() == QUICK_SEARCH_ROOT.resolve() and (DEEP_SEARCH_ROOT / path.name).exists():
+            return True
+    except OSError:
+        pass
+    return False
+
+
 def prepare_output_dir(query: str, explicit: str|None) -> Path:
     if explicit:
-        p=Path(explicit); return p if p.is_absolute() else ROOT/p
+        p = Path(explicit)
+        resolved = p if p.is_absolute() else ROOT / p
+        if not _is_executed_run_dir(resolved):
+            return resolved
+        # Never reuse an already-executed run dir: allocate a fresh sibling so duplicate
+        # searches never read an old ledger, show old results, or fail bind_execution_payload.
+        base = resolved.name[:48].rstrip("-") or "query"
+        for _ in range(16):
+            suffix = hashlib.sha1(f"{query}:{time.time_ns()}:{os.urandom(8).hex()}".encode()).hexdigest()[:8]
+            candidate = resolved.parent / f"{base}-{suffix}"
+            if not candidate.exists() and not _is_executed_run_dir(candidate):
+                src_decision = resolved / "decision.json"
+                src_ledger = resolved / "pipeline.ledger.json"
+                if src_decision.exists() and (
+                    not src_ledger.exists() or src_decision.stat().st_mtime > src_ledger.stat().st_mtime
+                ):
+                    candidate.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src_decision, candidate / "decision.json")
+                return candidate
+        raise Failed(f"could not allocate a fresh run directory beside {resolved}")
     slug=re.sub(r"[^a-z0-9]+","-",query.lower()).strip("-")[:60] or "query"
-    rid=hashlib.sha1(f"{query}:{time.time()}".encode()).hexdigest()[:10]
+    rid=hashlib.sha1(f"{query}:{time.time_ns()}:{os.urandom(8).hex()}".encode()).hexdigest()[:10]
     return ROOT/".powerpacks/search"/f"{rid}-{slug}"
 
 def block(lp: Path, l: dict[str, Any], args, kind: str, step: str, payload: dict[str, Any], msg: str):

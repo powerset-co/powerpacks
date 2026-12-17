@@ -109,12 +109,15 @@ Decide `surface`, `backend`, `depth`, and `mode` for the query:
    uncertainty in `reason`. Never block on routing.
 <!-- decision-rules:end -->
 
-Record the decision before anything runs (checklist item 1). Create the run dir with a short
-stable slug from the query (e.g. `swe-sf-stanford`) and write `decision.json` with this command
-and nothing else (no Python: the system interpreter has none of the project's packages):
+Record the decision before anything runs (checklist item 1). Create a fresh, unique run dir for
+every new search using a short slug plus a timestamp suffix (e.g. `swe-sf-stanford-20261217-153012`)
+— never reuse a folder from an earlier search, even for the same query — and write `decision.json`
+with this command and nothing else (no Python: the system interpreter has none of the project's
+packages):
 
 ```bash
-mkdir -p .powerpacks/search/<slug> && cat > .powerpacks/search/<slug>/decision.json <<'EOF'
+SLUG="<short-slug>-$(date +%Y%m%d-%H%M%S)"
+mkdir -p ".powerpacks/search/$SLUG" && cat > ".powerpacks/search/$SLUG/decision.json" <<'EOF'
 {"surface": "people", "backend": "<local or powerset>", "depth": "fast", "mode": "interactive",
  "reason": "<one sentence on why>"}
 EOF
