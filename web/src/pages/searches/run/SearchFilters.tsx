@@ -1,5 +1,12 @@
 import { CHIP, ReadRow, Row, TraitChips } from "@/components/shared"
-import { FIELDS, FILTER_ROWS, fieldHasValue, filterTraits, previewTitle } from "@/lib/agent/searchFields"
+import {
+  FIELDS,
+  FILTER_ROWS,
+  fieldHasValue,
+  filterTraits,
+  isSoftMirroredByHard,
+  previewTitle,
+} from "@/lib/agent/searchFields"
 import type { Pond } from "@/types/searches"
 
 interface SearchFiltersProps {
@@ -14,8 +21,9 @@ interface SearchFiltersProps {
 export function SearchFilters({ title, pond }: SearchFiltersProps) {
   const values = new Map(Object.entries(pond.filters))
   const hard = filterTraits(pond.traits, values, values)
-  const hardValues = new Set(hard.map((trait) => trait.value.trim().toLowerCase()))
-  const soft = pond.traits.filter((trait) => !trait.hard && !hardValues.has(trait.value.trim().toLowerCase()))
+  const soft = pond.traits.filter(
+    (trait) => !trait.hard && !hard.some((h) => isSoftMirroredByHard(trait.value, h)),
+  )
   const rows = FILTER_ROWS.flatMap((key) =>
     FIELDS.filter(
       (field) => "key" in field.control && field.control.key === key && fieldHasValue(field, values),

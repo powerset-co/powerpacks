@@ -589,3 +589,48 @@ it("deduplicates an exact-matching soft trait on display and hides soft_union se
   execute()
   expect(sent().traits).toEqual([{ value: "Software engineer", temporal: "current", meaning: "role" }])
 })
+
+it("deduplicates near-duplicate age and single-school pills without collapsing multi-company or bundled traits", () => {
+  const search: PreparedSearch = {
+    ...SEARCH,
+    filters: [
+      ...SEARCH.filters,
+      { key: "age_max", value: 29 },
+      { key: "education_names", value: ["Stanford University (Stanford)"] },
+      { key: "company_names", value: ["Google", "Stripe"] },
+    ],
+    traits: [
+      { value: "Under 30 years old", temporal: "current", meaning: "general" },
+      { value: "Attended Stanford", temporal: "all", meaning: "education" },
+      { value: "Founder of a fintech company", temporal: "current", meaning: "role" },
+      { value: "Has worked at Google", temporal: "all", meaning: "company" },
+      { value: "Has worked at Stripe", temporal: "all", meaning: "company" },
+      { value: "Age 29 or under", temporal: "all", meaning: "general", hard: true, keys: ["age_max"] },
+      {
+        value: "Went to Stanford University (Stanford)",
+        temporal: "all",
+        meaning: "education",
+        hard: true,
+        keys: ["education_names"],
+      },
+      {
+        value: "Has worked at Google or Stripe",
+        temporal: "all",
+        meaning: "company",
+        hard: true,
+        keys: ["company_names"],
+      },
+    ],
+  }
+  render(<SearchCard search={search} actions={true} />)
+  // Mirrored soft age and single-school pills collapse onto their hard pill.
+  expect(screen.queryByText("Under 30 years old")).toBeNull()
+  expect(screen.getByText("Age 29 or under")).toBeTruthy()
+  expect(screen.queryByText("Attended Stanford")).toBeNull()
+  expect(screen.getByText("Went to Stanford University (Stanford)")).toBeTruthy()
+  // Bundled and multi-company soft traits stay visible.
+  expect(screen.getByText("Founder of a fintech company")).toBeTruthy()
+  expect(screen.getByText("Has worked at Google")).toBeTruthy()
+  expect(screen.getByText("Has worked at Stripe")).toBeTruthy()
+  expect(screen.getByText("Has worked at Google or Stripe")).toBeTruthy()
+})
