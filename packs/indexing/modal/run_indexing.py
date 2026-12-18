@@ -149,6 +149,7 @@ def main() -> int:
     os.environ.setdefault("POWERPACKS_OPENAI_SERVICE_TIER", "default")
     os.environ.setdefault("POWERPACKS_OPENAI_CONCURRENCY", "256")
     os.environ.setdefault("POWERPACKS_OPENAI_TIMEOUT_SECONDS", "300")
+    os.environ.setdefault("POWERPACKS_ROLE_BATCH_SIZE", "40")
     # The duckdb shim defaults to a 2GB memory_limit; DuckDB also misdetects the
     # container's RAM, so a full-network build OOMs at ~1.8GB. The indexing
     # sandbox has 16GB, so lift the limit (leaving headroom for python + OS).
@@ -326,9 +327,20 @@ def main() -> int:
         return 0
     finally:
         # Save paid enrichment even when a late pipeline stage, DuckDB, or
-        # persistence fails. Skip any partially written file without losing the
-        # completed stages; app.py commits until this process exits.
+        # persistence fails. If enrich_roles_checkpointed wrote chunk files before
+        # failing, consolidate them so paid classifications merge into the shared
+        # artifact cache instead of being lost.
         if not args.no_refresh_cache:
+            roles_dst = work / "roles/roles_with_dense_text.jsonl"
+            roles_chunks_dir = work / "roles/chunks"
+            if (not roles_dst.exists() or roles_dst.stat().st_size == 0) and roles_chunks_dir.is_dir():
+                chunk_files = sorted(roles_chunks_dir.glob("roles.*.jsonl"))
+                if chunk_files:
+                    roles_dst.parent.mkdir(parents=True, exist_ok=True)
+                    with roles_dst.open("wb") as out_handle:
+                        for chunk_file in chunk_files:
+                            out_handle.write(chunk_file.read_bytes())
+                    print(f"[run-in-sandbox] rescued {len(chunk_files)} role chunk(s) into {roles_dst.name}", flush=True)
             for rel_src, rel_cache in WORK_TO_CACHE.items():
                 src = work / rel_src
                 if not src.exists() or src.stat().st_size == 0:
