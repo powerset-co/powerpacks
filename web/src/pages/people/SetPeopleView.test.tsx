@@ -1,0 +1,111 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { afterEach, beforeAll, expect, it, vi } from "vitest"
+
+import { SetPeopleView } from "./SetPeopleView"
+
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 800 })
+  if (!("ResizeObserver" in globalThis)) {
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      value: class {
+        observe = () => undefined
+        unobserve = () => undefined
+        disconnect = () => undefined
+      },
+    })
+  }
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.resetAllMocks()
+})
+
+function json(payload: unknown): Response {
+  return new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  })
+}
+
+it("searches all people in a set and opens a profile drawer with current and past experience", async () => {
+  const fetchMock = vi.fn((url: string) => {
+    if (url.startsWith("/api/set-people/person")) {
+      return Promise.resolve(
+        json({
+          id: "p-rag",
+          full_name: "Raghavendra Prabhu",
+          headline: "VP of Engineering at Headway",
+          hydrated_context: {
+            name: "Raghavendra Prabhu",
+            headline: "VP of Engineering at Headway",
+            location: "Saratoga, California",
+            positions: [
+              {
+                title: "VP of Engineering",
+                company_name: "Headway",
+                is_current: true,
+                start_date: "2026-03-01",
+              },
+              {
+                title: "CTO / Head of Engineering",
+                company_name: "Covariant",
+                is_current: false,
+                start_date: "2020-12-01",
+                end_date: "2023-06-01",
+              },
+            ],
+          },
+        }),
+      )
+    }
+    return Promise.resolve(
+      json({
+        totalCount: 1,
+        resultsReturned: 1,
+        hasMore: false,
+        leads: [
+          {
+            person_id: "p-rag",
+            name: "Raghavendra Prabhu",
+            title: "VP of Engineering at Headway",
+            company: "Headway",
+            location: "Saratoga, California",
+            linkedin_url: "https://www.linkedin.com/in/rvprabhu/",
+            profile_picture_url: null,
+            interaction_level: "51-100",
+            operators: [
+              {
+                operator_id: "op-1",
+                operator_name: "Jonathan Swanson",
+                source_channels: ["gmail", "linkedin"],
+              },
+            ],
+          },
+        ],
+      }),
+    )
+  })
+  vi.stubGlobal("fetch", fetchMock)
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <SetPeopleView setId="set-powerset" scopePicker={null} />
+    </QueryClientProvider>,
+  )
+
+  expect(await screen.findByText("Raghavendra Prabhu")).toBeTruthy()
+  expect(screen.getByText("Jonathan Swanson")).toBeTruthy()
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search people in set" }), {
+    target: { value: "rag" },
+  })
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes("search=rag"))).toBe(true))
+
+  fireEvent.click(screen.getByRole("button", { name: "Raghavendra Prabhu" }))
+  expect(await screen.findByText(/CTO \/ Head of Engineering · Covariant/)).toBeTruthy()
+  expect(screen.getByText("Current")).toBeTruthy()
+  expect(screen.getByText("Past")).toBeTruthy()
+})

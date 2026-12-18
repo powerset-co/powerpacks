@@ -2,13 +2,17 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Outlet, useLocation, useMatch, useNavigate, useSearchParams } from "react-router-dom"
 
 import { Toast, type ToastMessage } from "@/components/shared"
+import { ScopePicker } from "@/components/shared/ScopePicker"
 import { useInert } from "@/hooks/useInert"
+import { useSearchScope } from "@/lib/agent/useSearchScope"
 import { HOME } from "@/lib/nav"
 import { LOGBOOK_PATH, openedFromList, readerHref, readerScope, type ReaderState } from "@/lib/people/logbook"
+import type { ChatScope } from "@/types/searches"
 
 import { useLogbook } from "./hooks/useLogbook"
 import type { ReaderContext } from "./logbook/LogbookReader"
 import { PeopleWorkspace } from "./PeopleWorkspace"
+import { SetPeopleView } from "./SetPeopleView"
 import "./styles/page.css"
 
 /**
@@ -41,7 +45,34 @@ export function PeoplePage() {
   // reader already shows everything).
   const navigate = useNavigate()
   const location = useLocation()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
+  const searchScope = useSearchScope()
+  const selectedSet = params.get("set")
+  const localDb = searchScope.data?.local_db ?? null
+  const scopeValue: ChatScope | null = selectedSet
+    ? { set_id: selectedSet }
+    : localDb
+      ? { local_db: localDb }
+      : null
+  const onPickScope = useCallback(
+    (next: ChatScope) => {
+      const updated = new URLSearchParams(params)
+      if ("set_id" in next) {
+        updated.set("set", next.set_id)
+      } else {
+        updated.delete("set")
+      }
+      setParams(updated, { replace: true })
+    },
+    [params, setParams],
+  )
+  const scopePicker = (
+    <ScopePicker
+      value={scopeValue}
+      onChange={onPickScope}
+      className="h-8 w-auto max-w-[280px] gap-2 rounded-sm border-line-strong bg-background pl-2.5 pr-2 text-[13px] text-foreground"
+    />
+  )
   const openLogbooks = useCallback(
     (slugs: readonly string[]) => {
       const state: ReaderState = { fromList: true }
@@ -67,10 +98,23 @@ export function PeoplePage() {
   const logbook = useLogbook(setToast, openBuilt)
   const context: ReaderContext = { building: logbook.building, build: logbook.build, list: HOME }
 
+  if (selectedSet && !reading) {
+    return (
+      <div className="people-page">
+        <SetPeopleView key={selectedSet} setId={selectedSet} scopePicker={scopePicker} />
+      </div>
+    )
+  }
+
   return (
     <div className="people-page" data-reading={reading || undefined}>
       <div ref={list} className="people-page-list" aria-hidden={reading || undefined}>
-        <PeopleWorkspace reading={reading} logbook={logbook} onView={openLogbooks} />
+        <PeopleWorkspace
+          reading={reading}
+          logbook={logbook}
+          onView={openLogbooks}
+          scopePicker={scopePicker}
+        />
       </div>
       <Outlet context={context} />
       <Toast toast={toast} onDismiss={dismiss} className="toast leading-[1.45]" />

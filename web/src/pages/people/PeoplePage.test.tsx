@@ -341,6 +341,7 @@ describe("PeoplePage", () => {
             (url) =>
               !url.includes("/logbook") &&
               !url.includes("/sets") &&
+              !url.includes("/search/scope") &&
               !url.endsWith("/signals") &&
               !url.endsWith("/api/features"),
           )

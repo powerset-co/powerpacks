@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useSearchParams } from "react-router-dom"
 
 import { EmptyState, PageHeader, Toast } from "@/components/shared"
@@ -32,11 +32,12 @@ interface PeopleWorkspaceProps {
   // The page's one Logbook build (PeoplePage), and opening saved logbooks in the reader.
   logbook: ReturnType<typeof useLogbook>
   onView: (slugs: readonly string[]) => void
+  scopePicker?: ReactNode
 }
 
 // The page: the view's list read from the server a slice at a time (its filters, search and sort
 // in SQL), with one write for the worth call.
-export function PeopleWorkspace({ reading, logbook, onView }: PeopleWorkspaceProps) {
+export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: PeopleWorkspaceProps) {
   const [params, setParams] = useSearchParams()
   const initialParams = reading ? new URLSearchParams() : params
   const filters = useFilters(initialParams)
@@ -229,7 +230,9 @@ export function PeopleWorkspace({ reading, logbook, onView }: PeopleWorkspacePro
     <PeopleShell
       main={
         <>
-          <PageHeader title="People" data-head />
+          <PageHeader title="People" data-head>
+            {scopePicker}
+          </PageHeader>
           <FilterBar
             ref={search}
             text={view.text}

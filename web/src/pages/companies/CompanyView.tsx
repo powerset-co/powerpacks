@@ -1,5 +1,5 @@
-import { useQuery } from "@tanstack/react-query"
-import { useState } from "react"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import { useEffect, useState } from "react"
 
 import { CompanyLogo, EmptyState } from "@/components/shared"
 import { Badge } from "@/components/ui/badge"
@@ -16,22 +16,7 @@ import { CardHead, PageTable, Pager } from "./parts"
 import { CARD, count, location, WIDE_ONLY } from "./table"
 
 export const PEOPLE_PAGE_SIZE = 50
-
-// The cloud page's people box: every word of the query starts a word of the name.
-function normalize(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()
-}
-
-function matches(person: CompanyPerson, query: string): boolean {
-  const words = normalize(query).split(" ").filter(Boolean)
-  const name = normalize(person.name)
-  if (!words.length || name.includes(words.join(" "))) return true
-  const parts = name.split(" ")
-  return words.every((word) => parts.some((part) => part.startsWith(word)))
-}
+const TYPING_MS = 200
 
 /** The person's LinkedIn profile; the cloud's placeholder people ("synth-…") have none. */
 function profile(person: CompanyPerson): string {
@@ -43,22 +28,30 @@ function tenure(years: number | null): string {
   return years != null && years > 0 ? `${years}y` : "–"
 }
 
-/** One company: its header, then the people with a position there, a page at a time. */
+/** One company: its header, then all people with a current or past position there, searched server-side. */
 export function CompanyView({
   company,
   scope,
-  allPositions,
   onBack,
 }: {
   company: Company
   scope: CompanyScope
-  allPositions: boolean
   onBack: () => void
 }) {
   const [page, setPage] = useState(0)
   const [query, setQuery] = useState("")
+  const [settledQuery, setSettledQuery] = useState("")
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSettledQuery(query.trim())
+      setPage(0)
+    }, TYPING_MS)
+    return () => clearTimeout(timer)
+  }, [query])
+
   const people_page = useQuery({
-    queryKey: ["company-people", scope, company.id, allPositions, page],
+    queryKey: ["company-people", scope, company.id, settledQuery, page],
     queryFn: async () => {
       const response = await searchCompanies({
         scope,
@@ -66,15 +59,17 @@ export function CompanyView({
         name: company.name,
         include_people: true,
         include_descriptions: false,
-        position_type: allPositions ? "all" : "current",
+        position_type: "all",
         people_limit: PEOPLE_PAGE_SIZE,
         people_offset: page * PEOPLE_PAGE_SIZE,
+        ...(settledQuery ? { people_query: settledQuery } : {}),
         people_sort: "current",
         people_dir: "desc",
         limit: 10,
       })
       return response.companies.find(({ id }) => id === company.id) ?? company
     },
+    placeholderData: keepPreviousData,
     retry: false,
   })
   const loaded = people_page.data ?? null
@@ -89,7 +84,6 @@ export function CompanyView({
     enabled: personIds.length > 0,
     retry: false,
   })
-  const filtered = people.filter((person) => matches(person, query))
   const pages = Math.max(1, Math.ceil(shown.people_count / PEOPLE_PAGE_SIZE))
   const start = page * PEOPLE_PAGE_SIZE
   const where = location(shown)
@@ -110,7 +104,7 @@ export function CompanyView({
         </div>
         <div className="text-[13px] text-muted-foreground sm:text-right">
           <div>Headcount: {count(shown.headcount)}</div>
-          <div>People: {count(shown.people_count)}</div>
+          <div>People: {count(company.people_count)}</div>
         </div>
       </section>
 
@@ -119,7 +113,7 @@ export function CompanyView({
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search people by name..."
+            placeholder="Search people by name or title..."
             aria-label="Search people by name"
             className="h-8 w-full sm:w-[320px]"
           />
@@ -129,14 +123,14 @@ export function CompanyView({
         ) : !loaded ? (
           <EmptyState className="my-6">Loading people…</EmptyState>
         ) : !people.length ? (
-          <EmptyState className="my-6">No people found for this company.</EmptyState>
-        ) : !filtered.length ? (
-          <EmptyState className="my-6">No people matched that name search.</EmptyState>
+          <EmptyState className="my-6">
+            {settledQuery ? "No people matched that search." : "No people found for this company."}
+          </EmptyState>
         ) : (
           <>
             <p className="m-0 px-5 pt-3 text-xs text-muted-foreground">
               Showing {start + 1}–{start + people.length} of {shown.people_count.toLocaleString()}
-              {filtered.length !== people.length ? ` (${filtered.length} matches on this page)` : ""}
+              {settledQuery ? ` matching “${settledQuery}”` : ""}
             </p>
             <PageTable
               label="People"
@@ -148,7 +142,7 @@ export function CompanyView({
                 { label: "Current/Past" },
               ]}
               grid="grid-cols-[minmax(0,1.1fr)_minmax(0,1.3fr)_minmax(150px,1fr)_56px_104px] max-[680px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px]"
-              items={filtered}
+              items={people}
               getKey={(person) => `${person.id}:${person.position_title}`}
               cells={(person) => {
                 const attr = attributionQuery.data?.attribution[person.id] ?? null

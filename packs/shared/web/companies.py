@@ -31,9 +31,10 @@ class _SearchRequest(BaseModel):
     dir: Literal['asc', 'desc'] = 'desc'
     include_people: bool = False
     include_descriptions: bool = True
-    position_type: Literal['current', 'all'] = 'current'
+    position_type: Literal['current', 'all'] = 'all'
     people_limit: int = Field(default=10, ge=1, le=2000)
     people_offset: int = Field(default=0, ge=0)
+    people_query: str | None = Field(default=None, max_length=200)
     people_sort: Literal['current', 'status', 'name', 'tenure'] = 'current'
     people_dir: Literal['asc', 'desc'] = 'desc'
     limit: int = Field(default=20, ge=1, le=100)
@@ -149,6 +150,25 @@ def _person(positions: list[dict], profile: dict) -> dict:
     }
 
 
+def _matches_people_query(person: dict[str, Any], words: list[str]) -> bool:
+    if not words:
+        return True
+    name = ' '.join(str(person.get('name') or '').lower().split())
+    joined = ' '.join(words)
+    if joined in name:
+        return True
+    titles = ' '.join(
+        ' '.join(str(pos.get('position_title') or '').lower().split())
+        for pos in (person.get('all_positions') or [])
+        if pos.get('position_title')
+    )
+    haystack = f"{name} {' '.join(str(person.get('position_title') or '').lower().split())} {titles}".strip()
+    if joined in haystack:
+        return True
+    parts = haystack.split()
+    return all(any(part.startswith(word) for part in parts) for word in words)
+
+
 def _people_sort_key(person: dict, request: _SearchRequest) -> tuple:
     return people_sort_key(
         person,
@@ -210,6 +230,11 @@ def _search_local(request: _SearchRequest, store: resolver.LocalDuckDBSearchStor
         }
         if request.include_people:
             people = [_person(positions, profiles.get(person_id, {})) for person_id, positions in people_groups.items()]
+            query_words = [word for word in ' '.join(str(request.people_query or '').lower().split()).split() if word]
+            if query_words:
+                people = [person for person in people if _matches_people_query(person, query_words)]
+                company['people_count'] = len(people)
+                company['people_has_more'] = request.people_offset + request.people_limit < len(people)
             people.sort(key=lambda person: _people_sort_key(person, request),
                         reverse=request.people_dir == 'desc' and request.people_sort in ('name', 'tenure'))
             company['people'] = people[request.people_offset:request.people_offset + request.people_limit]

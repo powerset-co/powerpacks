@@ -43,7 +43,7 @@ export function ScopePicker({
   className,
 }: ScopePickerProps) {
   const scope = useSearchScope()
-  if (!scope.data) return null
+  if (!scope.data || !Array.isArray(scope.data.sets)) return null
   const { sets: all, local_db } = scope.data
   const sets = offeredSets(scope.data)
   if (sets.length === 0 && !local_db) return null

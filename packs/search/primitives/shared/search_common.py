@@ -245,6 +245,14 @@ def _derive_company_current_from_traits(traits: list[Any]) -> bool | None:
     company_temporal = _temporal_from_traits(traits, "company")
     if company_temporal is not None:
         return company_temporal
+    # If any non-role trait (e.g. "Industrial automation experience: all") is all-time,
+    # do NOT copy a current role trait onto is_current_company — past companies must stay eligible.
+    if any(
+        _trait_value(trait, "meaning") not in {"role", "location"}
+        and _trait_value(trait, "temporal") == "all"
+        for trait in traits
+    ):
+        return None
     role_temporal = _temporal_from_traits(traits, "role")
     role_and_company = [trait for trait in traits if _trait_value(trait, "meaning") in {"role", "company"}]
     if role_temporal is not None and len(role_and_company) == len([trait for trait in traits if _trait_value(trait, "meaning") == "role"]):

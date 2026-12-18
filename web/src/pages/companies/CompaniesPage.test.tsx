@@ -113,10 +113,31 @@ function setup(
   }))
   const fetch = vi.fn((url: string, init?: RequestInit) => {
     if (url === "/api/companies/attribution") return attributionResponse()
-    const people = typeof init?.body === "string" && init.body.includes('"include_people":true')
-    return Promise.resolve(
-      json(list([people ? { ...STRIPE, people_offset: 0, people_has_more: false, people: PEOPLE } : STRIPE])),
-    )
+    const raw = sent(init)
+    const parsed = typeof raw === "object" && raw !== null ? raw : {}
+    if ("include_people" in parsed && parsed.include_people === true) {
+      const q =
+        "people_query" in parsed && typeof parsed.people_query === "string"
+          ? parsed.people_query.toLowerCase()
+          : ""
+      const matched = q
+        ? PEOPLE.filter((p) => p.name.toLowerCase().includes(q) || p.position_title.toLowerCase().includes(q))
+        : PEOPLE
+      return Promise.resolve(
+        json(
+          list([
+            {
+              ...STRIPE,
+              people_count: matched.length,
+              people_offset: 0,
+              people_has_more: false,
+              people: matched,
+            },
+          ]),
+        ),
+      )
+    }
+    return Promise.resolve(json(list([STRIPE])))
   })
   vi.stubGlobal("fetch", fetch)
   render(
@@ -214,9 +235,21 @@ it("opens a company's people with the scope its list was loaded from", async () 
       .getAllByRole("link")
       .map((link) => link.getAttribute("href")),
   ).toEqual(["https://www.linkedin.com/in/ada"])
-  // The name box narrows the loaded page.
+  // The name box queries the server across all positions (current + past), not just page 1.
   fireEvent.change(within(people).getByLabelText("Search people by name"), { target: { value: "tur" } })
-  expect(within(people).queryByText("Ada Lovelace")).toBeNull()
+  await waitFor(() =>
+    expect(
+      calls()
+        .filter(({ url }) => url === "/api/companies/search")
+        .at(-1)?.body,
+    ).toMatchObject({
+      include_people: true,
+      position_type: "all",
+      people_query: "tur",
+      people_offset: 0,
+    }),
+  )
+  await waitFor(() => expect(within(people).queryByText("Ada Lovelace")).toBeNull())
   expect(within(people).getByText("Alan Turing")).toBeTruthy()
 })
 
