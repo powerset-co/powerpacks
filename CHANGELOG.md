@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.80.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.79.2...powerpacks-v3.80.0) (2026-12-18)
+
+
+### Features
+
+* **search,people,companies:** retrieve all current+past positions, search whole company, and browse Powerset sets in People ([#1337](https://github.com/powerset-co/powerpacks/issues/1337)) ([1d38deb](https://github.com/powerset-co/powerpacks/commit/1d38deb650a01aa13573ff8e3fbb3bdc035c0a2c))
+
 ## [3.79.2](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.79.1...powerpacks-v3.79.2) (2026-12-18)
 
 
