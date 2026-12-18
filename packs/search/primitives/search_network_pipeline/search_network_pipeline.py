@@ -60,7 +60,7 @@ from packs.search.primitives.llm_rerank_candidates import capability_contract  #
 from packs.search.primitives.deep_search.results_web.model import record_quick_search  # noqa: E402
 from packs.search.primitives.search_feedback.search_feedback import log_edit  # noqa: E402
 from packs.search.primitives.search_network_pipeline.refine import rerank  # noqa: E402
-from packs.search.primitives.shared.hard_traits import soft_traits, with_hard_traits  # noqa: E402
+from packs.search.primitives.shared.hard_traits import hard_traits, soft_traits, with_hard_traits  # noqa: E402
 DEFAULT_FILTER_BATCH_SIZE = int(os.environ.get("POWERPACKS_LLM_FILTER_BATCH_SIZE", "2"))
 DEFAULT_FILTER_CONCURRENCY = int(os.environ.get("POWERPACKS_LLM_FILTER_CONCURRENCY", os.environ.get("SEARCH_V2_LLM_FILTER_MAX_CONCURRENT", "1000")))
 DEFAULT_RERANK_CONCURRENCY = int(os.environ.get("LLM_RERANK_CONCURRENCY", os.environ.get("SEARCH_V2_RERANK_MAX_CONCURRENT", "400")))
@@ -317,7 +317,11 @@ def uv_python_command(args, subcommand: str, lp: Path, extra: str = "") -> str:
 def payload_from_expand_output(out: dict[str, Any], *, backend: str = "powerset") -> dict[str, Any]:
     keys = LOCAL_PAYLOAD_KEYS if backend == "local" else PAYLOAD_KEYS
     payload = {k:v for k,v in out.items() if k in keys}
-    if payload.get("intent_type", "role_search") == "role_search" and not payload.get("traits"):
+    if (
+        payload.get("intent_type", "role_search") == "role_search"
+        and not payload.get("traits")
+        and not hard_traits(payload_filters(payload))
+    ):
         raise Failed("expand_search_request returned a role search without traits; prepare requires traits")
     return payload
 

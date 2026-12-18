@@ -130,6 +130,13 @@ class HardTraitPipelineTests(unittest.TestCase):
         # A search saved before traits existed still runs its judge.
         self.assertTrue(self.pipeline.needs_judge(args, {"traits": []}))
 
+    def test_pure_filter_expand_without_soft_traits_is_accepted_when_hard_traits_exist(self) -> None:
+        out = {"intent_type": "role_search", "role_search_filters": {"cities": ["San Francisco"]}, "traits": []}
+        payload = self.pipeline.payload_from_expand_output(out)
+        self.assertEqual(payload["role_search_filters"], {"cities": ["San Francisco"]})
+        with self.assertRaises(self.pipeline.Failed):
+            self.pipeline.payload_from_expand_output({"intent_type": "role_search", "role_search_filters": {}, "traits": []})
+
     def test_the_local_judge_scores_only_soft_traits(self) -> None:
         payload = with_hard_traits({"role_search_filters": {"cities": ["Austin"]}, "traits": [
             {"value": "Engineer", "temporal": "current", "meaning": "role"}]})
