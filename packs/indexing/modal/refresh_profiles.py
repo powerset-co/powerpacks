@@ -8,7 +8,6 @@ legacy Harmonic dump with no `fetched_at`) via `RapidApiClient.get_profile` (whi
 from __future__ import annotations
 
 import concurrent.futures
-import json
 import os
 import sys
 import time
@@ -178,10 +177,6 @@ def refresh_people_csv_profiles(
             rapid = normalize_rapidapi(raw, slug, str(norm_row.get("linkedin_url") or slug_to_url.get(slug, "")))
             if rapid:
                 merged = merge_provider_profile(norm_row, rapid, raw if isinstance(raw, dict) else None)
-                if rapid.get("work_experiences") is not None:
-                    merged["work_experiences"] = json.dumps(rapid["work_experiences"])
-                if rapid.get("education") is not None:
-                    merged["education"] = json.dumps(rapid["education"])
                 if cached.get("fetched_at"):
                     merged["enriched_at"] = cached["fetched_at"]
                 updated_rows.append(merged)
