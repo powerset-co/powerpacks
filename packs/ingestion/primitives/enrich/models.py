@@ -152,6 +152,7 @@ class EnrichConfig:
     max_workers: int = DEFAULT_RAPIDAPI_MAX_WORKERS
     max_rpm: float = DEFAULT_RAPIDAPI_MAX_RPM
     failure_retry_hours: float = DEFAULT_RAPIDAPI_FAILURE_RETRY_HOURS
+    cache_max_age_days: float | None = None
     approve_spend: bool = False
 
     def manifest_input(self) -> dict[str, Any]:
@@ -166,6 +167,7 @@ class EnrichConfig:
             "max_workers": self.max_workers,
             "max_rpm": self.max_rpm,
             "failure_retry_hours": self.failure_retry_hours,
+            "cache_max_age_days": self.cache_max_age_days,
             "approve_spend": self.approve_spend,
         }
 
@@ -182,6 +184,7 @@ def build_config(
     max_workers: int | None = None,
     max_rpm: float | None = None,
     failure_retry_hours: float | None = None,
+    cache_max_age_days: float | None = None,
     approve_spend: bool = False,
 ) -> EnrichConfig:
     """Build a frozen EnrichConfig, resolving `None` throughput knobs (the
@@ -198,6 +201,7 @@ def build_config(
         max_workers=int(max_workers) if max_workers else DEFAULT_RAPIDAPI_MAX_WORKERS,
         max_rpm=float(max_rpm) if max_rpm is not None else DEFAULT_RAPIDAPI_MAX_RPM,
         failure_retry_hours=float(failure_retry_hours) if failure_retry_hours is not None else DEFAULT_RAPIDAPI_FAILURE_RETRY_HOURS,
+        cache_max_age_days=float(cache_max_age_days) if cache_max_age_days is not None else None,
         approve_spend=approve_spend,
     )
 

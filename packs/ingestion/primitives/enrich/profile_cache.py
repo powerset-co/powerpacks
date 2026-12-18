@@ -36,11 +36,17 @@ Changelog:
 
 from __future__ import annotations
 
+import os
 import sys
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+# Default disk-cache TTL (days) when callers opt into freshness checks (e.g. Modal
+# imports/indexing). Legacy pre-seeded Harmonic dumps carry no fetched_at and are
+# treated as stale whenever max_age_days > 0.
+DEFAULT_PROFILE_CACHE_MAX_AGE_DAYS = float(os.environ.get("POWERPACKS_PROFILE_CACHE_MAX_AGE_DAYS", "30"))
 
 # Repo-root bootstrap so `packs.*` imports work in module AND script mode
 # (script-mode never imports the package __init__, so this must be in-file).
@@ -123,7 +129,28 @@ def indexed_profile_cache_path(cache_dir: Path | str | None, public_identifier: 
     return profile_cache_path(cache_dir, public_identifier)
 
 
-def read_usable_cached_profile(cache_path: Path | None) -> dict[str, Any] | None:
+def is_cached_profile_fresh(record: dict[str, Any] | None, max_age_days: float | None) -> bool:
+    """True when *record* is within *max_age_days*.
+
+    `max_age_days is None` or `<= 0` disables age checks (offline/cache-first callers).
+    When enabled, a missing or unparseable timestamp (e.g. legacy Harmonic dumps with no
+    `fetched_at`) is treated as stale so online callers refresh from the gateway cache.
+    """
+    if not isinstance(record, dict):
+        return False
+    if max_age_days is None or max_age_days <= 0:
+        return True
+    fetched = parse_iso(str(record.get("fetched_at") or record.get("last_checked_at") or ""))
+    if fetched is None:
+        return False
+    return datetime.now(timezone.utc) < fetched + timedelta(days=max_age_days)
+
+
+def read_usable_cached_profile(
+    cache_path: Path | None,
+    *,
+    max_age_days: float | None = None,
+) -> dict[str, Any] | None:
     if not cache_path or not cache_path.exists():
         return None
     cached = read_json(cache_path, None)
@@ -132,11 +159,11 @@ def read_usable_cached_profile(cache_path: Path | None) -> dict[str, Any] | None
     normalized = cached.get("normalized_profile")
     raw = cached.get("raw_response")
     if isinstance(normalized, dict) and normalized.get("success") is True and isinstance(raw, dict):
-        return cached
+        return cached if is_cached_profile_fresh(cached, max_age_days) else None
     raw = raw if isinstance(raw, dict) else cached
     normalized = normalize_linkedin_profile(raw)
     if normalized.get("success") is True:
-        return {
+        record = {
             "fetched_at": cached.get("fetched_at") or cached.get("last_checked_at") or "",
             "last_checked_at": cached.get("last_checked_at") or cached.get("fetched_at") or "",
             "public_identifier": cached.get("public_identifier") or normalized.get("public_identifier") or cache_path.stem,
@@ -144,6 +171,7 @@ def read_usable_cached_profile(cache_path: Path | None) -> dict[str, Any] | None
             "raw_response": raw,
             "normalized_profile": normalized,
         }
+        return record if is_cached_profile_fresh(record, max_age_days) else None
     return None
 
 
@@ -193,16 +221,26 @@ def classify_rapidapi_cache_status(
     profile_cache_dir: Path,
     retry_hours: float,
     cache_index: set[str] | None = None,
+    *,
+    max_age_days: float | None = None,
 ) -> tuple[str, str, Path | None, dict[str, Any] | None]:
     public_identifier = row.get("public_identifier") or extract_public_identifier(row.get("linkedin_url") or "")
     cache_path = indexed_profile_cache_path(profile_cache_dir, public_identifier, cache_index)
     if cached_profile_from_row(row) is not None:
-        return "hit", "input rapidapi_response", cache_path, None
+        if max_age_days is None or max_age_days <= 0 or is_cached_profile_fresh(
+            {"fetched_at": row.get("enriched_at") or row.get("provider_enriched_at") or ""},
+            max_age_days,
+        ):
+            return "hit", "input rapidapi_response", cache_path, None
     cached_file_exists = bool(cache_path and cache_path.exists())
     if cache_index is not None:
         cached_file_exists = any(slug in cache_index for slug in cache_slug_candidates(public_identifier))
-    if cached_file_exists and read_usable_cached_profile(cache_path):
-        return "hit", "profile cache", cache_path, None
+    if cached_file_exists:
+        usable = read_usable_cached_profile(cache_path)
+        if usable is not None:
+            if is_cached_profile_fresh(usable, max_age_days):
+                return "hit", "profile cache", cache_path, None
+            return "miss", "cache entry stale", cache_path, None
     recent_failure = recent_cached_failure(cache_path, retry_hours)
     if recent_failure:
         return "recent_failure", "recent provider failure", cache_path, recent_failure

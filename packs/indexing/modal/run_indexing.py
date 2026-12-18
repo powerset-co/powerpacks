@@ -30,6 +30,7 @@ REPO = Path("/repo")
 sys.path.insert(0, str(REPO))
 
 from packs.indexing.lib.people import index_fingerprint  # noqa: E402
+from packs.indexing.modal.refresh_profiles import refresh_people_csv_profiles  # noqa: E402
 from packs.indexing.modal.sandbox_common import (  # noqa: E402
     APP_COMMIT_BARRIER_ENV,
     READY_STATUS_NAME,
@@ -38,6 +39,9 @@ from packs.indexing.modal.sandbox_common import (  # noqa: E402
     now_iso,
     sync_volume,
     write_status,
+)
+from packs.ingestion.primitives.enrich.profile_cache import (  # noqa: E402
+    DEFAULT_PROFILE_CACHE_MAX_AGE_DAYS,
 )
 from packs.indexing.primitives.build_processing_pipeline.build_processing_pipeline import STEPS  # noqa: E402
 from packs.indexing.primitives.enrich_companies_checkpointed.rapidapi_company import DEFAULT_COMPANY_MAX_RPM  # noqa: E402
@@ -117,6 +121,10 @@ def main() -> int:
     ap.add_argument("--compute-threads", type=int, default=16)
     ap.add_argument("--persist-artifacts", action="store_true")
     ap.add_argument("--no-refresh-cache", action="store_true")
+    ap.add_argument("--no-refresh-profiles", action="store_true",
+                    help="skip refreshing stale (>max-age) LinkedIn profiles from the shared cache/gateway before indexing")
+    ap.add_argument("--profile-cache-max-age-days", type=float, default=DEFAULT_PROFILE_CACHE_MAX_AGE_DAYS,
+                    help="max age in days for cached LinkedIn profiles before re-checking proxy.powerset.dev")
     ap.add_argument("--enrich", action="store_true",
                     help="allow paid OpenAI calls for cache misses (requires OPENAI_API_KEY in the sandbox)")
     ap.add_argument("--no-skip-unresolved-companies", action="store_true",
@@ -155,6 +163,25 @@ def main() -> int:
     write_status(run_vol, status | {"code": "seed", "left_seconds": seconds_left("estimate")})
 
     (work / "unified/roles").mkdir(parents=True, exist_ok=True)
+    effective_people_csv = str(people_csv_path)
+    if (
+        not args.no_refresh_profiles
+        and args.profile_cache_max_age_days > 0
+        and people_csv_path.is_file()
+        and os.environ.get("POWERSET_API_KEY")
+    ):
+        refreshed_csv = work / "people.refreshed.csv"
+        refresh_stats = refresh_people_csv_profiles(
+            people_csv_path,
+            refreshed_csv,
+            cache_root / "profile_cache_v2",
+            max_age_days=args.profile_cache_max_age_days,
+        )
+        print(f"[run-in-sandbox] profile refresh: {json.dumps(refresh_stats)}", flush=True)
+        (run_vol / "profile-refresh-stats.json").write_text(json.dumps(refresh_stats, indent=2))
+        if refreshed_csv.is_file():
+            effective_people_csv = str(refreshed_csv)
+
     seed_map = {
         "seeds/founder_enrichment.jsonl": "unified/roles/founder_enrichment.jsonl",
         "seeds/inferred_ages.jsonl": "unified/inferred_ages.jsonl",
@@ -168,7 +195,7 @@ def main() -> int:
     pipeline_cmd = [
         sys.executable, str(BENCH), str(run_vol / "bench-pipeline.json"),
         sys.executable, str(PIPELINE), "run",
-        "--input", args.people_csv,
+        "--input", effective_people_csv,
         "--output-dir", str(work),
         "--default-operator-id", args.operator_id,
         "--role-input-classifications", str(artifacts / "roles_with_dense_text.jsonl"),
@@ -261,7 +288,7 @@ def main() -> int:
             "--records-dir", str(work),
             "--output-dir", str(work),
             "--operator-id", args.operator_id,
-            "--person-profiles-csv", args.people_csv,
+            "--person-profiles-csv", effective_people_csv,
             "--force",
         ]).returncode
         if duckdb_code != 0:

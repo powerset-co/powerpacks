@@ -278,6 +278,7 @@ class LinkedInImportConfig:
     max_workers: int | None = None
     max_rpm: float | None = None
     failure_retry_hours: float | None = None
+    cache_max_age_days: float | None = None
     approve_spend: bool = False
 
     def manifest_input(self) -> dict[str, Any]:
@@ -472,6 +473,7 @@ class LinkedInImport(Node):
             max_workers=self.cfg.max_workers,
             max_rpm=self.cfg.max_rpm,
             failure_retry_hours=self.cfg.failure_retry_hours,
+            cache_max_age_days=self.cfg.cache_max_age_days,
             approve_spend=self.cfg.approve_spend,
         )
         return people_enrichment.EnrichPeople(cfg).run()
@@ -499,6 +501,7 @@ class LinkedInImport(Node):
             max_workers=args.max_workers,
             max_rpm=args.max_rpm,
             failure_retry_hours=args.failure_retry_hours,
+            cache_max_age_days=getattr(args, "cache_max_age_days", None),
             approve_spend=args.approve_spend,
         )
         node = cls(cfg)

@@ -337,10 +337,14 @@ class EnrichQueuePrepare(Node):
         # filesystem (e.g. a Modal volume) where per-file round-trip latency
         # dominates; overlap the reads. Results stay in input order.
         classifications: list[tuple[str, str, Path | None, dict[str, Any] | None]] = []
+        cache_max_age_days = cfg.cache_max_age_days
         if provider_rows:
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(32, len(provider_rows))) as pool:
                 classifications = list(pool.map(
-                    lambda row: classify_rapidapi_cache_status(row, profile_cache_dir, failure_retry_hours, cache_index),
+                    lambda row: classify_rapidapi_cache_status(
+                        row, profile_cache_dir, failure_retry_hours, cache_index,
+                        max_age_days=cache_max_age_days,
+                    ),
                     provider_rows,
                 ))
         classification_iter = iter(classifications)
@@ -508,6 +512,7 @@ class EnrichLinkedInProfiles(Node):
                     public_identifier,
                     linkedin_url,
                     cache_dir=profile_cache_dir,
+                    max_age_days=cfg.cache_max_age_days,
                     wait_for_attempt=rate_limiter.wait,
                 )
                 rapid.setdefault("error", str(rapid.get("detail") or ""))
@@ -847,6 +852,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-workers", type=int, default=DEFAULT_RAPIDAPI_MAX_WORKERS)
     run.add_argument("--max-rpm", type=float, default=DEFAULT_RAPIDAPI_MAX_RPM)
     run.add_argument("--failure-retry-hours", type=float, default=DEFAULT_RAPIDAPI_FAILURE_RETRY_HOURS)
+    run.add_argument("--cache-max-age-days", type=float, default=None, help="Treat cached profiles older than this many days (or lacking fetched_at) as stale")
     run.add_argument("--limit", type=int, help=argparse.SUPPRESS)
 
     status = sub.add_parser("status")
@@ -886,6 +892,7 @@ def main(argv: list[str] | None = None) -> int:
             max_workers=args.max_workers,
             max_rpm=args.max_rpm,
             failure_retry_hours=args.failure_retry_hours,
+            cache_max_age_days=args.cache_max_age_days,
             approve_spend=args.approve_spend,
         )).run()
         emit(manifest_emit_payload(manifest))

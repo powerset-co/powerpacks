@@ -120,3 +120,40 @@ def index_people(operator_id: str, max_usd: float) -> None:
         "--compute-threads", "16",
         "--enrich", "--max-usd", str(max_usd),
     ])
+
+
+_SYNTHETIC_OPERATOR_PREFIXES = ("00000000-", "22222222-")
+
+
+@app.function(
+    image=image,
+    volumes={"/data": volume},
+    secrets=[modal.Secret.from_name("powerset-openai"), powerset_api_secret()],
+    schedule=modal.Cron("0 10 1 * *"),
+    cpu=2,
+    memory=2048,
+    timeout=TIMEOUT,
+)
+def monthly_refresh_operators(max_usd_per_operator: float = 50.0) -> dict[str, str]:
+    """Monthly (1st of month, 10:00 UTC) stale-profile refresh + index rebuild across operators.
+
+    Runs sequentially so the first operator hydrates `/data/cache/profile_cache_v2` and
+    `/data/cache/artifacts` and overlapping teammates reuse them for free.
+    """
+    ops_root = Path("/data/operators")
+    results: dict[str, str] = {}
+    if not ops_root.is_dir():
+        return results
+    for op_dir in sorted(ops_root.iterdir()):
+        op_id = op_dir.name
+        if not op_dir.is_dir() or op_id.startswith(_SYNTHETIC_OPERATOR_PREFIXES):
+            continue
+        if not (op_dir / "input/people.csv").is_file():
+            continue
+        try:
+            index_people.remote(op_id, max_usd_per_operator)
+            results[op_id] = "ok"
+        except Exception as exc:  # noqa: BLE001 - continue remaining operators if one fails
+            print(f"[monthly-refresh] operator {op_id} failed: {exc}", flush=True)
+            results[op_id] = f"error: {exc}"
+    return results

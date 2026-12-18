@@ -102,3 +102,18 @@ class ChromeProfilesTest(unittest.TestCase):
         self.assertEqual(copied_from(linkedin), "Default")
         self.assertEqual((google / "marker").read_text(), "google-signed-in")
         self.assertEqual(copied_from(google), "Profile 1")
+
+    def test_picking_another_profile_with_linkedin_never_clobbers_existing_linkedin_sign_in(self) -> None:
+        """One LinkedIn session per install: picking a Chrome profile (even one with its own
+        li_at cookie, e.g. while re-linking Gmail) must not overwrite an existing signed-in
+        LinkedIn browser profile."""
+        linkedin = self.root / "browser-profiles" / "linkedin"
+        google = self.root / "browser-profiles" / "google-oauth"
+        use_chrome_profile("Default", data=self.data, app=self.app, targets=(linkedin, google))
+        (linkedin / "marker").write_text("original-linkedin")
+
+        # Re-picking Default (which has li_at) keeps the existing LinkedIn profile untouched.
+        use_chrome_profile("Default", data=self.data, app=self.app, targets=(linkedin, google))
+
+        self.assertEqual((linkedin / "marker").read_text(), "original-linkedin")
+        self.assertEqual(list(linkedin.parent.glob("linkedin.bkup-*")), [])

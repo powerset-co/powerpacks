@@ -40,6 +40,9 @@ from packs.indexing.modal.sandbox_common import (  # noqa: E402
     write_status,
 )
 from packs.ingestion.primitives.common.paths import resolve_discover_source_dir  # noqa: E402
+from packs.ingestion.primitives.enrich.profile_cache import (  # noqa: E402
+    DEFAULT_PROFILE_CACHE_MAX_AGE_DAYS,
+)
 from packs.ingestion.primitives.enrich.rapidapi_client import (  # noqa: E402
     DEFAULT_RAPIDAPI_FAILURE_RETRY_HOURS,
     DEFAULT_RAPIDAPI_MAX_RPM,
@@ -94,9 +97,10 @@ def import_namespace(args: argparse.Namespace, cache_dir: Path) -> argparse.Name
         sleep_seconds=0.0,
         force_enrich=False,
         convert_only=False,
-        max_workers=DEFAULT_RAPIDAPI_MAX_WORKERS,
-        max_rpm=DEFAULT_RAPIDAPI_MAX_RPM,
+        max_workers=min(DEFAULT_RAPIDAPI_MAX_WORKERS, 32),
+        max_rpm=min(DEFAULT_RAPIDAPI_MAX_RPM, 480.0),
         failure_retry_hours=DEFAULT_RAPIDAPI_FAILURE_RETRY_HOURS,
+        cache_max_age_days=DEFAULT_PROFILE_CACHE_MAX_AGE_DAYS,
     )
 
 

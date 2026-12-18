@@ -85,12 +85,17 @@ def copied_from(target: Path | None = None) -> str | None:
 
 
 def _keep_existing(target: Path, profile: ChromeProfile) -> bool:
-    """Keep an already signed-in profile when the picked Chrome profile lacks that service's session."""
+    """Keep an already signed-in LinkedIn profile always (one LinkedIn session per install),
+    and keep an already signed-in Google profile when the picked Chrome profile lacks Google."""
     spec = _SESSION_COOKIES.get(target.name)
     if spec is None:
         return False
     attr, host, cookie = spec
-    return not getattr(profile, attr) and has_cookie(target / "Default" / "Cookies", host, cookie)
+    if not has_cookie(target / "Default" / "Cookies", host, cookie):
+        return False
+    if attr == "linkedin":
+        return True
+    return not getattr(profile, attr)
 
 
 def use_chrome_profile(folder: str, *, data: Path = CHROME_DATA, app: Path = CHROME_APP,
