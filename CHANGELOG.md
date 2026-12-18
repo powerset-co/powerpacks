@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.79.1](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.79.0...powerpacks-v3.79.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **search:** make hard traits strictly UI/UX with zero scoring impact ([#1333](https://github.com/powerset-co/powerpacks/issues/1333)) ([b97f642](https://github.com/powerset-co/powerpacks/commit/b97f642673b53a1a86e99289233fb918785f2bc9))
+
 ## [3.79.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.78.0...powerpacks-v3.79.0) (2026-12-18)
 
 
