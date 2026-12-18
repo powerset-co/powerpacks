@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.79.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.78.0...powerpacks-v3.79.0) (2026-12-18)
+
+
+### Features
+
+* **leaderboard:** add [@powerset](https://github.com/powerset).co-only Leaderboard page and sidebar link ([#1327](https://github.com/powerset-co/powerpacks/issues/1327)) ([334f199](https://github.com/powerset-co/powerpacks/commit/334f1999b5179f29ba3c1c3df92d7bf8bfc88b89))
+* **leaderboard:** show linked Gmail, WhatsApp, and iMessage accounts on hover ([#1332](https://github.com/powerset-co/powerpacks/issues/1332)) ([f858708](https://github.com/powerset-co/powerpacks/commit/f8587089fd3973fdfdd47e23b97416abfb00c358))
+* **search:** show filters as hard traits and never LLM-score them ([#1330](https://github.com/powerset-co/powerpacks/issues/1330)) ([56247db](https://github.com/powerset-co/powerpacks/commit/56247dbe1062cecf7413dbf564f5bf8f0a5d00f1))
+
+
+### Bug Fixes
+
+* **search,support:** accept pure-filter expands with hard traits and pass support prompt on stdin ([#1331](https://github.com/powerset-co/powerpacks/issues/1331)) ([e73fa49](https://github.com/powerset-co/powerpacks/commit/e73fa49628478a24d9029d4b10de8c6e82d44f04))
+* **search:** never reuse executed run dirs on duplicate searches ([#1328](https://github.com/powerset-co/powerpacks/issues/1328)) ([21fa0ed](https://github.com/powerset-co/powerpacks/commit/21fa0edec210a4600bb6390253afcd0c44ea2abd))
+
 ## [3.78.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.77.1...powerpacks-v3.78.0) (2026-12-17)
 
 
