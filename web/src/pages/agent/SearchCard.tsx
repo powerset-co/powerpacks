@@ -882,10 +882,20 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
     .filter((field): field is Field => field !== undefined)
     .filter((field) => actions || fieldHasValue(field, shownValues))
   const hard = filterTraits(search.traits, shownValues, prepared)
+  const hardValues = new Set(hard.map((trait) => trait.value.trim().toLowerCase()))
+  const visibleSoftTraits = shownTraits.filter((trait) => !hardValues.has(trait.value.trim().toLowerCase()))
   const removeFilter = (keys: string[]) => {
     const next = new Map(values)
     for (const key of keys) next.set(key, null)
     setValues(next)
+    const removedLabels = new Set(
+      hard
+        .filter((trait) => trait.keys.every((key) => keys.includes(key)))
+        .map((trait) => trait.value.trim().toLowerCase()),
+    )
+    if (removedLabels.size > 0) {
+      setTraits((prev) => prev.filter((trait) => !removedLabels.has(trait.value.trim().toLowerCase())))
+    }
   }
   const applied = [...shownValues.values()].filter(filled).length
   const estimate = search.estimate
@@ -944,14 +954,28 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
 
       {unfolded && (
         <div className="mt-5 flex min-w-0 flex-col gap-6 border-t border-line pt-6">
-          {(shownTraits.length > 0 || hard.length > 0 || actions) && (
+          {(visibleSoftTraits.length > 0 || hard.length > 0 || actions) && (
             <Traits
-              traits={shownTraits}
+              traits={visibleSoftTraits}
               filters={hard}
               editable={actions}
               typed={newTrait}
               onTyped={setNewTrait}
-              onChange={setTraits}
+              onChange={(nextVisible) => {
+                // Preserve any hidden soft traits (mirrored by a hard trait) in their original slots
+                // so cycling temporal on a visible trait never reorders hidden traits.
+                const queue = [...nextVisible]
+                const merged: SearchTrait[] = []
+                for (const trait of traits) {
+                  if (hardValues.has(trait.value.trim().toLowerCase())) {
+                    merged.push(trait)
+                  } else {
+                    const next = queue.shift()
+                    if (next) merged.push(next)
+                  }
+                }
+                setTraits([...merged, ...queue])
+              }}
               onRemoveFilter={removeFilter}
             />
           )}
