@@ -244,7 +244,8 @@ def persistent_handler(root: Path) -> type[BaseHTTPRequestHandler]:
 
         def _team(self, parsed: urllib.parse.ParseResult) -> bool:
             if (self.command, parsed.path) not in {
-                    ("GET", "/api/team"), ("GET", "/api/team/thread"), ("POST", "/api/team/ask")}:
+                    ("GET", "/api/team"), ("GET", "/api/team/thread"), ("POST", "/api/team/ask"),
+                    ("GET", "/api/team/leaderboard")}:
                 return False
             # Bootstrap starts this server before the project environment exists; the Team page's
             # agent inbox needs that environment, so it joins the path here like the mounted routes.
@@ -264,6 +265,8 @@ def persistent_handler(root: Path) -> type[BaseHTTPRequestHandler]:
             try:
                 if parsed.path == "/api/team":
                     self._json(team.members(root, me["email"]))
+                elif parsed.path == "/api/team/leaderboard":
+                    self._json(team.leaderboard(root))
                 elif parsed.path == "/api/team/thread":
                     query = urllib.parse.parse_qs(parsed.query)
                     self._json(team.thread(root, query.get("operator_id", [""])[0]))
@@ -278,6 +281,13 @@ def persistent_handler(root: Path) -> type[BaseHTTPRequestHandler]:
                     reply = json.loads(body)
                 except json.JSONDecodeError:
                     reply = {"error": body}
+                if (
+                    parsed.path == "/api/team/leaderboard"
+                    and isinstance(reply, dict)
+                    and "error" not in reply
+                    and isinstance(reply.get("detail"), str)
+                ):
+                    reply = {"error": reply["detail"]}
                 self._json(reply, error.code)
             except ValueError as error:
                 self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
