@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.79.2](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.79.1...powerpacks-v3.79.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **search-ui:** hide soft_union sector fallback and dedupe mirrored hard-trait pills ([#1335](https://github.com/powerset-co/powerpacks/issues/1335)) ([a77622a](https://github.com/powerset-co/powerpacks/commit/a77622a5f7b57a909f655c38073825b44d62eb11))
+
 ## [3.79.1](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.79.0...powerpacks-v3.79.1) (2026-12-18)
 
 
