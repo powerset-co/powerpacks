@@ -59,7 +59,7 @@ class SupportTests(unittest.TestCase):
 from pathlib import Path
 args = sys.argv[1:]
 Path(args[args.index("--output-last-message") + 1]).write_text("Setup repaired and verified.")
-print(json.dumps({"binary": sys.argv[0], "args": args, "cwd": os.getcwd(), "home": os.environ["CODEX_HOME"]}))
+print(json.dumps({"binary": sys.argv[0], "args": args, "stdin": sys.stdin.read(), "cwd": os.getcwd(), "home": os.environ["CODEX_HOME"]}))
 ''')
         binary.chmod(0o755)
         self.enterContext(patch.dict(os.environ, {"PATH": str(binary.parent) + os.pathsep + os.environ["PATH"]}))
@@ -83,10 +83,12 @@ print(json.dumps({"binary": sys.argv[0], "args": args, "cwd": os.getcwd(), "home
         assert record["cwd"] == str(root)
         assert record["home"] == str(root / support.CODEX_HOME)
         assert args[-2] == str(root / support.REPORTS / f"{current['id']}.md")
-        assert (root / support.GUIDE).read_text() in args[-1]
-        assert "First question" in args[-1] and "Setup repaired and verified." in args[-1]
-        assert args[-1].endswith("Request:\nCheck again")
-        assert "UNRELATED THREAD" not in args[-1]
+        assert args[-1] == "-"
+        prompt = record["stdin"]
+        assert (root / support.GUIDE).read_text() in prompt
+        assert "First question" in prompt and "Setup repaired and verified." in prompt
+        assert prompt.endswith("Request:\nCheck again")
+        assert "UNRELATED THREAD" not in prompt
         assert "answered_at" in saved(root, current)
         assert any(call.args == (root / ".env", current["from"]["operator_id"], "support_result",
                                  {"text": "Setup repaired and verified.", "thread_id": "support-thread",
