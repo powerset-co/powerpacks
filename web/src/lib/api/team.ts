@@ -57,6 +57,8 @@ export type LeaderboardSourceKey = "linkedin" | "gmail" | "whatsapp" | "imessage
 export interface LeaderboardSourceStatus {
   linked: boolean
   contacts: number
+  /** Linked mailbox emails (gmail) or phone/handle identifiers (whatsapp, imessage). */
+  accounts?: string[]
 }
 
 export interface LeaderboardEntry {

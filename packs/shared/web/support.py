@@ -19,6 +19,8 @@ GUIDE = Path("packs/shared/skills/remote-assist.md")
 REPORTS = Path(".powerpacks/desktop/support")
 CODEX_HOME = Path(".powerpacks/desktop/codex")
 RUN_TIMEOUT_SECONDS = 60 * 60
+MAX_THREAD_MESSAGES = 10
+MAX_THREAD_CHARS = 16_000
 _LOG = logging.getLogger(__name__)
 
 
@@ -33,12 +35,15 @@ def _thread(message: dict, repo_root: Path) -> str:
             continue
         previous.append(row)
     lines = []
-    for row in sorted(previous, key=lambda row: (row["created_at"], row["id"])):
+    for row in sorted(previous, key=lambda row: (row["created_at"], row["id"]))[-MAX_THREAD_MESSAGES:]:
         lines.append(f"{row['kind']}: {row['payload']['text']}")
         report = repo_root / REPORTS / f"{row['id']}.md"
         if row["kind"] == "support_request" and report.exists():
             lines.append(f"support_result: {report.read_text(encoding='utf-8')}")
-    return "\n\n".join(lines)
+    joined = "\n\n".join(lines)
+    if len(joined) > MAX_THREAD_CHARS:
+        return "...(earlier turns omitted)\n\n" + joined[-MAX_THREAD_CHARS:]
+    return joined
 
 
 def _run(message: dict, repo_root: Path) -> str:
@@ -74,7 +79,10 @@ def _run(message: dict, repo_root: Path) -> str:
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             _LOG.warning("Support Codex: %s: %s", type(error).__name__, error)
-            failure = f"{type(error).__name__}"
+            if isinstance(error, OSError) and error.errno is not None:
+                failure = f"{type(error).__name__} (errno {error.errno}: {error.strerror})"
+            else:
+                failure = f"{type(error).__name__}"
     text = report.read_text(encoding="utf-8").strip() if report.exists() else ""
     if completed is None or completed.returncode != 0 or not text:
         # Never cache a crashed or empty run: keep the log for inspection and allow retries.

@@ -33,7 +33,7 @@ from dotenv import dotenv_values
 
 from packs.powerset.primitives.agent_inbox import agent_inbox
 from packs.powerset.primitives.pull_runtime_keys import pull_runtime_keys as auth
-from packs.shared.web import support
+from packs.shared.web import support, team
 
 HEARTBEAT_SECONDS = 30
 REFRESH_SECONDS = 20 * 3600
@@ -98,6 +98,15 @@ async def _poll(*, repo_root: Path, env_file: Path) -> None:
         else:
             STATUS["state"] = "connected"
             backoff = 1
+            try:
+                await asyncio.to_thread(
+                    team.report_linked_accounts,
+                    repo_root,
+                    env_file=env_file,
+                    min_interval_seconds=1800,
+                )
+            except (SystemExit, Exception) as exc:
+                _LOG.debug("Linked accounts sync skipped: %s", exc)
         await asyncio.to_thread(WAKE.wait, delay)
 
 

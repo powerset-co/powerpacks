@@ -81,6 +81,31 @@ class LeaderboardWebRouteTests(unittest.TestCase):
         self.assertEqual(code, 403)
         self.assertEqual(payload, {"error": "Powerset workspace only"})
 
+    def test_local_linked_accounts_reads_gmail_whatsapp_and_imessage_handles(self) -> None:
+        import sqlite3
+
+        wa_dir = self.root / ".powerpacks/messages/wacli"
+        wa_dir.mkdir(parents=True)
+        with sqlite3.connect(wa_dir / "session.db") as conn:
+            conn.execute("CREATE TABLE whatsmeow_device (jid TEXT)")
+            conn.execute("INSERT INTO whatsmeow_device (jid) VALUES ('14155550101:42@s.whatsapp.net')")
+
+        chat_db = self.root / "chat.db"
+        with sqlite3.connect(chat_db) as conn:
+            conn.execute("CREATE TABLE chat (account_login TEXT)")
+            conn.execute("INSERT INTO chat (account_login) VALUES ('E:jordan@gmail.com')")
+            conn.execute("INSERT INTO chat (account_login) VALUES ('P:+14155550101')")
+
+        with patch("packs.ingestion.primitives.accounts.accounts.stored_mailboxes",
+                   return_value=("Jordan@Powerset.co", "jordan@gmail.com")):
+            found = team.local_linked_accounts(self.root, chat_db=chat_db)
+
+        self.assertEqual(found, {
+            "gmail": ["jordan@powerset.co", "jordan@gmail.com"],
+            "whatsapp": ["+14155550101"],
+            "imessage": ["+14155550101"],
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

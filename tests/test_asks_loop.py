@@ -74,6 +74,7 @@ class AskLoopTests(unittest.IsolatedAsyncioTestCase):
         self.root = Path(temporary.name)
         self.env_file = self.root / ".env"
         self.pull = self.enterContext(patch.object(asks_loop.agent_inbox, "pull", return_value=[]))
+        self.enterContext(patch.object(asks_loop.team, "report_linked_accounts", return_value=None))
         self.enterContext(patch.dict(asks_loop.STATUS, {"state": "offline"}))
         asks_loop.WAKE.clear()
         self.addCleanup(asks_loop.WAKE.set)
@@ -311,6 +312,7 @@ class AskLoopNatsTests(unittest.IsolatedAsyncioTestCase):
         self.connection = {"url": "nats://localhost:4222", "token": "", "subjects": self.subjects}
         asks_loop.WAKE.clear()
         self.addCleanup(asks_loop.WAKE.set)
+        self.enterContext(patch.object(asks_loop.team, "report_linked_accounts", return_value=None))
         self.enterContext(patch.dict(asks_loop.STATUS, {"state": "connected"}))
 
     async def test_local_nats_presence_and_nudge_wakes_canonical_http_poll(self):
