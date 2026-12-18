@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.80.1](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.80.0...powerpacks-v3.80.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **indexing,accounts:** add 30-day Modal profile cache TTL, monthly Modal refresh cron, and protect existing LinkedIn Chrome session ([#1339](https://github.com/powerset-co/powerpacks/issues/1339)) ([6ac7e69](https://github.com/powerset-co/powerpacks/commit/6ac7e692c024c0edbcdc86cff7c4e8e9472bf60f))
+
 ## [3.80.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.79.2...powerpacks-v3.80.0) (2026-12-18)
 
 
