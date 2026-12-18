@@ -262,6 +262,33 @@ def _load_identifier_maps(
     return email_to_parents, phone_to_parents
 
 
+def _format_shared_context(raw: Any) -> list[str]:
+    """Turn Deep Context shared_context (string, dict, or list of overlap dicts) into readable lines."""
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        text = raw.strip()
+        return [text] if text else []
+    items = raw if isinstance(raw, list) else [raw]
+    lines: list[str] = []
+    for item in items:
+        if isinstance(item, str):
+            text = item.strip()
+            if text:
+                lines.append(text)
+        elif isinstance(item, dict):
+            detail = str(item.get("detail") or item.get("summary") or "").strip()
+            evidence = str(item.get("evidence") or item.get("context") or "").strip()
+            overlap = str(item.get("overlap") or "").strip()
+            if detail and evidence:
+                lines.append(f"{detail}: {evidence}")
+            elif evidence:
+                lines.append(evidence)
+            elif detail:
+                lines.append(f"{overlap}: {detail}" if overlap else detail)
+    return lines
+
+
 def _build_entities(
     mem: sqlite3.Connection,
     paths: SourcePaths,
@@ -587,10 +614,9 @@ def _build_entities(
             if rel_to_owner:
                 summary_parts.append(rel_to_owner)
                 _add_fact("relationship", rel_to_owner)
-            shared_ctx = str(fdoc.get("shared_context") or "").strip()
-            if shared_ctx:
-                summary_parts.append(shared_ctx)
-                _add_fact("shared_context", shared_ctx)
+            for shared_line in _format_shared_context(fdoc.get("shared_context")):
+                summary_parts.append(shared_line)
+                _add_fact("shared_context", shared_line)
             for topic in fdoc.get("topics") or ():
                 if isinstance(topic, str) and topic.strip():
                     _add_fact("topic", topic)
@@ -1598,7 +1624,7 @@ def _build_imessage(
             if has_assoc
             else ""
         )
-        attr_col = "m.attributedBody" if has_attr else "NULL AS attributedBody"
+        attr_col = "m.attributedBody AS attributed_body" if has_attr else "NULL AS attributed_body"
 
         if incremental:
             affected = [

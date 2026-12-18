@@ -512,7 +512,22 @@ def _search_people(
             )
         }
         if not allowed_parents:
-            return []
+            # Graceful fallback: if no contacts have this label yet (e.g. "LP" on a smaller archive),
+            # fall back to free-text search instead of returning an empty People list.
+            if not plan.phrase_terms:
+                return []
+            allowed_parents = None
+            plan = QueryPlan(
+                raw=plan.raw,
+                mode="text",
+                layers=(),
+                terms=plan.terms or plan.phrase_terms,
+                phrase_terms=plan.phrase_terms,
+                channel=plan.channel,
+                hide_automated=plan.hide_automated,
+                from_filter=plan.from_filter,
+                in_filter=plan.in_filter,
+            )
 
     # Candidate map: parent_id -> (row, bm25_pos, tier_bonus, snippet_html)
     candidates: dict[str, tuple[sqlite3.Row, float, float, str]] = {}
@@ -986,7 +1001,7 @@ def _verbatim_imessage(
         return []
     try:
         msg_cols = {str(r[1]) for r in im.execute("PRAGMA table_info(message)")}
-        attr_col = "m.attributedBody" if "attributedBody" in msg_cols else "NULL AS attributedBody"
+        attr_col = "m.attributedBody AS attributed_body" if "attributedBody" in msg_cols else "NULL AS attributed_body"
         assoc_clause = (
             "AND (m.associated_message_type IS NULL OR m.associated_message_type NOT BETWEEN 2000 AND 3006)"
             if "associated_message_type" in msg_cols

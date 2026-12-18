@@ -1,3 +1,4 @@
+import { useEffect } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { ArrowLeft, ExternalLink, Mail, MessageCircle, MessageSquare, Phone, User } from "lucide-react"
 
@@ -19,6 +20,15 @@ interface MemoryDrawersProps {
 export function MemoryDrawers({ selection, onSelect, onClose }: MemoryDrawersProps) {
   const open = selection !== null
   const contentKey = selection ? `${selection.kind}:${selection.id}` : null
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose()
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [open, onClose])
 
   return (
     <Drawer
@@ -84,16 +94,16 @@ function PersonDrawerBody({
   const subtitle = [person.title, person.company].filter(Boolean).join(" at ") || person.headline
 
   return (
-    <div className="flex flex-col gap-5 p-5">
-      <div className="drawer-top flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
+    <div className="flex min-w-0 max-w-full flex-col gap-5 overflow-hidden">
+      <div className="drawer-top flex min-w-0 items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2">
             <h2 className="m-0 truncate text-lg font-semibold text-foreground">{person.display_name}</h2>
             <WarmthBar value={person.warmth} />
           </div>
-          {subtitle && <p className="m-0 mt-0.5 text-xs text-muted-foreground">{subtitle}</p>}
+          {subtitle && <p className="m-0 mt-0.5 break-words text-xs text-muted-foreground">{subtitle}</p>}
           {person.location && (
-            <p className="m-0 mt-0.5 text-[11px] text-muted-foreground">{person.location}</p>
+            <p className="m-0 mt-0.5 break-words text-[11px] text-muted-foreground">{person.location}</p>
           )}
         </div>
         <DrawerClose onClose={onClose} />
@@ -129,11 +139,11 @@ function PersonDrawerBody({
       )}
 
       {person.summary && (
-        <section className="rounded-md border border-line bg-surface-1 p-3.5">
+        <section className="min-w-0 rounded-md border border-line bg-surface-1 p-3.5">
           <h3 className="m-0 mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
             Summary
           </h3>
-          <p className="m-0 text-xs leading-relaxed text-foreground">{person.summary}</p>
+          <p className="m-0 break-words text-xs leading-relaxed text-foreground">{person.summary}</p>
         </section>
       )}
 
@@ -196,7 +206,7 @@ function PersonDrawerBody({
                     {fact.event_date}
                   </span>
                 )}
-                <span>{fact.text}</span>
+                <span className="break-words">{fact.text}</span>
               </li>
             ))}
           </ul>
@@ -285,8 +295,8 @@ function ThreadDrawerBody({
   const thread = query.data
 
   return (
-    <div className="flex flex-col gap-4 p-5">
-      <div className="drawer-top flex items-start justify-between gap-3">
+    <div className="flex min-w-0 max-w-full flex-col gap-4 overflow-hidden">
+      <div className="drawer-top flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           {backPersonId && (
             <Button
@@ -311,7 +321,9 @@ function ThreadDrawerBody({
               {thread.message_count} {thread.message_count === 1 ? "message" : "messages"}
             </span>
           </div>
-          <h2 className="m-0 text-base font-semibold leading-snug text-foreground">{thread.subject}</h2>
+          <h2 className="m-0 break-words text-base font-semibold leading-snug text-foreground">
+            {thread.subject}
+          </h2>
         </div>
         <DrawerClose onClose={onClose} />
       </div>
