@@ -140,6 +140,67 @@ class ProfileCacheTTLTests(unittest.TestCase):
             self.assertEqual(out_rows[0]["primary_email"], "raghav@example.com")
             self.assertTrue(out_rows[0]["enriched_at"])
 
+    def test_refresh_people_csv_preserves_existing_work_experiences_when_gateway_returns_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache_dir = root / "profile_cache_v2"
+            cache_dir.mkdir()
+            in_csv = root / "people.csv"
+            out_csv = root / "people.refreshed.csv"
+            prior_exps = [{"company_name": "Thumbtack", "title": "VP Engineering"}]
+            prior_edu = [{"school_name": "MIT"}]
+            row = {col: "" for col in PEOPLE_SCHEMA_COLUMNS}
+            row.update({
+                "id": "11111111-1111-1111-1111-111111111111",
+                "public_identifier": "sparse-person",
+                "linkedin_url": "https://www.linkedin.com/in/sparse-person",
+                "full_name": "Sparse Person",
+                "headline": "VP Engineering",
+                "current_company": "Thumbtack",
+                "current_title": "VP Engineering",
+                "work_experiences": json.dumps(prior_exps),
+                "education": json.dumps(prior_edu),
+            })
+            CsvIO.write_dict_rows(in_csv, PEOPLE_SCHEMA_COLUMNS, [row])
+
+            sparse_raw = {
+                "username": "sparse-person",
+                "firstName": "Sparse",
+                "lastName": "Person",
+                "headline": "Advisor & Investor",
+                "summary": "Former engineering leader.",
+                "position": [],
+                "educations": [{"schoolName": "Stanford University"}],
+            }
+            client = rapidapi_client.RapidApiClient("ps_api_test", retry_attempts=1)
+            with patch.object(rapidapi_client.RapidApiClient, "http_json", return_value=(200, sparse_raw, "")):
+                stats = refresh_people_csv_profiles(in_csv, out_csv, cache_dir, max_age_days=30, client=client)
+
+            self.assertEqual(stats["merged_from_cache"], 1)
+            out_rows = CsvIO.read_dict_rows(out_csv)
+            self.assertEqual(out_rows[0]["headline"], "Advisor & Investor")
+            self.assertEqual(json.loads(out_rows[0]["work_experiences"]), prior_exps)
+            self.assertEqual(json.loads(out_rows[0]["education"])[0]["school_name"], "Stanford University")
+
+            # And when a refreshed profile omits education, existing education is preserved too.
+            no_edu_raw = {
+                "username": "sparse-person",
+                "firstName": "Sparse",
+                "lastName": "Person",
+                "headline": "VP Engineering at Headway",
+                "position": [{"companyName": "Headway", "title": "VP Engineering"}],
+                "educations": [],
+            }
+            cache_dir2 = root / "profile_cache_v2_2"
+            cache_dir2.mkdir()
+            out_csv2 = root / "people.refreshed2.csv"
+            with patch.object(rapidapi_client.RapidApiClient, "http_json", return_value=(200, no_edu_raw, "")):
+                stats2 = refresh_people_csv_profiles(in_csv, out_csv2, cache_dir2, max_age_days=30, client=client)
+            self.assertEqual(stats2["merged_from_cache"], 1)
+            out_rows2 = CsvIO.read_dict_rows(out_csv2)
+            self.assertEqual(out_rows2[0]["current_company"], "Headway")
+            self.assertEqual(json.loads(out_rows2[0]["education"]), prior_edu)
+
 
 if __name__ == "__main__":
     unittest.main()
