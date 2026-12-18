@@ -132,4 +132,5 @@ exec "$UV_BIN" run --project . python -m unittest \
   tests.test_logbook_people \
   tests.test_logbook_archive \
   tests.test_logbook_build \
+  tests.test_memory_v2 \
   tests.test_leaderboard_web -v

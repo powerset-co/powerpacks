@@ -7,6 +7,7 @@ export type PageKey =
   | "searches"
   | "people"
   | "logbook"
+  | "memory"
   | "companies"
   | "accounts"
   | "sets"
@@ -28,6 +29,7 @@ const BROWSER_PAGES: readonly Page[] = [
   { key: "searches", label: "Searches", href: "/searches" },
   HOME,
   { key: "logbook", label: "Logbook", href: "/logbook" },
+  { key: "memory", label: "Memory", href: "/memory" },
   { key: "companies", label: "Companies", href: "/companies" },
   { key: "accounts", label: "Accounts", href: "/accounts" },
   { key: "sets", label: "Sets", href: "/sets" },
