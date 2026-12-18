@@ -20,7 +20,9 @@ _POSITION_ATTRIBUTES = [
     'person_id', 'company_id', 'position_title', 'seniority_band', 'is_current',
     'start_date_epoch', 'end_date_epoch', 'tenure_years', 'description',
 ]
-_PROFILE_ATTRIBUTES = ['person_id', 'full_name', 'headline', 'linkedin_url', 'public_identifier']
+_PROFILE_ATTRIBUTES = [
+    'person_id', 'full_name', 'headline', 'linkedin_url', 'public_identifier', 'profile_picture_url',
+]
 
 
 class _SearchRequest(BaseModel):
@@ -140,6 +142,7 @@ def _person(positions: list[dict], profile: dict) -> dict:
         'id': primary['person_id'], 'name': profile.get('full_name'),
         'headline': profile.get('headline'), 'linkedin_url': profile.get('linkedin_url'),
         'public_identifier': profile.get('public_identifier'),
+        'profile_picture_url': profile.get('profile_picture_url'),
         'position_title': history[0]['position_title'],
         'position_description': history[0]['position_description'],
         'seniority_band': history[0]['seniority_band'],

@@ -6,6 +6,7 @@ export interface SetPersonOperator {
   operator_id: string
   operator_name: string
   source_channels: string[]
+  gmail_accounts?: string[] | null
 }
 
 export interface SetPersonRow {

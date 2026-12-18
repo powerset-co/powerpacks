@@ -1,15 +1,21 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 
-import { CompanyLogo, EmptyState } from "@/components/shared"
+import {
+  buildOperatorAttribution,
+  CompanyLogo,
+  EmptyState,
+  OperatorBadges,
+  ProxiedLinkedinAvatar,
+  WarmthCell,
+} from "@/components/shared"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { useOperatorAccounts } from "@/hooks/useOperatorAccounts"
 import { fetchCompanyAttribution, searchCompanies } from "@/lib/api/companies"
 import { errorText } from "@/lib/api/http"
-import { sourceFamilies } from "@/lib/searches/sources"
 import { LinkedInLink } from "@/pages/searches/run/LinkedInLink"
-import { NetworkSources } from "@/pages/searches/run/NetworkSources"
 import type { Company, CompanyPerson, CompanyScope } from "@/types/companies"
 
 import { CardHead, PageTable, Pager } from "./parts"
@@ -41,6 +47,7 @@ export function CompanyView({
   const [page, setPage] = useState(0)
   const [query, setQuery] = useState("")
   const [settledQuery, setSettledQuery] = useState("")
+  const accountsDirectory = useOperatorAccounts()
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -138,37 +145,64 @@ export function CompanyView({
                 { label: "Name", className: "font-medium" },
                 { label: "Position", className: "break-words" },
                 { label: "Connected", className: WIDE_ONLY },
-                { label: "Tenure", className: `tabular-nums text-muted-foreground ${WIDE_ONLY}` },
+                { label: "Warmth", className: `text-right tabular-nums ${WIDE_ONLY}` },
+                { label: "Tenure", className: `text-right tabular-nums text-muted-foreground ${WIDE_ONLY}` },
                 { label: "Current/Past" },
               ]}
-              grid="grid-cols-[minmax(0,1.1fr)_minmax(0,1.3fr)_minmax(150px,1fr)_56px_104px] max-[680px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px]"
+              grid="grid-cols-[minmax(0,1.2fr)_minmax(0,1.35fr)_minmax(112px,0.75fr)_84px_56px_96px] max-[680px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px]"
               items={people}
               getKey={(person) => `${person.id}:${person.position_title}`}
               cells={(person) => {
                 const attr = attributionQuery.data?.attribution[person.id] ?? null
-                const connected =
-                  attr && (sourceFamilies(attr).length > 0 || attr.operators.length > 0) ? (
-                    <NetworkSources key="connected" attribution={attr} name={person.name} />
-                  ) : attributionQuery.isPending && personIds.length > 0 ? (
+                const fallbackOps = (person.network ?? []).map((item) => ({
+                  operator_id: item.operator_id,
+                  operator_name: item.operator_name,
+                  source_channels: [],
+                }))
+                const { operators, topWarmth } = buildOperatorAttribution(
+                  attr,
+                  fallbackOps,
+                  accountsDirectory,
+                )
+                const pending = attributionQuery.isPending && personIds.length > 0
+                return [
+                  <span
+                    key="name"
+                    className="inline-flex min-w-0 max-w-full items-center gap-2 [&_.result-linkedin]:ml-0 [&_.result-linkedin]:mr-0"
+                  >
+                    <ProxiedLinkedinAvatar
+                      name={person.name}
+                      src={person.profile_picture_url ?? undefined}
+                      size={26}
+                    />
+                    <span className="min-w-0 truncate">{person.name}</span>
+                    <LinkedInLink row={{ name: person.name, linkedin_url: profile(person) }} />
+                  </span>,
+                  <span key="position" className="line-clamp-2 break-words text-muted-foreground">
+                    {person.position_title || "—"}
+                  </span>,
+                  pending && operators.length === 0 ? (
                     <span key="connected" className="text-muted-foreground">
                       …
                     </span>
                   ) : (
-                    <span key="connected" className="text-muted-foreground">
-                      —
+                    <OperatorBadges key="connected" operators={operators} personName={person.name} />
+                  ),
+                  pending && topWarmth === null ? (
+                    <span key="warmth" className="block text-right text-muted-foreground">
+                      …
                     </span>
-                  )
-                return [
-                  <span
-                    key="name"
-                    className="break-words [&_.result-linkedin]:ml-1.5 [&_.result-linkedin]:mr-0"
-                  >
-                    {person.name}
-                    <LinkedInLink row={{ name: person.name, linkedin_url: profile(person) }} />
+                  ) : (
+                    <WarmthCell
+                      key="warmth"
+                      warmth={topWarmth}
+                      operators={operators}
+                      personName={person.name}
+                    />
+                  ),
+                  <span key="tenure" className="block text-right">
+                    {tenure(person.tenure_years)}
                   </span>,
-                  person.position_title || "—",
-                  connected,
-                  tenure(person.tenure_years),
                   <Badge key="status" variant={person.is_current ? "ok" : "muted"}>
                     {person.is_current ? "Current" : "Past"}
                   </Badge>,
@@ -180,8 +214,8 @@ export function CompanyView({
         <Pager
           page={page}
           pages={pages}
-          hasNext={shown.people_has_more ?? start + PEOPLE_PAGE_SIZE < shown.people_count}
-          disabled={!loaded}
+          hasNext={shown.people_has_more ?? start + people.length < shown.people_count}
+          disabled={people_page.isPlaceholderData}
           onPage={setPage}
         />
       </section>

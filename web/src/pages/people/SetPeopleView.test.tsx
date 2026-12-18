@@ -6,6 +6,15 @@ import { SetPeopleView } from "./SetPeopleView"
 
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 800 })
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: (media: string) => ({
+      matches: true,
+      media,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  })
   if (!("ResizeObserver" in globalThis)) {
     Object.defineProperty(globalThis, "ResizeObserver", {
       value: class {
@@ -32,6 +41,34 @@ function json(payload: unknown): Response {
 
 it("searches all people in a set and opens a profile drawer with current and past experience", async () => {
   const fetchMock = vi.fn((url: string) => {
+    if (url === "/api/team/leaderboard") {
+      return Promise.resolve(json({ sources: [], entries: [], summary: {}, generated_at: "" }))
+    }
+    if (url === "/api/companies/attribution") {
+      return Promise.resolve(
+        json({
+          attribution: {
+            "p-rag": {
+              person_id: "p-rag",
+              sources: [{ channel: "gmail", total_interactions: 12, operator_count: 1 }],
+              operators: [
+                {
+                  operator_id: "op-1",
+                  operator_name: "Jonathan Swanson",
+                  channels: ["gmail", "linkedin"],
+                  gmail_interactions: 12,
+                  message_interactions: null,
+                  gmail_account_details: [{ email: "jonathan@thumbtack.com", interactions: 12 }],
+                  warmth: 2.5,
+                },
+              ],
+              total_interactions: 12,
+              warmth: 2.5,
+            },
+          },
+        }),
+      )
+    }
     if (url.startsWith("/api/set-people/person")) {
       return Promise.resolve(
         json({
@@ -97,7 +134,15 @@ it("searches all people in a set and opens a profile drawer with current and pas
   )
 
   expect(await screen.findByText("Raghavendra Prabhu")).toBeTruthy()
+  const badge = await screen.findByRole("button", {
+    name: "Jonathan Swanson connection sources for Raghavendra Prabhu",
+  })
+  expect(badge).toBeTruthy()
+  expect(await screen.findByText("2.5")).toBeTruthy()
+
+  fireEvent.click(badge)
   expect(screen.getByText("Jonathan Swanson")).toBeTruthy()
+  expect(screen.getByText("jonathan@thumbtack.com")).toBeTruthy()
 
   fireEvent.change(screen.getByRole("searchbox", { name: "Search people in set" }), {
     target: { value: "rag" },
