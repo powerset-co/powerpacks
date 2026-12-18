@@ -90,6 +90,7 @@ if str(_REPO_ROOT) not in sys.path:
 from packs.ingestion.primitives.common.jsonio import now_iso, read_json, write_json  # noqa: E402
 from packs.shared.linkedin_api import LinkedInApiConfig, MISSING_LINKEDIN_KEY  # noqa: E402
 from packs.ingestion.primitives.enrich.profile_cache import (  # noqa: E402
+    is_cached_profile_fresh,
     parse_iso,
     profile_cache_path,
     profile_has_content,
@@ -202,6 +203,7 @@ class RapidApiClient:
         *,
         cache_dir: Path | str | None = None,
         fresh: bool = False,
+        max_age_days: float | None = None,
         wait_for_attempt: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """THE profile door: one call, one definitive state (see module docstring).
@@ -241,7 +243,7 @@ class RapidApiClient:
         # no-rebill promise ("empty" repeats especially) beats a fresh demand.
         if answered:
             return from_record(answered, "answered by a fetch earlier this run")
-        if cached and profile_has_content(cached) and not fresh:
+        if cached and profile_has_content(cached) and not fresh and is_cached_profile_fresh(cached, max_age_days):
             # Cache-first: the by-identifier endpoint resolved this slug to
             # this person; a differing echoed handle is their current vanity
             # URL (see deep_context profiles.models.canonicalize — content is
