@@ -4,6 +4,8 @@
 import { FUNDING_STAGES as STAGES, SENIORITY_BANDS as BANDS } from "./companyFilters"
 import type { FilterValue } from "@/types/searches"
 
+import { ENTITY_TYPES, SECTOR_TYPES } from "./companyFilters"
+
 /** The seniority bands the index knows, most senior first on the card. */
 export const SENIORITY_BANDS = BANDS.map((band) => band.id).reverse()
 
@@ -295,8 +297,17 @@ export const FILTER_ROWS = [SENIORITY, KEYWORDS]
 export function fieldText(field: Field, values: Values): string {
   const control = field.control
   switch (control.kind) {
-    case "chips":
-      return names(values.get(control.key)).join(", ")
+    case "chips": {
+      const labels =
+        control.key === "sector_types"
+          ? SECTOR_TYPES
+          : control.key === "entity_types"
+            ? ENTITY_TYPES
+            : undefined
+      return names(values.get(control.key))
+        .map((item) => (labels ? (labels[item] ?? item) : item))
+        .join(", ")
+    }
     case "kinds":
       return Object.keys(control.keys)
         .flatMap((key) => names(values.get(key)))
@@ -375,4 +386,72 @@ export function filterTraits(
       .map(derived),
   )
   return out
+}
+
+const BOILERPLATE_WORDS = new Set([
+  "a",
+  "an",
+  "at",
+  "attended",
+  "backed",
+  "based",
+  "by",
+  "college",
+  "company",
+  "companies",
+  "currently",
+  "for",
+  "from",
+  "graduated",
+  "has",
+  "in",
+  "is",
+  "lived",
+  "lives",
+  "living",
+  "located",
+  "of",
+  "school",
+  "studied",
+  "the",
+  "to",
+  "university",
+  "went",
+  "worked",
+  "works",
+])
+
+function contentWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length > 1 && !BOILERPLATE_WORDS.has(word))
+}
+
+/**
+ * True when a soft trait is purely a visual restatement of one active hard trait pill on the card
+ * (UI-only dedupe; the soft trait still stays in the payload for backend scoring).
+ *
+ * Conservative by design: multi-entity OR hard traits ("Google or Stripe") and bundled soft traits
+ * ("Founder of a fintech company", "CS degree from Stanford") are never hidden.
+ */
+export function isSoftMirroredByHard(softValue: string, hard: FilterTrait): boolean {
+  const softNorm = softValue.trim().toLowerCase()
+  const hardNorm = hard.value.trim().toLowerCase()
+  if (!softNorm || !hardNorm) return false
+  if (softNorm === hardNorm) return true
+  if (
+    hard.keys.some((key) => key === "age_min" || key === "age_max") &&
+    (/\b(age|years?\s+old)\b/i.test(softNorm) || /^(under|over)\s+\d+\b/i.test(softNorm))
+  ) {
+    return true
+  }
+  // Never collapse against a multi-value OR hard trait ("Google or Stripe").
+  if (hardNorm.includes(" or ")) return false
+  const softWords = contentWords(softNorm)
+  if (softWords.length === 0) return false
+  const hardWordSet = new Set(contentWords(hardNorm))
+  return softWords.every((word) => hardWordSet.has(word))
 }

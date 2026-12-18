@@ -90,7 +90,7 @@ PREVIEW_FILTER_KEYS = [
     "years_experience_min", "years_experience_max", "age_min", "age_max",
     "position_after_date", "position_before_date",
     "is_current_role", "is_current_company", "tech_skills",
-    "sector_types", "entity_types", "technology_types", "customer_types", "customer_type",
+    "sector_types", "company_sector_strategy", "entity_types", "technology_types", "customer_types", "customer_type",
     "company_cities", "company_states", "company_countries", "company_metro_areas", "company_macro_regions",
     "funding_stage_min", "funding_stage_max", "funding_amount_min", "funding_amount_max",
     "headcount_min", "headcount_max", "valuation_min", "valuation_max", "founded_year_min",
