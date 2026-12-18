@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+
+import { motionMedia } from "@/testing/review-fixture"
 
 import { LeaderboardPage } from "./LeaderboardPage"
 
@@ -20,11 +22,15 @@ function mount() {
 }
 
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", motionMedia())
   auth.fetchAccount.mockReset()
   teamApi.fetchLeaderboard.mockReset()
 })
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 it("blocks non-@powerset.co accounts and never fetches the leaderboard", async () => {
   auth.fetchAccount.mockResolvedValue({
@@ -69,9 +75,13 @@ it("renders summary cards, source adoption, and ranked members for @powerset.co 
         last_synced_at: new Date().toISOString(),
         sources: {
           linkedin: { linked: true, contacts: 4200 },
-          gmail: { linked: true, contacts: 5100 },
-          whatsapp: { linked: true, contacts: 800 },
-          imessage: { linked: true, contacts: 600 },
+          gmail: {
+            linked: true,
+            contacts: 5100,
+            accounts: ["jordan@powerset.co", "jordan@gmail.com"],
+          },
+          whatsapp: { linked: true, contacts: 800, accounts: ["+14155550101"] },
+          imessage: { linked: true, contacts: 600, accounts: ["+14155550101"] },
         },
       },
       {
@@ -105,5 +115,11 @@ it("renders summary cards, source adoption, and ranked members for @powerset.co 
   expect(screen.getByText("4/4")).toBeTruthy()
   expect(screen.getByText("2/4")).toBeTruthy()
   expect(screen.getByText("Not synced")).toBeTruthy()
+  // Linked accounts stay hidden until hovered or clicked, matching operator attribution.
+  expect(screen.queryByText("jordan@gmail.com")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Gmail accounts for Jordan Bravo" }))
+  expect(screen.getByText("jordan@gmail.com")).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "WhatsApp accounts for Jordan Bravo" }))
+  expect(screen.getByText("+1 (415) 555-0101")).toBeTruthy()
   await waitFor(() => expect(teamApi.fetchLeaderboard).toHaveBeenCalledTimes(1))
 })

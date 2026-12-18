@@ -1,12 +1,15 @@
 import { useQuery } from "@tanstack/react-query"
 import { Award, Check, Crown, Lock, Medal, Minus, RefreshCw, Trophy, Users } from "lucide-react"
-import type { ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react"
+import { createPortal } from "react-dom"
 
 import { initials, Page } from "@/components/shared"
 import { CHANNEL_ICON } from "@/components/shared/icons/channels"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useFloatPanel } from "@/hooks/useFloatPanel"
+import { usePresence } from "@/hooks/usePresence"
 import { ACCOUNT_KEY, fetchAccount } from "@/lib/api/account"
 import { errorText } from "@/lib/api/http"
 import { fetchLeaderboard, type LeaderboardSourceKey, type LeaderboardSourceStatus } from "@/lib/api/team"
@@ -14,6 +17,8 @@ import { cn } from "@/lib/utils"
 
 const LEADERBOARD_KEY = ["team", "leaderboard"] as const
 const SOURCE_ORDER: readonly LeaderboardSourceKey[] = ["linkedin", "gmail", "whatsapp", "imessage"]
+const POPOVER_WIDTH = 264
+const HOVER_CLOSE_MS = 150
 
 const SOURCE_META: Record<
   LeaderboardSourceKey,
@@ -140,12 +145,119 @@ function LinkedProgressCell({ count, total }: { count: number; total: number }) 
   )
 }
 
+function formatAccountLabel(source: LeaderboardSourceKey, value: string): string {
+  if (source !== "whatsapp" && source !== "imessage") return value
+  const digits = value.replace(/\D/g, "")
+  if (digits.length === 11 && digits.startsWith("1")) {
+    return `+1 (${digits.slice(1, 4)}) ${digits.slice(4, 7)}-${digits.slice(7)}`
+  }
+  if (digits.length === 10) {
+    return `+1 (${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`
+  }
+  return value
+}
+
+/** Hover/click-to-pin popover matching operator attribution (NetworkSources) for linked accounts. */
+function SourceAccountsPopover({
+  label,
+  source,
+  contacts,
+  accounts,
+  children,
+}: {
+  label: string
+  source: LeaderboardSourceKey
+  contacts: number
+  accounts: readonly string[]
+  children: ReactNode
+}) {
+  const meta = SOURCE_META[source]
+  const [pinned, setPinned] = useState(false)
+  const unpin = useCallback(() => setPinned(false), [])
+  const { anchor, panel: box, place, open, show, hide } = useFloatPanel(POPOVER_WIDTH, unpin)
+  const presence = usePresence(place)
+  const timer = useRef<number | undefined>(undefined)
+  const stay = useCallback(() => window.clearTimeout(timer.current), [])
+  useEffect(() => stay, [stay])
+
+  const leave = () => {
+    stay()
+    if (!pinned) timer.current = window.setTimeout(hide, HOVER_CLOSE_MS)
+  }
+  const enter = (event: PointerEvent<HTMLElement>) => {
+    stay()
+    if (event.pointerType === "mouse") show()
+  }
+  const click = () => {
+    setPinned(!pinned)
+    if (pinned) hide()
+    else show()
+  }
+
+  return (
+    <span className="inline-flex" onPointerEnter={enter} onPointerLeave={leave}>
+      <button
+        ref={anchor}
+        type="button"
+        aria-expanded={open}
+        aria-label={label}
+        onClick={click}
+        className="inline-flex cursor-pointer border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+      >
+        {children}
+      </button>
+      {presence.mounted && presence.shown
+        ? createPortal(
+            <div
+              ref={box}
+              role="region"
+              aria-label={label}
+              className="float-panel rise fixed flex w-[min(264px,calc(100vw-32px))] flex-col gap-2.5 p-3"
+              data-open={presence.open}
+              style={presence.shown}
+              onTransitionEnd={presence.onTransitionEnd}
+              onPointerEnter={stay}
+              onPointerLeave={leave}
+            >
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                  {meta.icon("size-3.5")}
+                  <span>{meta.label}</span>
+                </span>
+                <span className="text-[11px] text-muted-foreground tabular-nums">
+                  {contacts > 0 ? `${contacts.toLocaleString()} contacts` : "Linked"}
+                </span>
+              </div>
+              <ul className="m-0 flex list-none flex-col gap-1.5 border-t border-line pt-2 p-0">
+                {accounts.map((item) => (
+                  <li
+                    key={item}
+                    className={cn(
+                      "truncate text-xs text-foreground",
+                      (source === "whatsapp" || source === "imessage") && "font-mono tabular-nums",
+                    )}
+                    title={formatAccountLabel(source, item)}
+                  >
+                    {formatAccountLabel(source, item)}
+                  </li>
+                ))}
+              </ul>
+            </div>,
+            document.body,
+          )
+        : null}
+    </span>
+  )
+}
+
 function SourceStatusCell({
   source,
   status,
+  memberName,
 }: {
   source: LeaderboardSourceKey
   status: LeaderboardSourceStatus
+  memberName: string
 }) {
   const meta = SOURCE_META[source]
   if (!status.linked) {
@@ -158,17 +270,30 @@ function SourceStatusCell({
       </span>
     )
   }
-  return (
+  const accounts = (status.accounts ?? []).filter((item) => item.trim().length > 0)
+  const pill = (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums",
+        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums transition-opacity",
         meta.linkedClass,
+        accounts.length > 0 && "hover:opacity-85",
       )}
-      title={`${meta.label}: ${status.contacts.toLocaleString()} contacts`}
+      title={accounts.length > 0 ? undefined : `${meta.label}: ${status.contacts.toLocaleString()} contacts`}
     >
       <Check className="size-3 shrink-0" strokeWidth={2.5} />
       {status.contacts > 0 ? <span>{formatCompactCount(status.contacts)}</span> : <span>Linked</span>}
     </span>
+  )
+  if (accounts.length === 0) return pill
+  return (
+    <SourceAccountsPopover
+      label={`${meta.label} accounts for ${memberName}`}
+      source={source}
+      contacts={status.contacts}
+      accounts={accounts}
+    >
+      {pill}
+    </SourceAccountsPopover>
   )
 }
 
@@ -342,19 +467,19 @@ export function LeaderboardPage() {
           <table className="w-full border-collapse text-left text-[13px]">
             <thead>
               <tr className="border-b border-line bg-secondary/40 text-xs font-medium text-muted-foreground">
-                <th className="w-16 px-4 py-2.5 font-medium">Rank</th>
-                <th className="min-w-[200px] px-4 py-2.5 font-medium">Member</th>
-                <th className="w-36 px-4 py-2.5 font-medium">Linked</th>
+                <th className="w-12 px-3 py-2.5 font-medium">Rank</th>
+                <th className="min-w-[172px] px-3 py-2.5 font-medium">Member</th>
+                <th className="w-28 px-3 py-2.5 font-medium">Linked</th>
                 {SOURCE_ORDER.map((source) => (
-                  <th key={source} className="px-3 py-2.5 text-center font-medium">
+                  <th key={source} className="px-2.5 py-2.5 text-center font-medium">
                     <span className="inline-flex items-center gap-1.5">
                       {SOURCE_META[source].icon("size-3.5")}
                       <span>{SOURCE_META[source].label}</span>
                     </span>
                   </th>
                 ))}
-                <th className="min-w-[120px] px-4 py-2.5 text-right font-medium">Network Size</th>
-                <th className="min-w-[100px] px-4 py-2.5 text-right font-medium">Last Sync</th>
+                <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">Network</th>
+                <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">Last Sync</th>
               </tr>
             </thead>
             <tbody>
@@ -381,10 +506,10 @@ export function LeaderboardPage() {
                       entry.is_current_user && "bg-primary/5 hover:bg-primary/10",
                     )}
                   >
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3">
                       <RankBadge rank={entry.rank} />
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3">
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span className="grid size-8 shrink-0 place-items-center rounded-full bg-secondary font-mono text-[11px] font-semibold text-foreground">
                           {initials(entry.name || entry.email)}
@@ -402,18 +527,22 @@ export function LeaderboardPage() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3">
                       <LinkedProgressCell count={entry.sources_linked_count} total={entry.total_sources} />
                     </td>
                     {SOURCE_ORDER.map((source) => (
-                      <td key={source} className="px-3 py-3 text-center">
-                        <SourceStatusCell source={source} status={entry.sources[source]} />
+                      <td key={source} className="px-2.5 py-3 text-center">
+                        <SourceStatusCell
+                          source={source}
+                          status={entry.sources[source]}
+                          memberName={entry.name || entry.email}
+                        />
                       </td>
                     ))}
-                    <td className="px-4 py-3 text-right font-mono text-[13px] font-semibold text-foreground tabular-nums">
+                    <td className="whitespace-nowrap px-3 py-3 text-right font-mono text-[13px] font-semibold text-foreground tabular-nums">
                       {entry.total_contacts.toLocaleString()}
                     </td>
-                    <td className="px-4 py-3 text-right text-xs text-muted-foreground">
+                    <td className="whitespace-nowrap px-3 py-3 text-right text-xs text-muted-foreground">
                       {formatRelativeTime(entry.last_synced_at)}
                     </td>
                   </tr>
