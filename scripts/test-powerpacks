@@ -36,6 +36,7 @@ exec "$UV_BIN" run --project . python -m unittest \
   tests.test_msgvault_setup \
   tests.test_refresh_tasks \
   tests.test_refresh_daily \
+  tests.test_scheduled_tasks \
   tests.test_refresh_sources \
   tests.test_install_pipeline \
   tests.test_deep_context_v2_enrich_confirm \

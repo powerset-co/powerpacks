@@ -461,6 +461,11 @@ def scheduler(root: Path, *, tick: float = TICK_SECONDS) -> None:
                 start(root, "daily")
         except Exception:  # noqa: BLE001 - the clock keeps ticking; the next tick tries again
             traceback.print_exc()
+        try:
+            from packs.ingestion.primitives.refresh import scheduler as task_scheduler
+            task_scheduler.tick(root)
+        except Exception:  # noqa: BLE001 - custom tasks never crash the refresh scheduler
+            traceback.print_exc()
         time.sleep(tick)
 
 
@@ -727,6 +732,12 @@ def run_once(root: Path, run_id: int) -> Run:
             people_after=_count_people(root / PEOPLE_CSV),
             index_rebuilt=int(_read(root / INDEX_FINGERPRINT) != fingerprint and bool(_read(root / INDEX_FINGERPRINT))),
             message=str(manifest.get("message") or ""), error=error)
+    if status in ("ok", "needs_you"):
+        try:
+            from packs.ingestion.primitives.refresh import scheduler as task_scheduler
+            task_scheduler.trigger_after_refresh(root)
+        except Exception:  # noqa: BLE001 - chained custom tasks never fail the refresh
+            traceback.print_exc()
     return get_run(root, run_id)  # type: ignore[return-value]
 
 
