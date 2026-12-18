@@ -512,6 +512,7 @@ def apply_card_edits(payload: dict[str, Any], edits: dict[str, Any], run_dir: Pa
         log_edit(run_dir, kind="query_edit", note="traits",
                  before=json.dumps(out.get("traits")), after=json.dumps(edits["traits"]))
         out["traits"] = edits["traits"]
+        filters = apply_trait_currentness(filters, out.get("traits"))
     out["role_search_filters"] = filters
     return with_hard_traits(out)
 

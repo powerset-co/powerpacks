@@ -1403,6 +1403,7 @@ class PreviewFilterKeysTests(unittest.TestCase):
             out = module.apply_card_edits(payload, edits, run_dir)
             self.assertEqual(out["role_search_filters"], {
                 "cities": ["Boston", "Austin"], "bm25_queries": ["backend engineer"],
+                "is_current_role": False, "is_current_company": False,
                 "role_core_patterns": [{"regex": r"\b(backend\ engineer)\b", "examples": ["backend engineer"]}],
             })
             self.assertEqual(out["traits"][0]["temporal"], "past")

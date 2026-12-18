@@ -3,8 +3,6 @@ import { useEffect, useState } from "react"
 
 import { CompanyLogo, EmptyState, Page, SearchField } from "@/components/shared"
 import { ScopePicker } from "@/components/shared/ScopePicker"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Label } from "@/components/ui/label"
 import { defaultScope, useSearchScope } from "@/lib/agent/useSearchScope"
 import { searchCompanies } from "@/lib/api/companies"
 import { errorText } from "@/lib/api/http"
@@ -43,22 +41,20 @@ function direction(sort: Sort, key: CompanySort): SortDirection {
   return sort.dir === "asc" ? "ascending" : "descending"
 }
 
-/** A company opened from the list, with the scope and positions the list was loaded with. */
+/** A company opened from the list, with the scope the list was loaded with. */
 interface Opened {
   company: Company
   scope: CompanyScope
-  allPositions: boolean
 }
 
-// Laid out as the People page is: a search line (the box filters as you type, all positions,
-// Search in) over the list, which loads on open with your companies, most people first.
+// Laid out as the People page is: a search line (the box filters as you type, Search in) over the
+// list, which loads all positions (current + past) most people first.
 export function CompaniesPage() {
   const searchScope = useSearchScope()
   const [picked, setPicked] = useState<ChatScope | null>(null)
   const scope = picked ?? (searchScope.data ? defaultScope(searchScope.data) : null)
   const [text, setText] = useState("")
   const [name, setName] = useState("")
-  const [allPositions, setAllPositions] = useState(true)
   const [sort, setSort] = useState<Sort>(DEFAULT_SORT)
   const [page, setPage] = useState(0)
   const [opened, setOpened] = useState<Opened | null>(null)
@@ -76,12 +72,12 @@ export function CompaniesPage() {
   }, [text])
 
   const list = useQuery({
-    queryKey: ["companies", scope && scopeOf(scope), name, allPositions, sort, page],
+    queryKey: ["companies", scope && scopeOf(scope), name, sort, page],
     queryFn: () =>
       searchCompanies({
         scope: scopeOf(must(scope)),
         name,
-        position_type: allPositions ? "all" : "current",
+        position_type: "all",
         sort: sort.key,
         dir: sort.dir,
         limit: PAGE_SIZE,
@@ -94,12 +90,7 @@ export function CompaniesPage() {
   if (opened) {
     return (
       <Page title="Companies">
-        <CompanyView
-          company={opened.company}
-          scope={opened.scope}
-          allPositions={opened.allPositions}
-          onBack={() => setOpened(null)}
-        />
+        <CompanyView company={opened.company} scope={opened.scope} onBack={() => setOpened(null)} />
       </Page>
     )
   }
@@ -114,16 +105,6 @@ export function CompaniesPage() {
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
-        <Label className="flex h-8 cursor-pointer items-center gap-2 px-1 text-[13px] font-normal">
-          <Checkbox
-            checked={allPositions}
-            onCheckedChange={(checked) => {
-              setAllPositions(checked === true)
-              setPage(0)
-            }}
-          />
-          Include all positions
-        </Label>
         <ScopePicker
           value={scope}
           onChange={(next) => {
@@ -150,7 +131,7 @@ export function CompaniesPage() {
           sort={sort}
           onSort={sortBy}
           onPage={setPage}
-          onOpen={(company) => setOpened({ company, scope: scopeOf(must(scope)), allPositions })}
+          onOpen={(company) => setOpened({ company, scope: scopeOf(must(scope)) })}
         />
       ) : null}
     </Page>

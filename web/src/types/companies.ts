@@ -21,6 +21,7 @@ export interface CompanySearchRequest {
   position_type: "current" | "all"
   people_limit?: number
   people_offset?: number
+  people_query?: string
   people_sort?: "current" | "name"
   people_dir?: "asc" | "desc"
   limit: number

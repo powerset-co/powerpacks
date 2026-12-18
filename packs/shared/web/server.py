@@ -66,7 +66,7 @@ from typing import Any
 
 from packs.powerset.primitives.install.controller import InstallController, permission_app
 from packs.powerset.primitives.install.status import InstallStatus
-from packs.shared.web import account, artifacts, features, feedback, providers, search_scope
+from packs.shared.web import account, artifacts, features, feedback, providers, search_scope, set_people
 from packs.shared.web.app import AppRoutes
 
 PRIMITIVE = "reconcile_review_web"  # the health identity every Powerpacks page has answered with
@@ -375,6 +375,48 @@ def persistent_handler(root: Path) -> type[BaseHTTPRequestHandler]:
                     self._json(search_scope.set_detail(root, set_id))
                 except Exception as error:
                     logging.getLogger(__name__).exception("Reading set %s failed", set_id)
+                    self._json({"error": str(error)}, HTTPStatus.BAD_GATEWAY)
+                return
+            if parsed.path == "/api/set-people":
+                _load_project_packages(root)
+                qs = urllib.parse.parse_qs(parsed.query)
+                set_id = qs.get("set_id", [""])[0]
+                search_text = qs.get("search", [""])[0]
+                try:
+                    page_num = int(qs.get("page", ["0"])[0])
+                    page_size = int(qs.get("page_size", ["50"])[0])
+                except ValueError:
+                    self._json({"error": "Invalid pagination parameter"}, HTTPStatus.BAD_REQUEST)
+                    return
+                try:
+                    self._json(
+                        set_people.list_people(
+                            root,
+                            set_id,
+                            search=search_text,
+                            page=page_num,
+                            page_size=page_size,
+                        )
+                    )
+                except ValueError as error:
+                    self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+                except urllib.error.HTTPError as error:
+                    self._json({"error": _api_error(error)}, HTTPStatus(error.code))
+                except Exception as error:
+                    logging.getLogger(__name__).exception("Listing set people failed")
+                    self._json({"error": str(error)}, HTTPStatus.BAD_GATEWAY)
+                return
+            if parsed.path == "/api/set-people/person":
+                _load_project_packages(root)
+                person_id = urllib.parse.parse_qs(parsed.query).get("person_id", [""])[0]
+                try:
+                    self._json(set_people.person_detail(root, person_id))
+                except ValueError as error:
+                    self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+                except urllib.error.HTTPError as error:
+                    self._json({"error": _api_error(error)}, HTTPStatus(error.code))
+                except Exception as error:
+                    logging.getLogger(__name__).exception("Reading set person %s failed", person_id)
                     self._json({"error": str(error)}, HTTPStatus.BAD_GATEWAY)
                 return
             if parsed.path == "/api/artifact/preview":
