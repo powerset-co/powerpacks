@@ -486,9 +486,19 @@ def _role_batch_units(
         out: list[tuple[dict[str, Any], dict[str, Any]]] = []
         remaining = list(range(len(sub)))
         if len(sub) > 1:
-            parsed = await call_openai_role_batch_async(
-                client, cluster, sub, model=model, timeout=timeout, semaphore=semaphore, max_retries=max_retries,
-            )
+            try:
+                parsed = await call_openai_role_batch_async(
+                    client, cluster, sub, model=model, timeout=timeout, semaphore=semaphore, max_retries=max_retries,
+                )
+            except RuntimeError:
+                # Oversized batches occasionally time out or fail JSON parsing on dense clusters;
+                # halve recursively (down to single-role fallback) instead of aborting the stage.
+                mid = len(idxs) // 2
+                left, right = await asyncio.gather(
+                    run_batch(cluster, idxs[:mid]),
+                    run_batch(cluster, idxs[mid:]),
+                )
+                return left + right
             got: dict[int, dict[str, Any]] = {}
             for item in parsed.get("classifications") or []:
                 if not isinstance(item, dict):
@@ -940,6 +950,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             )
             add_timing(state, "openai_enrichment_seconds", time.perf_counter() - openai_started)
         except RuntimeError as exc:
+            flush_output(force=True)
             raise SystemExit(str(exc)) from exc
         return partial
 
