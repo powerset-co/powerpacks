@@ -33,7 +33,7 @@ class HardTraitTests(unittest.TestCase):
         traits = {trait["value"]: trait for trait in hard_traits(FILTERS)}
         self.assertEqual(list(traits), [
             "Based in San Francisco Bay Area",
-            "Under 35",
+            "Age 35 or under",
             "Works at Stripe",
             "Works at a fintech or AI/ML company",
             "Company at seed to series B stage",
@@ -51,28 +51,45 @@ class HardTraitTests(unittest.TestCase):
         self.assertEqual(hard_traits({"seniority_bands": ["senior"], "bm25_queries": ["engineer"],
                                       "semantic_query": "x", "role_ids": ["software_engineer"]}), [])
 
-    def test_a_soft_trait_a_filter_covers_is_dropped_and_hard_traits_are_rebuilt(self) -> None:
+    def test_soft_union_and_staged_sectors_make_no_hard_trait(self) -> None:
+        for strategy in ("soft_union", "staged"):
+            with self.subTest(strategy=strategy):
+                self.assertEqual(
+                    hard_traits({"sector_types": ["manufacturing_tech"], "company_sector_strategy": strategy}),
+                    [],
+                )
+        self.assertEqual(
+            [t["value"] for t in hard_traits({"sector_types": ["manufacturing_tech"], "company_sector_strategy": "hard_filter"})],
+            ["Has worked at a manufacturing tech company"],
+        )
+
+    def test_soft_traits_are_never_dropped_and_hard_traits_are_rebuilt(self) -> None:
         payload = {"role_search_filters": FILTERS, "traits": [
             {"value": "Software engineer", "temporal": "current", "meaning": "role"},
             {"value": "Attended Stanford", "temporal": "all", "meaning": "education"},
             {"value": "Old text", "temporal": "all", "meaning": "location", "hard": True, "keys": ["cities"]},
         ]}
         traits = with_hard_traits(payload)["traits"]
-        self.assertEqual(traits[0]["value"], "Software engineer")
-        self.assertNotIn("Attended Stanford", [trait["value"] for trait in traits])
+        self.assertEqual([trait["value"] for trait in soft_traits(traits)],
+                         ["Software engineer", "Attended Stanford"])
         self.assertNotIn("Old text", [trait["value"] for trait in traits])
-        self.assertEqual(soft_traits(traits), [traits[0]])
 
-    def test_a_soft_trait_the_filter_does_not_decide_stays(self) -> None:
-        payload = with_hard_traits({"role_search_filters": {"sector_types": ["fintech"],
-                                                            "education_names": ["Stanford University"]},
-                                    "traits": [
-            {"value": "Works at a company selling to banks", "temporal": "current", "meaning": "company"},
-            {"value": "Has worked at a fintech company", "temporal": "all", "meaning": "company"},
-            {"value": "Computer science degree", "temporal": "all", "meaning": "education"},
-            {"value": "Attended Stanford", "temporal": "all", "meaning": "education"}]})
-        self.assertEqual([trait["value"] for trait in soft_traits(payload["traits"])],
-                         ["Works at a company selling to banks", "Computer science degree"])
+    def test_multi_company_and_bundled_education_soft_traits_stay_intact_for_scoring(self) -> None:
+        multi = with_hard_traits({
+            "role_search_filters": {"company_names": ["Google", "Stripe"]},
+            "traits": [
+                {"value": "Has worked at Google", "temporal": "all", "meaning": "company"},
+                {"value": "Has worked at Stripe", "temporal": "all", "meaning": "company"},
+            ],
+        })
+        self.assertEqual([t["value"] for t in soft_traits(multi["traits"])],
+                         ["Has worked at Google", "Has worked at Stripe"])
+        bundled = with_hard_traits({
+            "role_search_filters": {"education_names": ["Stanford University"], "fields_of_study": ["Computer Science"]},
+            "traits": [{"value": "Computer Science degree from Stanford", "temporal": "all", "meaning": "education"}],
+        })
+        self.assertEqual([t["value"] for t in soft_traits(bundled["traits"])],
+                         ["Computer Science degree from Stanford"])
 
     def test_a_soft_trait_no_filter_covers_stays(self) -> None:
         payload = {"role_search_filters": {"company_semantic_queries": ["sells to banks"]}, "traits": [
@@ -107,7 +124,15 @@ class HardTraitTests(unittest.TestCase):
         self.assertEqual(scores["Based in Austin Metro"],
                          {"score": 1.0, "confidence": 1.0, "reason": "Lives in Austin, Texas.",
                           "meaning": "location", "hard": True})
-        self.assertEqual(scores["Under 35"]["reason"], "About 31 years old.")
+        self.assertEqual(scores["Age 35 or under"]["reason"], "About 31 years old.")
+
+    def test_with_hard_scores_preserves_llm_scores_without_overwriting(self) -> None:
+        hard = hard_traits({"company_names": ["Stripe"], "is_current_company": True})
+        existing = json.dumps({"Works at Stripe": {"score": 0.95, "reason": "Staff Engineer at Stripe.", "meaning": "company"}})
+        merged = json.loads(results_io.with_hard_scores(existing, hard, {}))
+        self.assertEqual(merged["Works at Stripe"]["score"], 0.95)
+        self.assertEqual(merged["Works at Stripe"]["reason"], "Staff Engineer at Stripe.")
+        self.assertNotIn("hard", merged["Works at Stripe"])
 
 
 class HardTraitPipelineTests(unittest.TestCase):
@@ -158,16 +183,23 @@ class HardTraitPipelineTests(unittest.TestCase):
                  "steps": [{"id": "expand_search_request", "output": payload}]}
         self.assertEqual(
             llm_filter_candidates.state_traits_list(state),
-            [{"value": "Industrial automation experience", "temporal": "all", "meaning": "experience"}],
+            [
+                {"value": "Industrial automation experience", "temporal": "all", "meaning": "experience"},
+                {"value": "Lives in Austin", "temporal": "current", "meaning": "location"},
+            ],
         )
         self.assertEqual(
             normalize_trait_specs(payload["traits"]),
-            [{"value": "Industrial automation experience", "temporal": "all", "meaning": "experience"}],
+            [
+                {"value": "Industrial automation experience", "temporal": "all", "meaning": "experience"},
+                {"value": "Lives in Austin", "temporal": "current", "meaning": "location"},
+            ],
         )
         prefix = build_filter_prefix(query=state["query"], traits=payload["traits"])
         self.assertIn("Industrial automation experience", prefix)
+        self.assertIn("Lives in Austin", prefix)
         self.assertNotIn("Based in Austin", prefix)
-        self.assertNotIn("Under 35", prefix)
+        self.assertNotIn("Age 35 or under", prefix)
         self.assertNotIn("Has worked at Stripe", prefix)
 
     def test_a_card_edit_rewrites_the_hard_traits_from_the_edited_filters(self) -> None:

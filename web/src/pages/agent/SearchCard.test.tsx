@@ -556,3 +556,36 @@ it("runs a search prepared without role keywords", () => {
   execute()
   expect(store.send).toHaveBeenCalledWith("execute")
 })
+
+it("deduplicates an exact-matching soft trait on display and hides soft_union sectors", () => {
+  const search: PreparedSearch = {
+    ...SEARCH,
+    filters: [
+      ...SEARCH.filters,
+      { key: "company_names", value: ["Stripe"] },
+      { key: "sector_types", value: ["manufacturing_tech"] },
+      { key: "company_sector_strategy", value: "soft_union" },
+    ],
+    traits: [
+      { value: "Software engineer", temporal: "current", meaning: "role" },
+      { value: "Works at Stripe", temporal: "current", meaning: "company" },
+      {
+        value: "Works at Stripe",
+        temporal: "current",
+        meaning: "company",
+        hard: true,
+        keys: ["company_names"],
+      },
+    ],
+  }
+  render(<SearchCard search={search} actions={true} />)
+  // "Works at Stripe" renders once (as the removable hard trait), never twice.
+  expect(screen.getAllByText("Works at Stripe")).toHaveLength(1)
+  // soft_union sector_types and company_sector_strategy never show as hard traits.
+  expect(screen.queryByText(/manufacturing_tech/i)).toBeNull()
+  expect(screen.queryByText(/soft_union/i)).toBeNull()
+  // Removing the hard trait also drops the mirrored soft trait so scoring stays in sync.
+  fireEvent.click(screen.getByRole("button", { name: "Remove Works at Stripe" }))
+  execute()
+  expect(sent().traits).toEqual([{ value: "Software engineer", temporal: "current", meaning: "role" }])
+})

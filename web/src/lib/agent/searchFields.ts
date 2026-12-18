@@ -250,6 +250,7 @@ export const HIDDEN_KEYS = new Set([
   "company_semantic_queries",
   "company_semantic_query",
   "company_adjacency_queries",
+  "company_sector_strategy",
   "customer_types",
   "technology_types",
   "role_query_type",
@@ -359,9 +360,14 @@ export function filterTraits(
         ).map(derived),
       )
   }
+  const sectorStrategy = String(values.get("company_sector_strategy") ?? "")
+    .trim()
+    .toLowerCase()
+  const softSector = sectorStrategy === "soft_union" || sectorStrategy === "staged"
   const shown = (field: Field) =>
     previewShows(field) &&
     !(field.control.kind === "chips" && field.control.readonly) &&
+    !(softSector && fieldKeys(field).includes("sector_types")) &&
     !fieldKeys(field).some((key) => key === ROLE_QUERY || FILTER_ROWS.includes(key) || covered.has(key))
   out.push(
     ...filledFields(values, values)

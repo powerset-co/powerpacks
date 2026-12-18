@@ -233,7 +233,10 @@ def hard_reason(trait: dict[str, Any], profile: dict[str, Any]) -> str:
 
 
 def with_hard_scores(trait_scores: Any, hard: list[dict[str, Any]], profile: dict[str, Any]) -> Any:
-    """The judge's trait scores, then each hard trait as met (score 1), written from a template."""
+    """Append met hard traits for filter dimensions not already scored by the LLM judge.
+
+    Never overwrites or duplicates a soft trait the judge already scored.
+    """
     if not hard:
         return trait_scores
     scores = trait_scores
@@ -243,9 +246,23 @@ def with_hard_scores(trait_scores: Any, hard: list[dict[str, Any]], profile: dic
         except json.JSONDecodeError:
             scores = {}
     scores = dict(scores) if isinstance(scores, dict) else {}
+    existing_names = {str(name).strip().lower() for name in scores}
+    existing_meanings = {
+        str(val.get("meaning") or "").strip().lower()
+        for val in scores.values()
+        if isinstance(val, dict) and val.get("meaning")
+    }
     for trait in hard:
-        scores[trait["value"]] = {"score": 1.0, "confidence": 1.0, "reason": hard_reason(trait, profile),
-                                  "meaning": trait.get("meaning") or "general", "hard": True}
+        value = str(trait["value"])
+        meaning = str(trait.get("meaning") or "general").strip().lower()
+        if value.strip().lower() in existing_names:
+            continue
+        # If the judge already scored a trait covering this entity dimension (e.g. multi-company
+        # "both Google and Stripe" or bundled "CS degree from Stanford"), keep the judge's scores.
+        if meaning in {"company", "education", "investor", "location"} and meaning in existing_meanings:
+            continue
+        scores[value] = {"score": 1.0, "confidence": 1.0, "reason": hard_reason(trait, profile),
+                         "meaning": meaning, "hard": True}
     return json.dumps(scores)
 
 

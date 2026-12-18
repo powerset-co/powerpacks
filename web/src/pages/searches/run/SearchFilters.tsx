@@ -13,8 +13,9 @@ interface SearchFiltersProps {
 // as the chat card shows them. A pond saved without them (a deep run) shows its query alone.
 export function SearchFilters({ title, pond }: SearchFiltersProps) {
   const values = new Map(Object.entries(pond.filters))
-  const soft = pond.traits.filter((trait) => !trait.hard)
   const hard = filterTraits(pond.traits, values, values)
+  const hardValues = new Set(hard.map((trait) => trait.value.trim().toLowerCase()))
+  const soft = pond.traits.filter((trait) => !trait.hard && !hardValues.has(trait.value.trim().toLowerCase()))
   const rows = FILTER_ROWS.flatMap((key) =>
     FIELDS.filter(
       (field) => "key" in field.control && field.control.key === key && fieldHasValue(field, values),
