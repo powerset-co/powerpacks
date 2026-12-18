@@ -32,9 +32,11 @@ export interface CompanyPerson {
   id: string
   name: string
   public_identifier: string | null
+  profile_picture_url?: string | null
   position_title: string
   is_current: boolean
   tenure_years: number | null
+  network?: { operator_id: string; operator_name: string }[]
 }
 
 export interface Company {
