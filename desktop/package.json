@@ -1,7 +1,7 @@
 {
   "name": "powerpacks-desktop",
   "private": true,
-  "version": "3.80.1",
+  "version": "3.81.0",
   "type": "module",
   "scripts": {
     "tauri": "tauri",
