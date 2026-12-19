@@ -1,0 +1,94 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { afterEach, beforeAll, describe, expect, it } from "vitest"
+
+import { OperatorBadges, WarmthCell } from "@/components/shared/OperatorAttribution"
+import { buildOperatorAttribution } from "@/lib/operatorAttribution"
+import type { PersonAttribution } from "@/types/searches"
+
+beforeAll(() => {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: (media: string) => ({
+      matches: true,
+      media,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  })
+})
+
+afterEach(cleanup)
+
+describe("OperatorAttribution (Option C)", () => {
+  it("orders operators left-to-right from highest warmth to lowest and enriches emails + phones", () => {
+    const attribution: PersonAttribution = {
+      person_id: "p-1",
+      sources: [{ channel: "gmail", total_interactions: 120, operator_count: 2 }],
+      operators: [
+        {
+          operator_id: "op-low",
+          operator_name: "Arthur Chen",
+          channels: ["linkedin"],
+          gmail_interactions: null,
+          message_interactions: null,
+          gmail_account_details: [],
+          warmth: 1.2,
+        },
+        {
+          operator_id: "op-high",
+          operator_name: "Jonathan Swanson",
+          channels: ["gmail", "whatsapp", "imessage", "linkedin"],
+          gmail_interactions: 99,
+          message_interactions: 42,
+          gmail_account_details: [
+            { email: "jonathan@thumbtack.com", interactions: 60 },
+            { email: "jonathan.swanson@gmail.com", interactions: 39 },
+          ],
+          warmth: 2.5,
+        },
+      ],
+      total_interactions: 141,
+      warmth: 2.5,
+    }
+    const directory = {
+      byId: new Map([
+        [
+          "op-high",
+          {
+            whatsapp: ["+14155550192"],
+            imessage: ["4155550192"],
+          },
+        ],
+      ]),
+      byName: new Map(),
+    }
+
+    const { operators, topWarmth } = buildOperatorAttribution(attribution, null, directory)
+    expect(topWarmth).toBe(2.5)
+    expect(operators.map((op) => op.operator_name)).toEqual(["Jonathan Swanson", "Arthur Chen"])
+
+    render(
+      <div>
+        <OperatorBadges operators={operators} personName="Patrick Collison" />
+        <WarmthCell warmth={topWarmth} operators={operators} personName="Patrick Collison" />
+      </div>,
+    )
+
+    const buttons = screen.getAllByRole("button")
+    expect(buttons[0]?.getAttribute("aria-label")).toBe(
+      "Jonathan Swanson connection sources for Patrick Collison",
+    )
+    expect(buttons[1]?.getAttribute("aria-label")).toBe("Arthur Chen connection sources for Patrick Collison")
+
+    // Clicking Jonathan's badge pins his source popover with emails, formatted phone numbers, and zero message counts.
+    if (!buttons[0]) throw new Error("expected lead operator badge")
+    fireEvent.click(buttons[0])
+    expect(screen.getByText("Jonathan Swanson")).toBeTruthy()
+    expect(screen.getByText("jonathan@thumbtack.com")).toBeTruthy()
+    expect(screen.getByText("jonathan.swanson@gmail.com")).toBeTruthy()
+    expect(screen.getAllByText("+1 (415) 555-0192")).toHaveLength(2)
+    expect(screen.getByText("Connected")).toBeTruthy()
+    expect(screen.queryByText(/99 emails/i)).toBeNull()
+    expect(screen.queryByText(/42 messages/i)).toBeNull()
+  })
+})

@@ -112,6 +112,9 @@ function setup(
     removeEventListener: vi.fn(),
   }))
   const fetch = vi.fn((url: string, init?: RequestInit) => {
+    if (url === "/api/team/leaderboard") {
+      return Promise.resolve(json({ sources: [], entries: [], summary: {}, generated_at: "" }))
+    }
     if (url === "/api/companies/attribution") return attributionResponse()
     const raw = sent(init)
     const parsed = typeof raw === "object" && raw !== null ? raw : {}
@@ -260,6 +263,7 @@ it("loads network attribution for the visible people in the Connected column", a
   const people = await screen.findByRole("region", { name: "People" })
   await within(people).findByText("Ada Lovelace")
   expect(within(people).getByRole("columnheader", { name: "Connected" })).toBeTruthy()
+  expect(within(people).getByRole("columnheader", { name: "Warmth" })).toBeTruthy()
 
   await waitFor(() =>
     expect(calls()).toContainEqual({
@@ -268,18 +272,21 @@ it("loads network attribution for the visible people in the Connected column", a
     }),
   )
 
-  expect(await within(people).findByRole("button", { name: "Gmail sources for Ada Lovelace" })).toBeTruthy()
-  expect(within(people).getByRole("button", { name: "Source operators for Ada Lovelace" })).toBeTruthy()
-  expect(within(people).getByText("Connected via Jordan Bravo")).toBeTruthy()
+  const jordanBadge = await within(people).findByRole("button", {
+    name: "Jordan Bravo connection sources for Ada Lovelace",
+  })
+  expect(jordanBadge).toBeTruthy()
   expect(within(people).getByText("JB")).toBeTruthy()
-  expect(within(people).getByRole("button", { name: "Warmth with Ada Lovelace" })).toBeTruthy()
+  expect(within(people).getByRole("button", { name: "Warmth breakdown for Ada Lovelace" })).toBeTruthy()
+  expect(within(people).getByText("3.2")).toBeTruthy()
 
-  // Alan Turing has no attribution entry and renders a muted dash.
+  // Alan Turing has no attribution entry and renders muted dashes in Connected and Warmth.
   const rows = within(people).getAllByRole("row")
   const alanRow = rows.find((row) => row.textContent.includes("Alan Turing"))
   expect(alanRow).toBeTruthy()
   const alanCells = within(alanRow ?? people).getAllByRole("cell")
   expect(alanCells[2]?.textContent).toBe("—")
+  expect(alanCells[3]?.textContent).toBe("—")
 })
 
 it("keeps the people table readable with dashes when attribution fails", async () => {

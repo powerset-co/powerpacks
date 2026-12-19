@@ -340,17 +340,14 @@ describe("RunView", () => {
     expect(rowNames()).toEqual(RANKED_NAMES.flat())
   })
 
-  it("shows scores, missing scores as words, labels and sources", () => {
+  it("shows scores, missing scores as words, labels and operator badges", () => {
     renderEveryPond()
     const jordan = row("p-jordan")
     expect(jordan.getByText("5/5")).toBeTruthy()
     expect(jordan.getByText("Suggested pin")).toBeTruthy()
     expect(jordan.getByText("Taste 4.5")).toBeTruthy()
     expect(jordan.getByText("Team #2")).toBeTruthy()
-    expect(jordan.getAllByRole("img").map((icon) => icon.getAttribute("aria-label"))).toEqual([
-      "Gmail",
-      "LinkedIn",
-    ])
+    expect(jordan.getByText("EL")).toBeTruthy()
     expect(jordan.getByText("DK")).toBeTruthy()
     expect(row("p-casey").getByText("Not judged")).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: "Labels" }))
@@ -359,10 +356,10 @@ describe("RunView", () => {
     ).toBe("false")
   })
 
-  it("shows every source family, email and message counts, and where the person is", () => {
+  it("shows current role, location, and operator attribution without raw message counts", () => {
     renderEveryPond()
     const jordan = row("p-jordan")
-    expect(jordan.getByTitle("Gmail").textContent).toBe("42")
+    expect(jordan.queryByTitle("Gmail")).toBeNull()
     // Current role · company on one line, the location under it.
     expect(jordan.getByText("Staff Engineer")).toBeTruthy()
     expect(jordan.getByText("Example Labs")).toBeTruthy()
@@ -370,11 +367,8 @@ describe("RunView", () => {
     // The list shows no company logos; the drawer does.
     expect(document.querySelector("[data-person-id='p-jordan'] [data-company-logo]")).toBeNull()
     expect(jordan.getByText("Oakland, CA")).toBeTruthy()
-    expect(
-      row("p-casey")
-        .getAllByRole("img")
-        .map((icon) => icon.getAttribute("aria-label")),
-    ).toEqual(["X", "Contacts export"])
+    expect(jordan.getByText("EL")).toBeTruthy()
+    expect(jordan.getByText("DK")).toBeTruthy()
   })
 
   it("lists who a person came through, with their counts, in the drawer", () => {
@@ -413,39 +407,40 @@ describe("RunView", () => {
     expect(document.querySelector(".result-head")?.textContent).toBe("CandidateOverall score and reasoning")
   })
 
-  it("opens who brought a source from its pill, with their share, and closes on Escape", () => {
+  it("opens an operator's sources from their badge, and closes on Escape", () => {
     renderEveryPond()
-    const name = "Gmail sources for Jordan Bravo"
-    fireEvent.click(row("p-jordan").getByRole("button", { name }))
-    const popover = within(screen.getByRole("region", { name }))
-    expect(popover.getAllByText("42 emails")).toHaveLength(2)
+    const drewLabel = "Drew Kilo connection sources for Jordan Bravo"
+    fireEvent.click(row("p-jordan").getByRole("button", { name: drewLabel }))
+    const popover = within(screen.getByRole("region", { name: drewLabel }))
     expect(popover.getByText("Drew Kilo")).toBeTruthy()
-    expect(popover.queryByText("Emery Lima")).toBeNull()
+    expect(popover.getByText("Gmail")).toBeTruthy()
+    expect(popover.getByText("LinkedIn")).toBeTruthy()
+    expect(popover.queryByText(/42 emails/i)).toBeNull()
     expect(drawerOpen()).toBe("false")
     key("Escape")
-    expect(screen.queryByRole("region", { name })).toBeNull()
+    expect(screen.queryByRole("region", { name: drewLabel })).toBeNull()
 
-    const stack = "Source operators for Jordan Bravo"
-    fireEvent.click(row("p-jordan").getByRole("button", { name: stack }))
-    const operators = within(screen.getByRole("region", { name: stack }))
-    expect(operators.getByText("Emery Lima")).toBeTruthy()
-    expect(operators.getByText("Gmail · LinkedIn · 42 emails")).toBeTruthy()
+    const emeryLabel = "Emery Lima connection sources for Jordan Bravo"
+    fireEvent.click(row("p-jordan").getByRole("button", { name: emeryLabel }))
+    const emeryPopover = within(screen.getByRole("region", { name: emeryLabel }))
+    expect(emeryPopover.getByText("Emery Lima")).toBeTruthy()
+    expect(emeryPopover.getByText("LinkedIn")).toBeTruthy()
   })
 
   it("shows the highest warmth on the row and each person's own on hover, warmest first", () => {
     renderEveryPond()
-    const name = "Warmth with Jordan Bravo"
+    const name = "Warmth breakdown for Jordan Bravo"
     const trigger = row("p-jordan").getByRole("button", { name })
     expect(trigger.textContent).toBe("3.2")
     fireEvent.click(trigger)
     const popover = screen.getByRole("region", { name })
-    expect(within(popover).getAllByText("3.2 of 4 Close")).toHaveLength(2)
-    expect(within(popover).getByText("1.4 of 4 Distant")).toBeTruthy()
-    expect([...popover.querySelectorAll("li b")].map((b) => b.textContent)).toEqual([
-      "Emery Lima",
-      "Drew Kilo",
+    expect(within(popover).getAllByText("3.2")).toHaveLength(2)
+    expect(within(popover).getByText("1.4")).toBeTruthy()
+    expect([...popover.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+      "ELEmery Lima3.2",
+      "DKDrew Kilo1.4",
     ])
-    expect(row("p-casey").queryByRole("button", { name: /^Warmth with/ })).toBeNull()
+    expect(row("p-casey").queryByRole("button", { name: /^Warmth breakdown/ })).toBeNull()
   })
 
   it("flags a candidate from the drawer", () => {

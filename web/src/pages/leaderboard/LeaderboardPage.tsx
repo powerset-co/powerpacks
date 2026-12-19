@@ -1,15 +1,12 @@
 import { useQuery } from "@tanstack/react-query"
 import { Award, Check, Crown, Lock, Medal, Minus, RefreshCw, Trophy, Users } from "lucide-react"
-import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react"
-import { createPortal } from "react-dom"
+import type { ReactNode } from "react"
 
-import { initials, Page } from "@/components/shared"
+import { formatSourceAccount, HoverPopover, initials, Page } from "@/components/shared"
 import { CHANNEL_ICON } from "@/components/shared/icons/channels"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useFloatPanel } from "@/hooks/useFloatPanel"
-import { usePresence } from "@/hooks/usePresence"
 import { ACCOUNT_KEY, fetchAccount } from "@/lib/api/account"
 import { errorText } from "@/lib/api/http"
 import { fetchLeaderboard, type LeaderboardSourceKey, type LeaderboardSourceStatus } from "@/lib/api/team"
@@ -17,8 +14,6 @@ import { cn } from "@/lib/utils"
 
 const LEADERBOARD_KEY = ["team", "leaderboard"] as const
 const SOURCE_ORDER: readonly LeaderboardSourceKey[] = ["linkedin", "gmail", "whatsapp", "imessage"]
-const POPOVER_WIDTH = 264
-const HOVER_CLOSE_MS = 150
 
 const SOURCE_META: Record<
   LeaderboardSourceKey,
@@ -145,19 +140,7 @@ function LinkedProgressCell({ count, total }: { count: number; total: number }) 
   )
 }
 
-function formatAccountLabel(source: LeaderboardSourceKey, value: string): string {
-  if (source !== "whatsapp" && source !== "imessage") return value
-  const digits = value.replace(/\D/g, "")
-  if (digits.length === 11 && digits.startsWith("1")) {
-    return `+1 (${digits.slice(1, 4)}) ${digits.slice(4, 7)}-${digits.slice(7)}`
-  }
-  if (digits.length === 10) {
-    return `+1 (${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`
-  }
-  return value
-}
-
-/** Hover/click-to-pin popover matching operator attribution (NetworkSources) for linked accounts. */
+/** Shared hover/click-to-pin popover matching OperatorAttribution across People, Companies & Search. */
 function SourceAccountsPopover({
   label,
   source,
@@ -172,81 +155,43 @@ function SourceAccountsPopover({
   children: ReactNode
 }) {
   const meta = SOURCE_META[source]
-  const [pinned, setPinned] = useState(false)
-  const unpin = useCallback(() => setPinned(false), [])
-  const { anchor, panel: box, place, open, show, hide } = useFloatPanel(POPOVER_WIDTH, unpin)
-  const presence = usePresence(place)
-  const timer = useRef<number | undefined>(undefined)
-  const stay = useCallback(() => window.clearTimeout(timer.current), [])
-  useEffect(() => stay, [stay])
-
-  const leave = () => {
-    stay()
-    if (!pinned) timer.current = window.setTimeout(hide, HOVER_CLOSE_MS)
-  }
-  const enter = (event: PointerEvent<HTMLElement>) => {
-    stay()
-    if (event.pointerType === "mouse") show()
-  }
-  const click = () => {
-    setPinned(!pinned)
-    if (pinned) hide()
-    else show()
-  }
-
   return (
-    <span className="inline-flex" onPointerEnter={enter} onPointerLeave={leave}>
-      <button
-        ref={anchor}
-        type="button"
-        aria-expanded={open}
-        aria-label={label}
-        onClick={click}
-        className="inline-flex cursor-pointer border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-      >
-        {children}
-      </button>
-      {presence.mounted && presence.shown
-        ? createPortal(
-            <div
-              ref={box}
-              role="region"
-              aria-label={label}
-              className="float-panel rise fixed flex w-[min(264px,calc(100vw-32px))] flex-col gap-2.5 p-3"
-              data-open={presence.open}
-              style={presence.shown}
-              onTransitionEnd={presence.onTransitionEnd}
-              onPointerEnter={stay}
-              onPointerLeave={leave}
-            >
-              <div className="flex items-center justify-between gap-3 text-xs">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
-                  {meta.icon("size-3.5")}
-                  <span>{meta.label}</span>
-                </span>
-                <span className="text-[11px] text-muted-foreground tabular-nums">
-                  {contacts > 0 ? `${contacts.toLocaleString()} contacts` : "Linked"}
-                </span>
-              </div>
-              <ul className="m-0 flex list-none flex-col gap-1.5 border-t border-line pt-2 p-0">
-                {accounts.map((item) => (
-                  <li
-                    key={item}
-                    className={cn(
-                      "truncate text-xs text-foreground",
-                      (source === "whatsapp" || source === "imessage") && "font-mono tabular-nums",
-                    )}
-                    title={formatAccountLabel(source, item)}
-                  >
-                    {formatAccountLabel(source, item)}
-                  </li>
-                ))}
-              </ul>
-            </div>,
-            document.body,
-          )
-        : null}
-    </span>
+    <HoverPopover
+      label={label}
+      width={264}
+      panel={
+        <>
+          <div className="flex items-center justify-between gap-3 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+              {meta.icon("size-3.5")}
+              <span>{meta.label}</span>
+            </span>
+            <span className="text-[11px] text-muted-foreground tabular-nums">
+              {contacts > 0 ? `${contacts.toLocaleString()} contacts` : "Linked"}
+            </span>
+          </div>
+          <ul className="m-0 flex list-none flex-col gap-1.5 border-t border-line pt-2 p-0">
+            {accounts.map((item) => {
+              const formatted = formatSourceAccount(source, item)
+              return (
+                <li
+                  key={item}
+                  className={cn(
+                    "truncate text-xs text-foreground",
+                    (source === "whatsapp" || source === "imessage") && "font-mono tabular-nums",
+                  )}
+                  title={formatted}
+                >
+                  {formatted}
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      }
+    >
+      {children}
+    </HoverPopover>
   )
 }
 
