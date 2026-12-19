@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.81.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.80.1...powerpacks-v3.81.0) (2026-12-19)
+
+
+### Features
+
+* **ui,people,companies,search:** unify Option C operator attribution badges, warmth column, source popovers, and avatars ([#1346](https://github.com/powerset-co/powerpacks/issues/1346)) ([670d03c](https://github.com/powerset-co/powerpacks/commit/670d03c8d0431a6e0e1d9aa902cb02bf5a97919f))
+
+
+### Bug Fixes
+
+* **indexing:** halve timed-out role batches, cap Modal role batch size at 40, and rescue role chunks into shared cache ([#1341](https://github.com/powerset-co/powerpacks/issues/1341)) ([9d7074f](https://github.com/powerset-co/powerpacks/commit/9d7074f13b73776c1aea980b02396c9fd1fcf72e))
+* **indexing:** preserve existing work_experiences and education when gateway profile returns empty lists ([#1343](https://github.com/powerset-co/powerpacks/issues/1343)) ([c4b2599](https://github.com/powerset-co/powerpacks/commit/c4b2599e3c3b9b3131afb4003fcaa64c43c7bffd))
+
 ## [3.80.1](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.80.0...powerpacks-v3.80.1) (2026-12-18)
 
 
