@@ -107,6 +107,39 @@ class PersonAttributionTests(unittest.TestCase):
         self.assertEqual(saved["p2"]["operators"][0]["operator_name"], "Jordan Bravo")
         self.assertEqual(set(attribution.local_network_attribution(db, ["p1"])), {"p1"})
 
+    def test_local_backend_reads_warmth_from_deep_context_sqlite(self) -> None:
+        import duckdb
+        import sqlite3
+
+        db = self.run_dir / "search-index" / "local-search.duckdb"
+        db.parent.mkdir()
+        deep_dir = self.run_dir / "deep-context"
+        deep_dir.mkdir()
+        (deep_dir / "owner.json").write_text(json.dumps({"name": "Jordan Bravo"}))
+        with sqlite3.connect(str(deep_dir / "deep-context-v2.sqlite")) as sconn:
+            sconn.execute("CREATE TABLE families (public_identifier TEXT, warmth REAL)")
+            sconn.execute("INSERT INTO families VALUES ('ada-lovelace', 2.8456), ('no-warmth', NULL)")
+        with duckdb.connect(str(db)) as conn:
+            conn.execute(
+                "CREATE TABLE local_person_profiles("
+                "person_id VARCHAR, public_identifier VARCHAR, source_channels VARCHAR[], "
+                "interaction_counts JSON, total_interactions BIGINT)"
+            )
+            conn.execute(
+                "INSERT INTO local_person_profiles VALUES (?, ?, ?, ?, ?)",
+                ["p1", "Ada-Lovelace", ["gmail_msgvault"], '{"gmail":7}', 7],
+            )
+            conn.execute(
+                "INSERT INTO local_person_profiles VALUES (?, ?, ?, ?, ?)",
+                ["p2", "no-warmth", [], None, 0],
+            )
+        db.with_name("manifest.json").write_text(json.dumps({"operator_id": "owner-1"}))
+        out = attribution.local_network_attribution(db, ["p1", "p2"])
+        self.assertEqual(out["p1"]["warmth"], 2.846)
+        self.assertEqual(out["p1"]["operators"][0]["warmth"], 2.846)
+        self.assertIsNone(out["p2"]["warmth"])
+        self.assertIsNone(out["p2"]["operators"][0]["warmth"])
+
     def test_incremental_pond_requests_only_uncached_people(self) -> None:
         self.results["person_attribution"] = {"p1": {"person_id": "p1", "sources": [],
                                                     "operators": [], "total_interactions": 0}}

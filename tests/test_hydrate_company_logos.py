@@ -1,11 +1,16 @@
+import tempfile
 import unittest
-from unittest import mock
+from pathlib import Path
 
 import duckdb
 
-from packs.search.primitives.hydrate_people import hydrate_people
-from packs.search.primitives.hydrate_people.hydrate_people import attach_company_logos, attach_remote_company_logos, local_position
-from packs.search.primitives.lib.powerpacks_contracts import assert_columns_in_contract
+from packs.search.primitives.hydrate_people.hydrate_people import (
+    attach_company_logos,
+    attach_company_metadata,
+    fetch_local_person_batch,
+    local_position,
+)
+from packs.search.primitives.lib.powerpacks_contracts import assert_columns_in_contract, normalize_hydrated_context
 
 
 class AttachCompanyLogosTest(unittest.TestCase):
@@ -28,22 +33,156 @@ class AttachCompanyLogosTest(unittest.TestCase):
         attach_company_logos(conn, rows)
         self.assertNotIn("company_logo_url", rows[0])
 
+    def test_attaches_all_company_metadata_on_read_only_connection(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "local-search.duckdb"
+            with duckdb.connect(str(db_path)) as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE local_companies (
+                        id VARCHAR,
+                        company_name VARCHAR,
+                        logo_url VARCHAR,
+                        website_domain VARCHAR,
+                        linkedin_url VARCHAR,
+                        description VARCHAR,
+                        headcount BIGINT,
+                        stage VARCHAR,
+                        funding_stage VARCHAR,
+                        funding_total DOUBLE,
+                        sector_types VARCHAR[],
+                        entity_types VARCHAR[]
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    INSERT INTO local_companies VALUES (
+                        'c1', 'Acme AI', 'https://x/acme.png', 'acme.ai',
+                        'https://linkedin.com/company/acme', 'Builds widgets',
+                        120, '', 'Series B', 45000000, ['ai'], ['startup']
+                    )
+                    """
+                )
+            with duckdb.connect(str(db_path), read_only=True) as ro_conn:
+                rows = [{
+                    "person_id": "p1",
+                    "company_id": "c1",
+                    "company_name": "",
+                    "company_headcount": 0,
+                    "company_funding_total": 0,
+                    "company_sector_types": [],
+                    "company_entity_types": [],
+                }]
+                attach_company_metadata(ro_conn, rows)
+            self.assertEqual(rows[0]["company_logo_url"], "https://x/acme.png")
+            self.assertEqual(rows[0]["company_name"], "Acme AI")
+            self.assertEqual(rows[0]["company_domain"], "acme.ai")
+            self.assertEqual(rows[0]["company_linkedin_url"], "https://linkedin.com/company/acme")
+            self.assertEqual(rows[0]["company_description"], "Builds widgets")
+            self.assertEqual(rows[0]["company_headcount"], 120)
+            self.assertEqual(rows[0]["company_stage"], "Series B")
+            self.assertEqual(rows[0]["company_funding_total"], 45000000)
+            self.assertEqual(rows[0]["company_sector_types"], ["ai"])
+            self.assertEqual(rows[0]["company_entity_types"], ["startup"])
 
-class AttachRemoteCompanyLogosTest(unittest.TestCase):
-    def test_fills_positions_without_a_logo_from_the_companies_table(self):
-        rows = [
-            {"id": "p1", "hydrated_context": {"positions": [
-                {"company_id": "c1", "company_name": "Roblox"},
-                {"company_id": "c2", "company_name": "Kept", "company_logo_url": "https://x/kept.png"},
-                {"company_name": "No id"},
-            ]}},
-            {"id": "p2", "hydrated_context": None},
-        ]
-        with mock.patch.object(hydrate_people, "fetch_company_logos", return_value={"c1": "https://x/roblox.png"}) as fetch:
-            attach_remote_company_logos(rows)
-        fetch.assert_called_once_with(["c1"], env_file=None)
-        positions = rows[0]["hydrated_context"]["positions"]
-        self.assertEqual([p.get("company_logo_url") for p in positions], ["https://x/roblox.png", "https://x/kept.png", None])
+    def test_fetch_local_person_batch_backfills_existing_duckdb_company_metadata(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "local-search.duckdb"
+            stale_context = {
+                "person_id": "p1",
+                "name": "Ada Lovelace",
+                "headline": "",
+                "summary": "",
+                "positions": [{
+                    "id": "legacy-pos-id",
+                    "position_id": "pos-1",
+                    "title": "VP Engineering",
+                    "position_title": "VP Engineering",
+                    "company": "Acme AI",
+                    "company_name": "Acme AI",
+                    "company_id": "c1",
+                    "company_domain": "",
+                    "company_headcount": 0,
+                    "company_logo_url": "",
+                    "city": "SF",
+                    "state": "CA",
+                    "country": "US",
+                    "location": "SF, CA, US",
+                    "tenure_years": 2.5,
+                    "is_current": True,
+                }],
+                "education": [{
+                    "id": "edu-1",
+                    "school_name": "Stanford",
+                    "degree": "BS",
+                    "degree_normalized": "bachelors",
+                    "field_of_study": "CS",
+                    "start_year": 2010,
+                    "end_year": 2014,
+                    "graduation_year": 2014,
+                    "canonical_education_id": "canon-1",
+                }],
+            }
+            with duckdb.connect(str(db_path)) as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE local_person_profiles (
+                        person_id VARCHAR, full_name VARCHAR, hydrated_context JSON,
+                        linkedin_followers BIGINT, linkedin_connections BIGINT,
+                        x_twitter_handle VARCHAR, ig_handle VARCHAR, ig_followers BIGINT,
+                        total_interactions BIGINT
+                    )
+                    """
+                )
+                conn.execute(
+                    "INSERT INTO local_person_profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    ["p1", "Ada Lovelace", json.dumps(stale_context), 1500, 900, "", "ada_ig", 300, 5],
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE local_companies (
+                        id VARCHAR, company_name VARCHAR, logo_url VARCHAR,
+                        website_domain VARCHAR, description VARCHAR, headcount BIGINT,
+                        linkedin_url VARCHAR, stage VARCHAR, funding_total DOUBLE,
+                        sector_types VARCHAR[], entity_types VARCHAR[]
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    INSERT INTO local_companies VALUES (
+                        'c1', 'Acme AI', 'https://x/acme.png', 'acme.ai',
+                        'Builds widgets', 250, 'https://linkedin.com/company/acme',
+                        'Series A', 12000000, ['ai'], ['startup']
+                    )
+                    """
+                )
+            raw_rows = fetch_local_person_batch(str(db_path), ["p1"])
+            self.assertEqual(len(raw_rows), 1)
+            normalized = normalize_hydrated_context(raw_rows[0])
+            self.assertIsNone(normalized["headline"])
+            self.assertIsNone(normalized["summary"])
+            self.assertIsNone(normalized["x_twitter_handle"])
+            self.assertEqual(normalized["linkedin_followers"], 1500)
+            self.assertEqual(normalized["linkedin_connections"], 900)
+            self.assertEqual(normalized["instagram_handle"], "ada_ig")
+            self.assertEqual(normalized["instagram_followers"], 300)
+            pos = normalized["positions"][0]
+            self.assertEqual(pos["company_domain"], "acme.ai")
+            self.assertEqual(pos["company_headcount"], 250)
+            self.assertEqual(pos["company_logo_url"], "https://x/acme.png")
+            self.assertEqual(pos["company_description"], "Builds widgets")
+            self.assertEqual(pos["company_funding_total"], 12000000)
+            for legacy in ("id", "title", "company", "city", "state", "country", "location", "tenure_years"):
+                self.assertNotIn(legacy, pos)
+            self.assertEqual(pos["position_id"], "pos-1")
+            self.assertEqual(
+                set(normalized["education"][0].keys()),
+                {"school_name", "degree", "field_of_study", "start_year", "end_year"},
+            )
 
 
 class CompanyLogoContractTest(unittest.TestCase):

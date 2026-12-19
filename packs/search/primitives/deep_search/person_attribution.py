@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
@@ -18,13 +19,31 @@ from packs.ingestion.primitives.common.jsonio import write_json
 from packs.shared import powerset_api
 
 
+def _read_local_warmth(db_path: Path) -> dict[str, float]:
+    """Read per-family warmth scores from deep-context-v2.sqlite next to the local index."""
+    store = db_path.parent.parent / "deep-context" / "deep-context-v2.sqlite"
+    if not store.is_file():
+        return {}
+    try:
+        with sqlite3.connect(f"file:{store}?mode=ro", uri=True) as conn:
+            rows = conn.execute(
+                "SELECT lower(public_identifier), warmth FROM families "
+                "WHERE public_identifier != '' AND warmth IS NOT NULL"
+            ).fetchall()
+    except sqlite3.Error:
+        return {}
+    return {str(slug): round(float(warmth), 3) for slug, warmth in rows if slug}
+
+
 def local_network_attribution(db_path: Path, person_ids: list[str]) -> dict[str, Any]:
-    """Read saved source counts for the one owner of a local index."""
+    """Read saved source counts and warmth for the one owner of a local index."""
     import duckdb
     from dataclasses import asdict
     from packs.indexing.primitives.upload_powerset.models import CLOUD_SOURCE_CHANNEL
     from packs.search.primitives.deep_search.results_web.model import NetworkOperator, NetworkSource, PersonAttribution
 
+    if not person_ids:
+        return {}
     manifest_path = db_path.with_name("manifest.json")
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     operator_id = manifest.get("operator_id") or "local"
@@ -32,26 +51,50 @@ def local_network_attribution(db_path: Path, person_ids: list[str]) -> dict[str,
     owner = json.loads(owner_path.read_text()) if owner_path.exists() else {}
     operator_name = owner.get("name") or "Local network"
     with duckdb.connect(str(db_path), read_only=True) as conn:
+        exists = conn.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema = 'main' AND table_name = 'local_person_profiles'"
+        ).fetchone()
+        if not exists or not exists[0]:
+            return {}
+        columns = {str(col[1]) for col in conn.execute("PRAGMA table_info(local_person_profiles)").fetchall()}
+        if not {"person_id", "source_channels", "interaction_counts"} <= columns:
+            return {}
+        has_public_identifier = "public_identifier" in columns
+        has_total = "total_interactions" in columns
+        select_fields = [
+            "person_id",
+            "source_channels",
+            "interaction_counts",
+            "total_interactions" if has_total else "NULL",
+            "public_identifier" if has_public_identifier else "NULL",
+        ]
         rows = conn.execute(
-            "SELECT person_id, source_channels, interaction_counts, total_interactions "
-            "FROM local_person_profiles WHERE person_id IN (SELECT unnest(?))", [person_ids],
+            f"SELECT {', '.join(select_fields)} "
+            "FROM local_person_profiles WHERE person_id IN (SELECT unnest(?))",
+            [person_ids],
         ).fetchall()
+    warmth_by_slug = _read_local_warmth(db_path) if has_public_identifier else {}
     result = {}
-    for person_id, labels, raw_counts, total in rows:
+    for person_id, labels, raw_counts, total, public_identifier in rows:
         counts = json.loads(raw_counts) if raw_counts else {}
         channels = sorted({CLOUD_SOURCE_CHANNEL.get(label, label) for label in labels or []} | counts.keys())
         sources = tuple(sorted(
             (NetworkSource(channel, int(counts.get(channel) or 0), 1) for channel in channels),
             key=lambda source: (-source.total_interactions, source.channel),
         ))
+        slug = str(public_identifier or "").strip().lower()
+        person_warmth = warmth_by_slug.get(slug) if slug else None
         operator = NetworkOperator(
             operator_id=operator_id, operator_name=operator_name, channels=tuple(channels),
             gmail_interactions=int(counts.get("gmail") or 0),
             message_interactions=sum(int(counts.get(channel) or 0) for channel in ("imessage", "whatsapp")),
+            warmth=person_warmth,
         )
         result[person_id] = asdict(PersonAttribution(
             person_id=person_id, sources=sources, operators=(operator,),
             total_interactions=int(total or sum(source.total_interactions for source in sources)),
+            warmth=person_warmth,
         ))
     return result
 

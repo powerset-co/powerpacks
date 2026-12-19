@@ -1409,6 +1409,38 @@ class LocalDuckDBBackendTests(LocalDuckDBFixtureMixin, unittest.TestCase):
         returned = hydrate_people.fetch_local_person_rows(["person-engineer"], db_path=self.db_path, workers=1)[0]["hydrated_context"]
         self.assertEqual({key: value for key, value in returned.items() if key != "total_interactions"}, stored)
 
+    def test_local_hydration_matches_canonical_hydrated_profile_schema(self) -> None:
+        schema = json.loads(
+            (Path(__file__).resolve().parents[1] / "packs/search/contracts/profiles/hydrated-profile.schema.json").read_text()
+        )
+        rows = hydrate_people.fetch_local_person_rows(["person-founder"], db_path=self.db_path, workers=1, batch_size=1)
+        profile = hydrate_people.normalize_hydrated_context(rows[0])
+        allowed_top = set(schema["properties"])
+        allowed_pos = set(schema["properties"]["positions"]["items"]["properties"])
+        allowed_edu = set(schema["properties"]["education"]["items"]["properties"])
+        self.assertTrue(set(profile).issubset(allowed_top), f"extra top keys: {sorted(set(profile) - allowed_top)}")
+        self.assertTrue(profile["positions"])
+        for pos in profile["positions"]:
+            self.assertTrue(set(pos).issubset(allowed_pos), f"extra pos keys: {sorted(set(pos) - allowed_pos)}")
+            for legacy in ("id", "title", "company", "city", "state", "country", "location", "tenure_years"):
+                self.assertNotIn(legacy, pos)
+        for edu in profile["education"]:
+            self.assertEqual(set(edu), allowed_edu)
+        self.assertEqual(profile["inferred_birth_year"], 1988)
+        self.assertEqual(profile["inferred_age"], date.today().year - 1988)
+        for key in ("linkedin_followers", "linkedin_connections", "x_twitter_handle", "x_twitter_followers", "instagram_handle", "instagram_followers"):
+            self.assertIn(key, profile)
+
+    def test_social_counts_reads_both_camel_and_snake_case_rapidapi_keys(self) -> None:
+        from packs.indexing.lib.people import _social_counts
+
+        camel = _social_counts({"rapidapi_response": {"followerCount": 1200, "connectionCount": 500}})
+        self.assertEqual(camel["linkedin_followers"], 1200)
+        self.assertEqual(camel["linkedin_connections"], 500)
+        snake = _social_counts({"rapidapi_response": {"follower_count": 3400, "connection_count": 800}})
+        self.assertEqual(snake["linkedin_followers"], 3400)
+        self.assertEqual(snake["linkedin_connections"], 800)
+
     def test_local_hydration_exposes_inferred_birth_year_and_age(self) -> None:
         rows = hydrate_people.fetch_local_person_rows(["person-founder"], db_path=self.db_path, workers=1, batch_size=1)
         profile = hydrate_people.normalize_hydrated_context(rows[0])
@@ -1714,7 +1746,7 @@ class LocalPersonProfilesShimTest(unittest.TestCase):
             self.assertEqual(rows[0]["full_name"], "Profile Only")
             self.assertEqual(rows[0]["location_raw"], "New York, New York, United States")
             self.assertEqual(rows[0]["public_profile_url"], "https://www.linkedin.com/in/profile-only")
-            self.assertEqual(rows[0]["hydrated_context"]["positions"][0]["title"], "Founder")
+            self.assertEqual(rows[0]["hydrated_context"]["positions"][0]["position_title"], "Founder")
 
 
 class LocalDuckDBHydrationInteractionCountsTest(unittest.TestCase):

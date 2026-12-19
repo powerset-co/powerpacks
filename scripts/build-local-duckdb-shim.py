@@ -902,8 +902,8 @@ def materialize_person_profiles_from_csv(source: Path, run_dir: Path, operator_i
                 "twitter_handle": person.get("twitter_handle") or twitter.get("username") or "",
                 "x_twitter_handle": person.get("x_twitter_handle") or person.get("twitter_handle") or twitter.get("username") or "",
                 "x_twitter_followers": _first_int(row.get("x_twitter_followers"), twitter.get("followers"), twitter.get("followers_count")),
-                "linkedin_followers": _first_int(row.get("linkedin_followers"), rapid.get("followers"), rapid.get("followerCount")),
-                "linkedin_connections": _first_int(row.get("linkedin_connections"), rapid.get("connections"), rapid.get("connectionCount")),
+                "linkedin_followers": _first_int(row.get("linkedin_followers"), rapid.get("follower_count"), rapid.get("followerCount"), rapid.get("followers")),
+                "linkedin_connections": _first_int(row.get("linkedin_connections"), rapid.get("connection_count"), rapid.get("connectionCount"), rapid.get("connections")),
                 "ig_followers": _int_or_none(row.get("ig_followers")),
                 "inferred_birth_year": _int_or_none(row.get("inferred_birth_year")),
                 "work_experiences": work,
@@ -1271,6 +1271,59 @@ def postprocess_cross_tables(con: Any) -> None:
                   AND (p.company_name IS NULL OR CAST(p.company_name AS VARCHAR) <> CAST(c.company_name AS VARCHAR))
                 """
             )
+        if "company_id" in people_cols and "id" in company_cols:
+            for pos_col, co_col in (
+                ("company_domain", "website_domain"),
+                ("company_linkedin_url", "linkedin_url"),
+                ("company_description", "description"),
+                ("company_stage", "stage"),
+            ):
+                if pos_col in people_cols and co_col in company_cols:
+                    con.execute(
+                        f"""
+                        UPDATE local_people_positions AS p
+                        SET {qident(pos_col)} = c.{qident(co_col)}
+                        FROM local_companies AS c
+                        WHERE p.company_id IS NOT NULL
+                          AND CAST(p.company_id AS VARCHAR) = CAST(c.id AS VARCHAR)
+                          AND c.{qident(co_col)} IS NOT NULL
+                          AND CAST(c.{qident(co_col)} AS VARCHAR) <> ''
+                          AND (p.{qident(pos_col)} IS NULL OR CAST(p.{qident(pos_col)} AS VARCHAR) = '')
+                        """
+                    )
+            for pos_col, co_col in (
+                ("company_headcount", "headcount"),
+                ("company_funding_total", "funding_total"),
+            ):
+                if pos_col in people_cols and co_col in company_cols:
+                    con.execute(
+                        f"""
+                        UPDATE local_people_positions AS p
+                        SET {qident(pos_col)} = c.{qident(co_col)}
+                        FROM local_companies AS c
+                        WHERE p.company_id IS NOT NULL
+                          AND CAST(p.company_id AS VARCHAR) = CAST(c.id AS VARCHAR)
+                          AND c.{qident(co_col)} IS NOT NULL
+                          AND c.{qident(co_col)} > 0
+                          AND (p.{qident(pos_col)} IS NULL OR p.{qident(pos_col)} <= 0)
+                        """
+                    )
+            for pos_col, co_col in (
+                ("company_sector_types", "sector_types"),
+                ("company_entity_types", "entity_types"),
+            ):
+                if pos_col in people_cols and co_col in company_cols:
+                    con.execute(
+                        f"""
+                        UPDATE local_people_positions AS p
+                        SET {qident(pos_col)} = c.{qident(co_col)}
+                        FROM local_companies AS c
+                        WHERE p.company_id IS NOT NULL
+                          AND CAST(p.company_id AS VARCHAR) = CAST(c.id AS VARCHAR)
+                          AND len(coalesce(c.{qident(co_col)}, [])) > 0
+                          AND len(coalesce(p.{qident(pos_col)}, [])) = 0
+                        """
+                    )
     # Age filters run against the role-row copies of inferred_birth_year
     # (ROLE_ROW_PREFERRED_PROFILE_FIELDS in local_duckdb_store). The person
     # profile projection must expose the same value, otherwise an enforced age
