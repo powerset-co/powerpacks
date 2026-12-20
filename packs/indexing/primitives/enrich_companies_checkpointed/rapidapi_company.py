@@ -434,6 +434,14 @@ def extract_company_context(response: dict[str, Any]) -> dict[str, Any]:
     if website and isinstance(website, str):
         result["website"] = website.strip()
 
+    universal_name = data.get("universalName") or data.get("universal_name")
+    if universal_name and isinstance(universal_name, str) and universal_name.strip():
+        result["universal_name"] = universal_name.strip().lower()
+
+    company_id = data.get("id")
+    if company_id not in (None, "", 0, "0"):
+        result["company_id"] = str(company_id).strip()
+
     logo = company_logo_url(data)
     if logo:
         result["logo_url"] = logo

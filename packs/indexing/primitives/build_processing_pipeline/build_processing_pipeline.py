@@ -591,17 +591,21 @@ def _records_company_names(output_dir: Path) -> set[str]:
     return {_company_name_key(row.get("company_name")) for row in _iter_rows(path) if _company_name_key(row.get("company_name"))}
 
 
-def _records_company_keys(output_dir: Path) -> set[str]:
-    """Reuse keys (slug + name) for already-built company records — mirrors the
-    enrich-companies reuse so a company is counted reused when its LinkedIn slug
-    matches even if its name drifted."""
+def _records_company_index(output_dir: Path, *, needed_keys: set[str]) -> dict[str, dict[str, Any]]:
+    """Artifact-compatible index over already-built company records so dry-run
+    reuse enforces the exact same domain-conflict and key rules as runtime."""
     path = output_dir / "records/companies.records.parquet"
-    if not path.exists():
-        return set()
-    keys: set[str] = set()
+    if not path.exists() or not needed_keys:
+        return {}
+    index: dict[str, dict[str, Any]] = {}
     for row in _iter_rows(path):
-        keys.update(enrich_companies_checkpointed.company_index_keys(row))
-    return keys
+        for key in enrich_companies_checkpointed.artifact_index_keys(row):
+            if key not in needed_keys:
+                continue
+            existing = index.get(key)
+            if existing is None or enrich_companies_checkpointed._artifact_richness(row) > enrich_companies_checkpointed._artifact_richness(existing):
+                index[key] = row
+    return index
 
 
 def _records_company_ids(output_dir: Path, *, require_vector: bool = False) -> set[str]:
@@ -882,22 +886,59 @@ def estimate_costs(args: argparse.Namespace, people: list[dict[str, Any]], compa
     )
     role_stage["artifact_coverage"] = role_coverage
 
-    company_artifact_keys = _records_company_keys(output_dir)
-    if company_input:
-        for row in read_jsonl(Path(company_input)):
-            company_artifact_keys.update(enrich_companies_checkpointed.company_index_keys(row))
-    company_required_rows = [row for row in companies if enrich_companies_checkpointed.company_index_keys(row)]
-    company_missing_rows = [
+    # Share the exact runtime matching logic (cached RapidAPI context + domain conflict guard)
+    # so dry-run estimates match real enrichment 1:1.
+    company_required_rows = [
         row for row in companies
-        if not any(key in company_artifact_keys for key in enrich_companies_checkpointed.company_index_keys(row))
+        if enrich_companies_checkpointed.company_slug(row) or enrich_companies_checkpointed.norm_name(row.get("company_name"))
     ]
+    rapidapi_lookup: dict[str, dict[str, Any]] = {}
+    if enrich_companies_checkpointed.LinkedInApiConfig.resolve().api_key and company_required_rows:
+        rkeys = [k for k in (enrich_companies_checkpointed.rapidapi_key(row) for row in company_required_rows) if k]
+        r_ids = [k for k in rkeys if not k.startswith("slug:")]
+        r_slugs = [k[len("slug:"):] for k in rkeys if k.startswith("slug:")]
+        rapidapi_lookup.update(enrich_companies_checkpointed.rapidapi_company.load_cached_company_details(r_ids))
+        rapidapi_lookup.update({
+            f"slug:{s}": resp
+            for s, resp in enrich_companies_checkpointed.rapidapi_company.load_cached_company_details_by_slug(r_slugs).items()
+        })
+    company_needed_keys = {
+        key
+        for row in company_required_rows
+        for key in enrich_companies_checkpointed.company_lookup_keys(
+            row, enrich_companies_checkpointed.resolve_rapidapi_context(row, rapidapi_lookup)
+        )
+    }
+    company_artifact_index = (
+        enrich_companies_checkpointed.load_company_artifact(company_input, needed_keys=company_needed_keys)
+        if company_input else {}
+    )
+    company_record_index = _records_company_index(output_dir, needed_keys=company_needed_keys)
+    company_missing_rows = []
+    for row in company_required_rows:
+        rc = enrich_companies_checkpointed.resolve_rapidapi_context(row, rapidapi_lookup)
+        if enrich_companies_checkpointed.lookup_artifact_row(company_artifact_index, row, rc):
+            continue
+        if enrich_companies_checkpointed.lookup_artifact_row(company_record_index, row, rc):
+            continue
+        company_missing_rows.append(row)
     # Optionally skip unresolved (no LinkedIn slug) misses — freetext employer
     # strings with no handle to enrich. Slug-less but real entities still match
     # the corpus by name above, so they never reach this filter.
     company_skipped_rows = []
     if getattr(args, "skip_unresolved_companies", False):
-        company_skipped_rows = [row for row in company_missing_rows if not enrich_companies_checkpointed.company_slug(row)]
-        company_missing_rows = [row for row in company_missing_rows if enrich_companies_checkpointed.company_slug(row)]
+        company_skipped_rows = [
+            row for row in company_missing_rows
+            if not enrich_companies_checkpointed.company_slug(
+                row, enrich_companies_checkpointed.resolve_rapidapi_context(row, rapidapi_lookup)
+            )
+        ]
+        company_missing_rows = [
+            row for row in company_missing_rows
+            if enrich_companies_checkpointed.company_slug(
+                row, enrich_companies_checkpointed.resolve_rapidapi_context(row, rapidapi_lookup)
+            )
+        ]
     company_coverage = {
         "artifact": company_input or "",
         "required": len(company_required_rows),

@@ -42,6 +42,7 @@ from packs.indexing.lib.llm_config import (  # noqa: E402
     openai_price_multiplier,
 )
 from packs.indexing.lib.openai_stream import StopStreaming, drain_pool  # noqa: E402
+from packs.indexing.lib.company_canonical import _GENERIC_COMPANY_NAMES as CANONICAL_GENERIC_COMPANY_NAMES  # noqa: E402
 from packs.indexing.primitives.enrich_companies_checkpointed import rapidapi_company  # noqa: E402
 from packs.shared.linkedin_api import LinkedInApiConfig  # noqa: E402
 
@@ -105,6 +106,51 @@ CLASSIFICATION_FIELDS = {
     "signals_semantic_text",
     "signals_doc2query",
 }
+FACTUAL_BACKFILL_FIELDS = {
+    "description",
+    "website_domain",
+    "headcount",
+    "founded_year",
+    "funding_total",
+    "valuation",
+    "last_funding_at",
+    "investor_urns",
+    "city",
+    "state",
+    "country",
+    "metro_area",
+    "macro_region",
+    "logo_url",
+}
+GENERIC_COMPANY_NAMES = CANONICAL_GENERIC_COMPANY_NAMES | frozenset({
+    "freelance (self employed)",
+    "n/a",
+    "personal",
+    "stealth company",
+    "various",
+})
+GENERIC_WEBSITE_DOMAINS = frozenset({
+    "angel.co",
+    "angellist.com",
+    "facebook.com",
+    "github.com",
+    "gmail.com",
+    "harmonic.ai",
+    "hotmail.com",
+    "instagram.com",
+    "linkedin.com",
+    "medium.com",
+    "notion.so",
+    "squarespace.com",
+    "substack.com",
+    "twitter.com",
+    "wellfound.com",
+    "wixsite.com",
+    "wordpress.com",
+    "x.com",
+    "yahoo.com",
+    "youtube.com",
+})
 
 # Canonical taxonomy IDs — aligned with prod combined_enrichment.py.
 # The SYSTEM_PROMPT below carries the full descriptions; these sets are used
@@ -211,7 +257,7 @@ def norm_name(value: Any) -> str:
     return re.sub(r"\s+", " ", clean(value).lower()).strip()
 
 
-def company_slug(row: dict[str, Any]) -> str:
+def company_slug(row: dict[str, Any], rapidapi_context: dict[str, Any] | None = None) -> str:
     """LinkedIn company slug — the stable cross-source reuse key. ``company_urn``
     cannot be used to join: the corpus carries the Harmonic urn while locally we
     mint a UUIDv5 from the slug, so they never match. The slug is identical on
@@ -224,29 +270,13 @@ def company_slug(row: dict[str, Any]) -> str:
     if key.lower().startswith("linkedin_company:"):
         return key.split(":", 1)[1].lower()
     match = re.search(r"/company/([^/?#]+)", clean(row.get("linkedin_url")), re.IGNORECASE)
-    return match.group(1).strip().rstrip("/").lower() if match else ""
-
-
-def company_index_keys(row: dict[str, Any]) -> list[str]:
-    """Reuse-match keys for a company row, strongest first: LinkedIn slug, then
-    normalized name. A row is reused if any key hits the precomputed artifact."""
-    keys: list[str] = []
-    slug = company_slug(row)
-    if slug:
-        keys.append(f"slug:{slug}")
-    name = norm_name(row.get("company_name"))
-    if name:
-        keys.append(f"name:{name}")
-    return keys
-
-
-def lookup_artifact_row(artifact: dict[str, dict[str, Any]], row: dict[str, Any]) -> dict[str, Any] | None:
-    """Find the precomputed artifact row for a company by slug, then by name."""
-    for key in company_index_keys(row):
-        hit = artifact.get(key)
-        if hit:
-            return hit
-    return None
+    if match:
+        return match.group(1).strip().rstrip("/").lower()
+    if rapidapi_context:
+        uname = clean(rapidapi_context.get("universal_name"))
+        if uname:
+            return uname.lower()
+    return ""
 
 
 def normalize_website_domain(value: Any) -> str:
@@ -262,6 +292,85 @@ def normalize_website_domain(value: Any) -> str:
     return text
 
 
+def company_domain(row: dict[str, Any], rapidapi_context: dict[str, Any] | None = None) -> str:
+    """Normalized non-generic website domain from the row or RapidAPI context."""
+    for raw in (row.get("website_domain"), (rapidapi_context or {}).get("website")):
+        dom = normalize_website_domain(raw)
+        if dom and dom not in GENERIC_WEBSITE_DOMAINS:
+            return dom
+    return ""
+
+
+def is_generic_company_name(name: Any) -> bool:
+    return norm_name(name) in GENERIC_COMPANY_NAMES
+
+
+def artifact_index_keys(row: dict[str, Any]) -> list[str]:
+    """Keys under which a precomputed corpus artifact row can be indexed."""
+    keys: list[str] = []
+    slug = company_slug(row)
+    if slug:
+        keys.append(f"slug:{slug}")
+    name = norm_name(row.get("company_name"))
+    dom = company_domain(row)
+    if dom and name and name not in GENERIC_COMPANY_NAMES:
+        keys.append(f"domain_name:{dom}|{name}")
+    if name and name not in GENERIC_COMPANY_NAMES:
+        keys.append(f"name:{name}")
+    return keys
+
+
+def company_lookup_keys(row: dict[str, Any], rapidapi_context: dict[str, Any] | None = None) -> list[str]:
+    """Reuse-match keys for looking up an input company row, strongest first.
+
+    1. LinkedIn slug (``slug:<slug>``).
+    2. Exact non-generic ``(website_domain, normalized company_name)`` pair — handles
+       LinkedIn slug renames (e.g. ``orbithq`` vs ``orbitbank`` on ``orbit.example``)
+       without falsely collapsing subsidiaries or distinct companies sharing a domain.
+    3. Bare normalized name (``name:<name>``) ONLY when the input row has NO LinkedIn
+       slug and is not a generic placeholder name. Rows with a LinkedIn slug never fall
+       back to bare name matching, preventing cross-company poisoning (e.g. ``orbithq``
+       hitting ``orbit-fund``).
+    """
+    keys: list[str] = []
+    slug = company_slug(row, rapidapi_context)
+    if slug:
+        keys.append(f"slug:{slug}")
+    name = norm_name(row.get("company_name"))
+    dom = company_domain(row, rapidapi_context)
+    if dom and name and name not in GENERIC_COMPANY_NAMES:
+        keys.append(f"domain_name:{dom}|{name}")
+    if not slug and name and name not in GENERIC_COMPANY_NAMES:
+        keys.append(f"name:{name}")
+    return keys
+
+
+def company_index_keys(row: dict[str, Any], rapidapi_context: dict[str, Any] | None = None) -> list[str]:
+    """Backwards-compatible alias for input lookup keys."""
+    return company_lookup_keys(row, rapidapi_context)
+
+
+def _domains_conflict(input_dom: str, hit_row: dict[str, Any]) -> bool:
+    if not input_dom:
+        return False
+    hit_dom = company_domain(hit_row)
+    return bool(hit_dom and hit_dom != input_dom)
+
+
+def lookup_artifact_row(
+    artifact: dict[str, dict[str, Any]],
+    row: dict[str, Any],
+    rapidapi_context: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Find a compatible precomputed artifact row by slug, (domain, name), or slug-less name."""
+    input_dom = company_domain(row, rapidapi_context)
+    for key in company_lookup_keys(row, rapidapi_context):
+        hit = artifact.get(key)
+        if hit and not _domains_conflict(input_dom, hit):
+            return hit
+    return None
+
+
 def apply_rapidapi_context(record: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     """Backfill RapidAPI company facts onto the output record.
 
@@ -270,6 +379,8 @@ def apply_rapidapi_context(record: dict[str, Any], context: dict[str, Any]) -> d
     """
     if not context:
         return record
+    if not clean(record.get("description")) and context.get("description"):
+        record["description"] = clean(context["description"])
     if not record.get("headcount") and context.get("headcount"):
         record["headcount"] = context["headcount"]
     if not record.get("founded_year") and context.get("founded_year"):
@@ -280,6 +391,12 @@ def apply_rapidapi_context(record: dict[str, Any], context: dict[str, Any]) -> d
             record["website_domain"] = domain
     if not clean(record.get("logo_url")) and context.get("logo_url"):
         record["logo_url"] = context["logo_url"]
+    if not clean(record.get("city")) and context.get("city"):
+        record["city"] = clean(context["city"])
+    if not clean(record.get("state")) and context.get("state"):
+        record["state"] = clean(context["state"])
+    if not clean(record.get("country")) and context.get("country"):
+        record["country"] = clean(context["country"])
     return record
 
 
@@ -444,6 +561,16 @@ def shape_company(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _artifact_richness(row: dict[str, Any]) -> tuple[int, int, int, int]:
+    """Prefer richer, domain-grounded corpus rows when a key appears more than once."""
+    return (
+        1 if company_domain(row) else 0,
+        1 if row.get("funding_total") else 0,
+        1 if row.get("headcount") else 0,
+        1 if clean(row.get("description")) else 0,
+    )
+
+
 def load_company_artifact(path: str | None, *, needed_keys: set[str]) -> dict[str, dict[str, Any]]:
     if not path:
         return {}
@@ -452,29 +579,40 @@ def load_company_artifact(path: str | None, *, needed_keys: set[str]) -> dict[st
         raise SystemExit(f"missing company artifact: {artifact_path}")
     index: dict[str, dict[str, Any]] = {}
     for row in iter_jsonl(artifact_path):
-        for key in company_index_keys(row):
-            if key in needed_keys:
-                index.setdefault(key, row)
+        for key in artifact_index_keys(row):
+            if key not in needed_keys:
+                continue
+            existing = index.get(key)
+            if existing is None or _artifact_richness(row) > _artifact_richness(existing):
+                index[key] = row
     return index
 
 
 def merge_enrichment(local: dict[str, Any], enriched: dict[str, Any]) -> dict[str, Any]:
     merged = dict(local)
+    enriched_copy = dict(enriched)
     # The combined prompt returns "confidence" not "confidence_score"; normalise.
-    if "confidence" in enriched and "confidence_score" not in enriched:
-        enriched["confidence_score"] = enriched.pop("confidence")
+    if "confidence" in enriched_copy and "confidence_score" not in enriched_copy:
+        enriched_copy["confidence_score"] = enriched_copy.pop("confidence")
     # Derive legacy text fields from combined output when absent.
-    if enriched.get("doc2query") and not enriched.get("d2q_text"):
-        enriched["d2q_text"] = " ".join(clean(q) for q in listify(enriched["doc2query"]) if clean(q))
-    if enriched.get("semantic_text") and not enriched.get("word_text"):
-        enriched["word_text"] = enriched["semantic_text"]
+    if enriched_copy.get("doc2query") and not enriched_copy.get("d2q_text"):
+        enriched_copy["d2q_text"] = " ".join(clean(q) for q in listify(enriched_copy["doc2query"]) if clean(q))
+    if enriched_copy.get("semantic_text") and not enriched_copy.get("word_text"):
+        enriched_copy["word_text"] = enriched_copy["semantic_text"]
     provider_payload = {field: local.get(field) for field in REQUIRED_PROVIDER_OUTPUT_FIELDS}
-    provider_payload.update(enriched)
+    provider_payload.update(enriched_copy)
     validate_provider_output(provider_payload)
     normalized = normalize_classification_output(provider_payload)
     for key in CLASSIFICATION_FIELDS:
         if key in normalized and normalized.get(key) not in (None, ""):
             merged[key] = normalized[key]
+    # Backfill factual metadata from a matched corpus row when missing locally so
+    # historical funding/domain/headcount survive without overwriting fresher local values.
+    for key in FACTUAL_BACKFILL_FIELDS:
+        if merged.get(key) in (None, "", 0, 0.0, []):
+            val = enriched_copy.get(key)
+            if val not in (None, "", 0, 0.0, []):
+                merged[key] = val
     return shape_company(merged)
 
 
@@ -873,11 +1011,23 @@ def iter_unprocessed(path: Path, start_index: int) -> Iterable[tuple[int, dict[s
         yield idx, row
 
 
-def estimate_payload(input_path: Path, provider: str, artifact: dict[str, dict[str, Any]] | None = None, model_override: str | None = None) -> dict[str, Any]:
+def estimate_payload(
+    input_path: Path,
+    provider: str,
+    artifact: dict[str, dict[str, Any]] | None = None,
+    model_override: str | None = None,
+    rapidapi_lookup: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     rows = list(read_jsonl(input_path))
     artifact = artifact or {}
+    rapidapi_lookup = rapidapi_lookup or {}
     model = model_override or os.getenv("POWERPACKS_COMPANY_OPENAI_MODEL", models.INDEX_COMPANY_ALONE)
-    missing = [clean(row.get("company_name")) for row in rows if provider == "artifact" and not lookup_artifact_row(artifact, row)]
+    missing = [
+        clean(row.get("company_name"))
+        for row in rows
+        if provider == "artifact"
+        and not lookup_artifact_row(artifact, row, resolve_rapidapi_context(row, rapidapi_lookup))
+    ]
     estimated_input_tokens = sum(max(1, len(json.dumps(row, ensure_ascii=False)) // 4) for row in rows)
     estimated_output_tokens = len(rows) * 350
     prices = CHAT_MODEL_PRICES_PER_1K_USD.get(model) if provider == "openai" else None
@@ -961,23 +1111,64 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         raise SystemExit(f"company provider '{args.provider}' is not supported; no paid API was called")
     if not input_path.exists():
         raise SystemExit(f"missing company input JSONL: {input_path}")
+    input_rows = list(read_jsonl(input_path))
+    allow_paid = bool(getattr(args, "allow_paid", False))
+    artifact_path_arg = getattr(args, "artifact_path", None)
+
+    # Phase 1 (free): read cached RapidAPI company payloads from disk BEFORE
+    # artifact lookup so cached slugs/website domains participate in matching.
+    rapidapi_lookup: dict[str, dict[str, Any]] = {}  # rapidapi id or "slug:<slug>" → response
+    rapidapi_cache_seconds = 0.0
+    needs_logo: dict[str, bool] = {}  # rapidapi_key → no input row for it carries a logo
+    ids: list[str] = []
+    slugs: list[str] = []
+    has_linkedin_api_key = bool(LinkedInApiConfig.resolve().api_key)
+    if has_linkedin_api_key:
+        cache_started = time.perf_counter()
+        for row in input_rows:
+            key = rapidapi_key(row)
+            if key:
+                needs_logo[key] = needs_logo.get(key, True) and not clean(row.get("logo_url"))
+        ids = [key for key in needs_logo if not key.startswith("slug:")]
+        slugs = [key[len("slug:"):] for key in needs_logo if key.startswith("slug:")]
+        rapidapi_lookup.update(rapidapi_company.load_cached_company_details(ids))
+        rapidapi_lookup.update({f"slug:{slug}": resp for slug, resp in rapidapi_company.load_cached_company_details_by_slug(slugs).items()})
+        rapidapi_cache_seconds = time.perf_counter() - cache_started
+
+    def _needed_artifact_keys(rows_list: list[dict[str, Any]]) -> set[str]:
+        keys: set[str] = set()
+        for row in rows_list:
+            rc = resolve_rapidapi_context(row, rapidapi_lookup)
+            keys.update(company_lookup_keys(row, rc))
+        return keys
+
     artifact_started = time.perf_counter()
     artifact = load_company_artifact(
-        getattr(args, "artifact_path", None),
-        needed_keys={key for row in read_jsonl(input_path) for key in company_index_keys(row)},
-    ) if getattr(args, "artifact_path", None) else {}
+        artifact_path_arg,
+        needed_keys=_needed_artifact_keys(input_rows),
+    ) if artifact_path_arg else {}
     artifact_seconds = time.perf_counter() - artifact_started
     if getattr(args, "dry_run", False) or getattr(args, "estimate", False):
-        return estimate_payload(input_path, provider, artifact, getattr(args, "model", None))
-    allow_paid = bool(getattr(args, "allow_paid", False))
-    if provider == "openai" and not getattr(args, "artifact_path", None) and not allow_paid:
+        return estimate_payload(
+            input_path,
+            provider,
+            artifact,
+            getattr(args, "model", None),
+            rapidapi_lookup=rapidapi_lookup,
+        )
+    if provider == "openai" and not artifact_path_arg and not allow_paid:
         raise SystemExit("company provider 'openai' requires --allow-paid; no paid API was called")
-    state_provider = "artifact+openai" if getattr(args, "artifact_path", None) and allow_paid else provider
-    state = load_state(output_dir, input_path, int(args.checkpoint_every), state_provider, getattr(args, "artifact_path", None), bool(args.force))
+    state_provider = "artifact+openai" if artifact_path_arg and allow_paid else provider
+    state = load_state(output_dir, input_path, int(args.checkpoint_every), state_provider, artifact_path_arg, bool(args.force))
     if state.get("status") == "completed" and output_path.exists() and not args.force:
         manifest = output_dir / "manifest.json"
         return read_json(manifest) if manifest.exists() else {"status": "completed", "output": str(output_path)}
     add_timing(state, "artifact_load_seconds", artifact_seconds)
+    if has_linkedin_api_key:
+        add_timing(state, "rapidapi_cache_read_seconds", rapidapi_cache_seconds)
+        sys.stderr.write(f"[enrich-companies] loaded {len(rapidapi_lookup)} cached company profiles (free) "
+                         f"in {state['timings']['rapidapi_cache_read_seconds']:.0f}s; "
+                         f"company artifact read in {artifact_seconds:.0f}s\n")
 
     batch: list[dict[str, Any]] = []
     paid_pending: list[tuple[int, dict[str, Any], dict[str, Any]]] = []
@@ -994,46 +1185,59 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     paid_timeout = int(os.getenv("POWERPACKS_OPENAI_TIMEOUT_SECONDS", str(DEFAULT_OPENAI_TIMEOUT_SECONDS)))
     chunks_this_run = 0
 
-    # RapidAPI company details give the LLM real descriptions, headcounts and
-    # industries for NEW companies, and give a company its logo when people.csv
-    # brought none. Cached payloads are read first, free, for every company
-    # with a RapidAPI id or LinkedIn slug. A paid run then buys a payload only
-    # for a company that has none cached and still needs a logo, so a payload
-    # that simply has no logo is never bought twice and a company already
-    # showing a logo is never bought at all.
-    rapidapi_lookup: dict[str, dict[str, Any]] = {}  # rapidapi id or "slug:<slug>" → response
-    if LinkedInApiConfig.resolve().api_key:
-        cache_started = time.perf_counter()
-        needs_logo: dict[str, bool] = {}  # rapidapi_key → no input row for it carries a logo
-        for row in read_jsonl(input_path):
-            key = rapidapi_key(row)
-            if key:
-                needs_logo[key] = needs_logo.get(key, True) and not clean(row.get("logo_url"))
-        ids = [key for key in needs_logo if not key.startswith("slug:")]
-        slugs = [key[len("slug:"):] for key in needs_logo if key.startswith("slug:")]
-        rapidapi_lookup.update(rapidapi_company.load_cached_company_details(ids))
-        rapidapi_lookup.update({f"slug:{slug}": resp for slug, resp in rapidapi_company.load_cached_company_details_by_slug(slugs).items()})
-        add_timing(state, "rapidapi_cache_read_seconds", time.perf_counter() - cache_started)
-        sys.stderr.write(f"[enrich-companies] loaded {len(rapidapi_lookup)} cached company profiles (free) "
-                         f"in {state['timings']['rapidapi_cache_read_seconds']:.0f}s; "
-                         f"company artifact read in {artifact_seconds:.0f}s\n")
-        if allow_paid:
-            open_ids = [rid for rid in ids if rid not in rapidapi_lookup and needs_logo[rid]]
-            if open_ids:
-                fetch_started = time.perf_counter()
-                fetched = rapidapi_company.fetch_company_details_batch(open_ids)
-                add_timing(state, "rapidapi_fetch_seconds", time.perf_counter() - fetch_started)
-                ok = sum(1 for v in fetched.values() if not v.get("error") and v.get("success") is not False)
-                sys.stderr.write(f"[enrich-companies] finished fetching company profiles: {ok}/{len(open_ids)} successful\n")
-                rapidapi_lookup.update(fetched)
-            open_slugs = [slug for slug in slugs if f"slug:{slug}" not in rapidapi_lookup and needs_logo[f"slug:{slug}"]]
-            if open_slugs:
-                fetch_started = time.perf_counter()
-                by_slug = rapidapi_company.fetch_company_details_batch_by_slug(open_slugs)
-                add_timing(state, "rapidapi_fetch_seconds", time.perf_counter() - fetch_started)
-                ok = sum(1 for v in by_slug.values() if not v.get("error") and v.get("success") is not False)
-                sys.stderr.write(f"[enrich-companies] finished fetching company profiles by slug: {ok}/{len(open_slugs)} successful\n")
-                rapidapi_lookup.update({f"slug:{slug}": resp for slug, resp in by_slug.items()})
+    # Phase 2 (paid RapidAPI fetch): fetch uncached RapidAPI company profiles for
+    # EVERY company that either (a) misses the corpus artifact and is headed to
+    # OpenAI classification (regardless of whether people.csv carried a logo!), or
+    # (b) still needs a logo. Fetching misses BEFORE OpenAI gives the classifier
+    # real descriptions/industries/websites AND lets slug renames match the past
+    # corpus cleanly by (website_domain, company_name) without paying OpenAI.
+    if has_linkedin_api_key and allow_paid:
+        start_idx = int(state.get("input_rows_processed") or 0)
+        needs_classification: set[str] = set()
+        for idx, row in enumerate(input_rows, start=1):
+            if idx <= start_idx:
+                continue
+            rkey = rapidapi_key(row)
+            if not rkey or rkey in rapidapi_lookup:
+                continue
+            rc = resolve_rapidapi_context(row, rapidapi_lookup)
+            if artifact and lookup_artifact_row(artifact, row, rc):
+                continue
+            if skip_unresolved and not company_slug(row, rc):
+                continue
+            needs_classification.add(rkey)
+
+        fetched_any = False
+        open_ids = [rid for rid in ids if rid not in rapidapi_lookup and (needs_logo[rid] or rid in needs_classification)]
+        if open_ids:
+            fetch_started = time.perf_counter()
+            fetched = rapidapi_company.fetch_company_details_batch(open_ids)
+            add_timing(state, "rapidapi_fetch_seconds", time.perf_counter() - fetch_started)
+            ok = sum(1 for v in fetched.values() if not v.get("error") and v.get("success") is not False)
+            sys.stderr.write(f"[enrich-companies] finished fetching company profiles: {ok}/{len(open_ids)} successful\n")
+            rapidapi_lookup.update(fetched)
+            fetched_any = True
+        open_slugs = [
+            slug for slug in slugs
+            if f"slug:{slug}" not in rapidapi_lookup
+            and (needs_logo[f"slug:{slug}"] or f"slug:{slug}" in needs_classification)
+        ]
+        if open_slugs:
+            fetch_started = time.perf_counter()
+            by_slug = rapidapi_company.fetch_company_details_batch_by_slug(open_slugs)
+            add_timing(state, "rapidapi_fetch_seconds", time.perf_counter() - fetch_started)
+            ok = sum(1 for v in by_slug.values() if not v.get("error") and v.get("success") is not False)
+            sys.stderr.write(f"[enrich-companies] finished fetching company profiles by slug: {ok}/{len(open_slugs)} successful\n")
+            rapidapi_lookup.update({f"slug:{slug}": resp for slug, resp in by_slug.items()})
+            fetched_any = True
+        # If fresh RapidAPI fetches discovered new slugs or website domains for
+        # artifact misses, load any newly needed keys from the corpus artifact.
+        if fetched_any and artifact_path_arg:
+            extra_keys = _needed_artifact_keys(input_rows) - set(artifact.keys())
+            if extra_keys:
+                reload_started = time.perf_counter()
+                artifact.update(load_company_artifact(artifact_path_arg, needed_keys=extra_keys))
+                add_timing(state, "artifact_load_seconds", time.perf_counter() - reload_started)
 
     def flush_output(force: bool = False) -> dict[str, Any] | None:
         nonlocal batch, chunks_this_run
@@ -1114,22 +1318,25 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         return partial
 
     local_prepare_started = time.perf_counter()
-    for idx, row in iter_unprocessed(input_path, int(state.get("input_rows_processed") or 0)):
+    for idx, row in enumerate(input_rows, start=1):
+        if idx <= int(state.get("input_rows_processed") or 0):
+            continue
         shaped = shape_company(row)
-        cached = lookup_artifact_row(artifact, row) if artifact else None
+        rc = resolve_rapidapi_context(row, rapidapi_lookup)
+        cached = lookup_artifact_row(artifact, row, rc) if artifact else None
         if cached:
             try:
                 merge_started = time.perf_counter()
+                shaped = apply_rapidapi_context(shaped, rc)
                 shaped = merge_enrichment(shaped, cached)
-                shaped = apply_rapidapi_context(shaped, resolve_rapidapi_context(row, rapidapi_lookup))
                 add_timing(state, "merge_normalize_seconds", time.perf_counter() - merge_started)
             except RuntimeError as exc:
                 raise SystemExit(str(exc)) from exc
             state["artifact_hits"] = int(state.get("artifact_hits") or 0) + 1
         else:
-            if getattr(args, "artifact_path", None):
+            if artifact_path_arg:
                 state["artifact_misses"] = int(state.get("artifact_misses") or 0) + 1
-            if skip_unresolved and not company_slug(row):
+            if skip_unresolved and not company_slug(row, rc):
                 state["skipped_unresolved"] = int(state.get("skipped_unresolved") or 0) + 1
                 state["input_rows_processed"] = idx
                 continue
@@ -1141,7 +1348,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             if not allow_paid:
                 raise SystemExit("company provider 'openai' requires --allow-paid; no paid API was called")
             queued.add(idx)
-            paid_pending.append((idx, shaped, resolve_rapidapi_context(row, rapidapi_lookup)))
+            paid_pending.append((idx, shaped, rc))
             shaped = None
         if shaped is not None:
             batch.append(shaped)
