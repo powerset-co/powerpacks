@@ -34,8 +34,14 @@ def local_network_attribution(db_path: Path, person_ids: list[str]) -> dict[str,
     """Read saved source counts and warmth for the one owner of a local index."""
     import duckdb
     from dataclasses import asdict
+    from packs.indexing.lib.gmail_accounts import load_gmail_contact_accounts
     from packs.indexing.primitives.upload_powerset.models import CLOUD_SOURCE_CHANNEL
-    from packs.search.primitives.deep_search.results_web.model import NetworkOperator, NetworkSource, PersonAttribution
+    from packs.search.primitives.deep_search.results_web.model import (
+        GmailAccountDetail,
+        NetworkOperator,
+        NetworkSource,
+        PersonAttribution,
+    )
 
     if not person_ids:
         return {}
@@ -57,12 +63,18 @@ def local_network_attribution(db_path: Path, person_ids: list[str]) -> dict[str,
             return {}
         has_public_identifier = "public_identifier" in columns
         has_total = "total_interactions" in columns
+        has_artifacts = "source_artifacts" in columns
+        has_primary_email = "primary_email" in columns
+        has_all_emails = "all_emails" in columns
         select_fields = [
             "person_id",
             "source_channels",
             "interaction_counts",
             "total_interactions" if has_total else "NULL",
             "public_identifier" if has_public_identifier else "NULL",
+            "primary_email" if has_primary_email else "NULL",
+            "all_emails" if has_all_emails else "NULL",
+            "source_artifacts" if has_artifacts else "NULL",
         ]
         rows = conn.execute(
             f"SELECT {', '.join(select_fields)} "
@@ -70,8 +82,9 @@ def local_network_attribution(db_path: Path, person_ids: list[str]) -> dict[str,
             [person_ids],
         ).fetchall()
     warmth_by_slug = _read_local_warmth(db_path) if has_public_identifier else {}
+    gmail_index = load_gmail_contact_accounts(db_path.parent.parent)
     result = {}
-    for person_id, labels, raw_counts, total, public_identifier in rows:
+    for person_id, labels, raw_counts, total, public_identifier, primary_email, all_emails, source_artifacts in rows:
         counts = json.loads(raw_counts) if raw_counts else {}
         channels = sorted({CLOUD_SOURCE_CHANNEL.get(label, label) for label in labels or []} | counts.keys())
         sources = tuple(sorted(
@@ -80,10 +93,26 @@ def local_network_attribution(db_path: Path, person_ids: list[str]) -> dict[str,
         ))
         slug = str(public_identifier or "").strip().lower()
         person_warmth = warmth_by_slug.get(slug) if slug else None
+        gmail_interactions = int(counts.get("gmail") or 0)
+        gmail_mailboxes = (
+            gmail_index.mailboxes_for_person(
+                primary_email=primary_email,
+                all_emails=all_emails,
+                source_artifacts=source_artifacts,
+                fallback_interactions=gmail_interactions,
+            )
+            if "gmail" in channels
+            else []
+        )
+        gmail_details = tuple(
+            GmailAccountDetail(email=mailbox, interactions=interactions)
+            for mailbox, interactions in gmail_mailboxes
+        )
         operator = NetworkOperator(
             operator_id=operator_id, operator_name=operator_name, channels=tuple(channels),
-            gmail_interactions=int(counts.get("gmail") or 0),
+            gmail_interactions=gmail_interactions,
             message_interactions=sum(int(counts.get(channel) or 0) for channel in ("imessage", "whatsapp")),
+            gmail_account_details=gmail_details,
             warmth=person_warmth,
         )
         result[person_id] = asdict(PersonAttribution(

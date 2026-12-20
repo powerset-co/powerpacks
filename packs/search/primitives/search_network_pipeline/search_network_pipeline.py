@@ -54,7 +54,11 @@ from powerpacks_contracts import normalize_hydrated_context  # noqa: E402
 from packs.shared import models, powerset_api  # noqa: E402
 from packs.search.primitives.cloud_search import cloud_search  # noqa: E402
 from packs.search.primitives.hydrate_people.hydrate_people import fetch_local_person_batch, write_jsonl  # noqa: E402
-from packs.search.primitives.expand_search_request.parallel_extractors import injected_role_titles, role_core_patterns_from_bm25  # noqa: E402
+from packs.search.primitives.expand_search_request.parallel_extractors import (  # noqa: E402
+    apply_leadership_role_keywords,
+    injected_role_titles,
+    role_core_patterns_from_bm25,
+)
 from packs.search.primitives.expand_search_request import place_review, title_selection  # noqa: E402
 from packs.search.primitives.llm_rerank_candidates import capability_contract  # noqa: E402
 from packs.search.primitives.deep_search.results_web.model import record_quick_search  # noqa: E402
@@ -493,11 +497,21 @@ def read_edits(args) -> dict[str, Any]:
         raise Failed("--edits-json must hold one JSON object")
     return edits
 
+def _with_leadership_role_keywords(payload: dict[str, Any]) -> dict[str, Any]:
+    """Apply leadership BM25/pattern alignment to a payload and persist the updated filters."""
+    out = dict(payload)
+    filters = payload_filters(out)
+    apply_leadership_role_keywords(filters, rebuild_patterns=True)
+    out["role_search_filters"] = filters
+    return out
+
+
 def apply_card_edits(payload: dict[str, Any], edits: dict[str, Any], run_dir: Path) -> dict[str, Any]:
     """Apply the card's filters (null removes a key) and traits to a prepared payload, logging each edit."""
     out = json.loads(json.dumps(payload))
     filters = payload_filters(out)
-    for key, value in (edits.get("filters") or {}).items():
+    edited_filters = edits.get("filters") or {}
+    for key, value in edited_filters.items():
         before = filters.get(key)
         if value is None:
             filters.pop(key, None)
@@ -508,6 +522,8 @@ def apply_card_edits(payload: dict[str, Any], edits: dict[str, Any], run_dir: Pa
         if key == "bm25_queries":
             filters["role_core_patterns"] = role_core_patterns_from_bm25(value or [])
         log_edit(run_dir, kind="filter_edit", note=key, before=json.dumps(before), after=json.dumps(value))
+    if "seniority_bands" in edited_filters and "bm25_queries" not in edited_filters:
+        apply_leadership_role_keywords(filters, rebuild_patterns=True)
     if "traits" in edits:
         log_edit(run_dir, kind="query_edit", note="traits",
                  before=json.dumps(out.get("traits")), after=json.dumps(edits["traits"]))
@@ -763,6 +779,7 @@ def _apply_title_clusters(
         keywords = list(unique_keywords.values())
         out_filters["bm25_queries"] = keywords
         out_filters["role_core_patterns"] = role_core_patterns_from_bm25(keywords)
+        apply_leadership_role_keywords(out_filters, rebuild_patterns=True)
     out["role_search_filters"] = out_filters
     return out
 
@@ -886,7 +903,7 @@ def init_state(args, lp: Path, l: dict[str, Any]) -> Path:
     payload=read_json(Path(args.payload_json))
     expand_output = payload if isinstance(payload, dict) and "role_search_filters" in payload else {"role_search_filters": payload}
     if pinned_bands:
-        expand_output=pin_payload_seniority_bands(expand_output, pinned_bands)
+        expand_output=_with_leadership_role_keywords(pin_payload_seniority_bands(expand_output, pinned_bands))
     if getattr(args, "jd_file", None):
         expand_output = {**expand_output, "is_jd_search": True, "jd_file": str(args.jd_file)}
     cmd=[sys.executable,str(ROOT/"packs/search/primitives/task_state/task_state.py"),"record-step","--state",str(state),"--step-id","expand_search_request","--status","completed","--output-json",json.dumps(expand_output)]
@@ -1134,7 +1151,7 @@ def run_pipeline_local(args) -> dict[str, Any]:
         raise Failed("Need --payload-json, or --state with an expand_search_request step")
     payload=normalize_query_expansion_payload(payload, query=args.query)
     if pinned_bands:
-        payload=pin_payload_seniority_bands(payload, pinned_bands)
+        payload=_with_leadership_role_keywords(pin_payload_seniority_bands(payload, pinned_bands))
     payload, ignored_scope_keys=prepare_local_payload(payload)
     if args.payload_json:
         sanitized_path=lp.parent/f"{lp.stem}.local-payload.json"
@@ -1348,7 +1365,7 @@ def cmd_prepare(args):
             payload=pin_payload_semantic_query(payload,args.query)
         pinned_bands=pinned_bands_from_args(args)
         if pinned_bands:
-            payload=pin_payload_seniority_bands(payload,pinned_bands)
+            payload=_with_leadership_role_keywords(pin_payload_seniority_bands(payload,pinned_bands))
         if set_id:
             payload=pin_payload_set_id(payload,set_id)
         if payload.get("intent_type") != "person_lookup":
@@ -1397,7 +1414,7 @@ def cmd_prepare_local(args):
             payload=pin_payload_semantic_query(payload,args.query)
         pinned_bands=pinned_bands_from_args(args)
         if pinned_bands:
-            payload=pin_payload_seniority_bands(payload,pinned_bands)
+            payload=_with_leadership_role_keywords(pin_payload_seniority_bands(payload,pinned_bands))
         payload, removed_scope_keys=prepare_local_payload(payload)
         if payload.get("intent_type") != "person_lookup":
             clusters, adjacent_clusters=_local_title_clusters(payload, db_path)

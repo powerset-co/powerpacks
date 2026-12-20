@@ -184,7 +184,7 @@ Select the best combination of:
 - **departments**: Pick the relevant departments.
 - **seniority**: Pick seniority bands if the query implies a level. Empty = all levels.
 - **semantic_query**: 2-4 sentences describing what this role DOES. Rich, descriptive, covers responsibilities/skills/tools.
-- **bm25_queries**: 3-8 observable titles or true title aliases for this exact pond. Use stemmed phrases — "software engineer" matches all seniority variants. Do not add tools, responsibilities, inferred specialties, or neighboring occupations. When the query itself defines the pond with one capability, keep that capability attached to the role phrase rather than expanding into unrelated titles.
+- **bm25_queries**: 3-8 observable titles or true title aliases for this exact pond. Use stemmed phrases — "software engineer" matches all seniority variants. Do not add tools, responsibilities, inferred specialties, or neighboring occupations. When a query pairs a general occupation with an industry or domain experience qualifier (e.g. "engineers with industrial automation experience", "product managers with fintech experience"), ALWAYS include the real base occupation titles (e.g. "software engineer", "engineer", "product manager") alongside any domain-specific titles — never output only fake "<industry> <role>" compound titles. When the query includes leadership seniority (VP, Director, Head of, Manager, Leaders), also include leadership title phrases matching the requested scope (e.g. "VP of Engineering", "Director of Engineering", "Head of Engineering", "VP of Design" for broad roles, or discipline-specific leadership like "VP of Hardware" / "QA Manager" for narrow specialist roles — do NOT widen a narrow specialty into generic parent-department leadership).
 
 ## PRECISION RULES
 - Return ONLY roles that someone searching for the query would actually want to see in results.
@@ -589,6 +589,387 @@ def _detect_csuite_expansions(query: str) -> list[dict[str, Any]]:
     ]
 
 
+_LEADERSHIP_SENIORITY_BANDS = frozenset({"manager", "director", "vice-president", "c-suite"})
+
+_BAND_EXISTING_TITLE_RES: dict[str, re.Pattern[str]] = {
+    "vice-president": re.compile(r"\b(vp|vice\s+president|svp|evp)\b", re.IGNORECASE),
+    "director": re.compile(r"\bdirector\b", re.IGNORECASE),
+    "manager": re.compile(r"\bmanager\b", re.IGNORECASE),
+    "c-suite": re.compile(
+        r"\b(chief\s+\w+|cto|cfo|cmo|coo|cro|cpo|ciso|cio|ceo)\b", re.IGNORECASE
+    ),
+}
+
+# Broad department-primary role_ids whose leadership titles naturally use the department noun
+# (e.g. software_engineer -> "VP of Engineering", product_designer -> "VP of Design").
+# Single specialist role_ids outside this set (e.g. hardware_engineer, qa_engineer, mobile_engineer,
+# accountant) derive discipline-specific leadership titles instead of widening to the parent department.
+_BROAD_DEPARTMENT_ROLE_IDS: frozenset[str] = frozenset({
+    "researcher", "professor", "educator",
+    "business_development", "partnerships", "corporate_development",
+    "customer_success_manager", "customer_support",
+    "data_scientist", "ml_engineer", "ai_engineer", "data_science_manager",
+    "product_designer", "ux_designer", "ui_designer", "creative_director",
+    "software_engineer", "engineering_manager", "chief_technology_officer", "technical_lead",
+    "financial_analyst", "finance_manager", "chief_financial_officer",
+    "physician", "healthcare_administrator",
+    "venture_capitalist", "general_partner", "portfolio_manager",
+    "attorney", "general_counsel",
+    "marketing_manager", "growth_marketer", "chief_marketing_officer",
+    "writer", "editor", "producer",
+    "operations_manager", "chief_operating_officer",
+    "hr_manager", "hr_coordinator",
+    "product_manager", "chief_product_officer",
+    "real_estate_developer", "real_estate_investor",
+    "account_executive", "sales_manager", "sales_rep", "chief_revenue_officer",
+    "security_engineer", "security_manager", "security_architect", "security_analyst",
+    "strategist", "management_consultant",
+})
+
+_SPECIALIST_SUFFIXES: tuple[str, ...] = (
+    "_engineer", "_designer", "_analyst", "_developer", "_specialist",
+    "_coordinator", "_manager", "_architect", "_rep", "_assistant", "_clerk",
+)
+
+# Department -> canonical display function nouns used in real leadership job titles
+# (derived from canonical_role_taxonomy.json's non-noise departments).
+_DEPARTMENT_LEADERSHIP_NOUNS: dict[str, tuple[str, ...]] = {
+    "academic_research": ("Research",),
+    "business_dev": ("Business Development", "Partnerships"),
+    "customer_success": ("Customer Success", "Customer Support"),
+    "data_ml": ("Data Science", "Machine Learning", "AI"),
+    "design": ("Design", "Product Design"),
+    "engineering": ("Engineering",),
+    "finance": ("Finance",),
+    "healthcare": ("Clinical", "Medical"),
+    "investing": ("Investments", "Investing"),
+    "legal": ("Legal",),
+    "marketing": ("Marketing", "Growth"),
+    "media_content": ("Content", "Editorial"),
+    "operations": ("Operations",),
+    "people_hr": ("People", "Talent", "Recruiting"),
+    "product": ("Product", "Product Management"),
+    "real_estate": ("Real Estate",),
+    "sales": ("Sales", "Revenue"),
+    "security": ("Security", "Information Security"),
+    "strategy": ("Strategy",),
+}
+
+# Explicit display nouns for specialist role_ids where simple suffix stripping isn't ideal.
+_SPECIALIST_LEADERSHIP_NOUNS: dict[str, tuple[str, ...]] = {
+    "qa_engineer": ("QA", "Quality Assurance"),
+    "devops_engineer": ("DevOps", "Infrastructure"),
+    "network_engineer": ("Network Engineering", "Infrastructure"),
+    "it_support": ("IT",),
+    "solutions_engineer": ("Solutions Engineering",),
+    "support_engineer": ("Support Engineering", "Technical Support"),
+    "developer_advocate": ("Developer Relations",),
+    "accountant": ("Accounting",),
+    "auditor": ("Audit",),
+    "actuary": ("Actuarial",),
+    "underwriter": ("Underwriting",),
+    "recruiter": ("Recruiting", "Talent"),
+    "data_analyst": ("Analytics", "Data"),
+    "data_engineer": ("Data Engineering", "Data"),
+    "ux_researcher": ("UX Research", "User Research"),
+    "sales_operations": ("Sales Operations", "Revenue Operations"),
+    "sales_engineer": ("Sales Engineering", "Solutions Engineering"),
+    "enablement": ("Sales Enablement",),
+    "marketing_ops": ("Marketing Operations",),
+    "product_ops": ("Product Operations",),
+    "compliance_analyst": ("Compliance",),
+    "compliance_manager": ("Compliance",),
+    "supply_chain": ("Supply Chain",),
+    "logistics_manager": ("Logistics",),
+}
+
+
+def _specialist_nouns_for_role(role_id: str) -> tuple[str, ...]:
+    if role_id in _SPECIALIST_LEADERSHIP_NOUNS:
+        return _SPECIALIST_LEADERSHIP_NOUNS[role_id]
+    base = role_id
+    for suffix in _SPECIALIST_SUFFIXES:
+        if base.endswith(suffix) and len(base) > len(suffix):
+            stem = base[: -len(suffix)].replace("_", " ").strip().title()
+            if suffix == "_engineer":
+                return (stem, f"{stem} Engineering")
+            if suffix == "_designer":
+                return (f"{stem} Design", stem)
+            return (stem,)
+    label = role_id.replace("_", " ").strip().title()
+    return (label,) if label else ()
+
+_EXTRA_DEPARTMENT_CSUITE: dict[str, tuple[str, ...]] = {
+    "security": ("Chief Information Security Officer", "CISO"),
+}
+
+_ROLE_FUNCTION_TO_DEPARTMENT: dict[str, str] = {
+    "engineer": "engineering",
+    "engineering": "engineering",
+    "data_ml": "data_ml",
+    "product": "product",
+    "design": "design",
+    "marketing": "marketing",
+    "sales": "sales",
+    "finance": "finance",
+    "operations": "operations",
+    "people_hr": "people_hr",
+    "recruiting": "people_hr",
+    "security": "security",
+    "legal": "legal",
+    "customer_success": "customer_success",
+    "business_dev": "business_dev",
+    "healthcare": "healthcare",
+    "investing": "investing",
+    "real_estate": "real_estate",
+    "strategy": "strategy",
+    "media_content": "media_content",
+}
+
+_ROLE_TO_DEPARTMENT_CACHE: dict[str, str] | None = None
+_DEPARTMENT_CSUITE_CACHE: dict[str, list[str]] | None = None
+
+
+def _load_taxonomy_lookups() -> tuple[dict[str, str], dict[str, list[str]]]:
+    global _ROLE_TO_DEPARTMENT_CACHE, _DEPARTMENT_CSUITE_CACHE
+    if _ROLE_TO_DEPARTMENT_CACHE is not None and _DEPARTMENT_CSUITE_CACHE is not None:
+        return _ROLE_TO_DEPARTMENT_CACHE, _DEPARTMENT_CSUITE_CACHE
+    role_to_dept: dict[str, str] = {}
+    dept_csuite: dict[str, list[str]] = {
+        dept: list(titles) for dept, titles in _EXTRA_DEPARTMENT_CSUITE.items()
+    }
+    data = json.loads(ROLE_TAXONOMY_PATH.read_text())
+    csuite_by_role_id = {
+        str(spec["role_id"]): list(spec["bm25"])
+        for spec in CSUITE_EXPANSION.values()
+    }
+    for dept, info in (data.get("departments") or {}).items():
+        if dept in ("noise", "general"):
+            continue
+        for fn in info.get("functions") or []:
+            role_to_dept[str(fn)] = str(dept)
+            if str(fn) in csuite_by_role_id:
+                dept_csuite.setdefault(str(dept), []).extend(csuite_by_role_id[str(fn)])
+    _ROLE_TO_DEPARTMENT_CACHE = role_to_dept
+    _DEPARTMENT_CSUITE_CACHE = {dept: _dedupe_strings(titles) for dept, titles in dept_csuite.items()}
+    return role_to_dept, _DEPARTMENT_CSUITE_CACHE
+
+
+def _bands_missing_leadership_terms(
+    active_leader_bands: list[str],
+    existing_bm25: list[str],
+    *,
+    required_nouns: tuple[str, ...] | None = None,
+) -> list[str]:
+    """Return only leadership bands that are not already represented in existing_bm25.
+
+    When `required_nouns` is set (strict single-specialist role), a band is only considered
+    already covered if an existing query contains BOTH the band token AND one of the
+    specialist discipline nouns (e.g. "VP of Engineering" does NOT satisfy hardware_engineer).
+    """
+    missing: list[str] = []
+    noun_res = [re.compile(rf"\b{re.escape(n)}\b", re.IGNORECASE) for n in (required_nouns or ()) if n]
+    for band in active_leader_bands:
+        pat = _BAND_EXISTING_TITLE_RES.get(band)
+        if pat:
+            covered = any(
+                pat.search(str(q)) and (not noun_res or any(nr.search(str(q)) for nr in noun_res))
+                for q in existing_bm25
+            )
+            if covered:
+                continue
+        missing.append(band)
+    return missing
+
+
+def leadership_title_phrases(
+    filters: dict[str, Any],
+    *,
+    bands_override: list[str] | None = None,
+) -> list[str]:
+    """Derive canonical leadership title phrases when leadership seniority is active.
+
+    Real VP/Director/Manager titles typically use the function or department noun
+    ("VP of Engineering", "Vice President of Engineering", "Director of Design", "VP of QA")
+    rather than the IC noun ("Software Engineer", "Product Designer", "QA Engineer").
+    Specialist role_ids use their own discipline nouns rather than widening to the whole
+    parent department.
+    """
+    raw_bands = (
+        list(bands_override)
+        if bands_override is not None
+        else [
+            str(b.get("id") if isinstance(b, dict) else b).strip().lower().replace("_", "-")
+            for b in (filters.get("seniority_bands") or [])
+            if b
+        ]
+    )
+    active_leader_bands = [b for b in raw_bands if b in _LEADERSHIP_SENIORITY_BANDS]
+    if not active_leader_bands:
+        return []
+    if str(filters.get("role_function") or "").lower() == "founder":
+        return []
+
+    role_to_dept, dept_csuite = _load_taxonomy_lookups()
+    role_ids = [
+        str(raw_rid.get("id") if isinstance(raw_rid, dict) else raw_rid).strip().lower()
+        for raw_rid in [*(filters.get("role_agent_ids") or []), *(filters.get("role_ids") or [])]
+        if raw_rid
+    ]
+
+    # Decide between specialist discipline nouns vs broad department nouns:
+    # - Single specialist role_id not in _BROAD_DEPARTMENT_ROLE_IDS -> preserve specialty
+    #   (e.g. hardware_engineer + VP -> "VP of Hardware", NOT generic "VP of Engineering").
+    # - Broad department role_id(s), or multi-discipline queries spanning 2+ roles in a
+    #   department (e.g. generic "engineers with industrial automation experience" resolving
+    #   process/electrical/robotics/systems engineers) -> use department leadership nouns.
+    unique_role_ids = list(dict.fromkeys(role_ids))
+    broad_depts: list[str] = []
+    specialist_groups: list[tuple[str | None, tuple[str, ...]]] = []
+    for rid in unique_role_ids:
+        dept = role_to_dept.get(rid)
+        if rid in _BROAD_DEPARTMENT_ROLE_IDS:
+            if dept and dept in _DEPARTMENT_LEADERSHIP_NOUNS and dept not in broad_depts:
+                broad_depts.append(dept)
+        else:
+            nouns = _specialist_nouns_for_role(rid)
+            if nouns:
+                specialist_groups.append((dept, nouns))
+
+    noun_groups: list[tuple[str | None, tuple[str, ...]]] = []
+    if len(unique_role_ids) == 1 and specialist_groups and not broad_depts:
+        # Strict single-specialist query: never widen to the whole parent department.
+        noun_groups.append((None, specialist_groups[0][1]))
+    elif specialist_groups and not broad_depts and len({d for d, _ in specialist_groups if d}) > 1:
+        # Cross-department specialists: keep each specialty explicit.
+        noun_groups.extend((None, nouns) for _, nouns in specialist_groups[:3])
+    else:
+        departments: list[str] = list(broad_depts)
+        for dept, _ in specialist_groups:
+            if dept and dept in _DEPARTMENT_LEADERSHIP_NOUNS and dept not in departments:
+                departments.append(dept)
+        for raw_dept in filters.get("role_departments") or []:
+            dept = str(raw_dept.get("id") if isinstance(raw_dept, dict) else raw_dept).strip().lower()
+            if dept in _DEPARTMENT_LEADERSHIP_NOUNS and dept not in departments:
+                departments.append(dept)
+        if not departments:
+            rf = str(filters.get("role_function") or "").strip().lower()
+            mapped = _ROLE_FUNCTION_TO_DEPARTMENT.get(rf)
+            if mapped and mapped in _DEPARTMENT_LEADERSHIP_NOUNS:
+                departments.append(mapped)
+        for dept in departments[:3]:
+            noun_groups.append((dept, _DEPARTMENT_LEADERSHIP_NOUNS[dept]))
+
+    if not noun_groups:
+        return []
+
+    phrases: list[str] = []
+    for dept, nouns in noun_groups:
+        primary = nouns[0]
+        if "vice-president" in active_leader_bands:
+            phrases.extend([
+                f"VP of {primary}",
+                f"Vice President of {primary}",
+                f"VP {primary}",
+                f"Head of {primary}",
+            ])
+            for extra in nouns[1:3]:
+                phrases.extend([f"VP of {extra}", f"Head of {extra}"])
+        if "director" in active_leader_bands:
+            phrases.extend([f"Director of {primary}", f"Head of {primary}"])
+            for extra in nouns[1:3]:
+                phrases.append(f"Director of {extra}")
+        if "manager" in active_leader_bands:
+            phrases.extend([f"{primary} Manager", f"Head of {primary}"])
+            for extra in nouns[1:3]:
+                phrases.append(f"{extra} Manager")
+        if "c-suite" in active_leader_bands and dept:
+            phrases.extend(dept_csuite.get(dept, [])[:4])
+    return _dedupe_strings(phrases)
+
+
+def apply_leadership_role_keywords(filters: dict[str, Any], *, rebuild_patterns: bool = True) -> list[str]:
+    """Ensure leadership title phrases are present in bm25_queries and role_core_patterns.
+
+    - Only injects phrases for leadership bands not already represented in bm25_queries.
+    - When only leadership seniority bands are active, places leadership phrases ahead of
+      base IC phrases so they stay inside the API's BM25 query cap.
+    - When both IC and leadership bands are active, keeps up to 3 base IC phrases first so
+      neither IC nor leadership titles are starved (even across repeated edits).
+    - Preserves all existing role_core_patterns verbatim and appends patterns only for newly
+      added phrases so existing cluster/title matches are never lost.
+    """
+    existing_bm25 = list(filters.get("bm25_queries") or filters.get("role_bm25_queries") or [])
+    if not existing_bm25 and not filters.get("role_core_patterns"):
+        return []
+    raw_bands = [
+        str(b.get("id") if isinstance(b, dict) else b).strip().lower().replace("_", "-")
+        for b in (filters.get("seniority_bands") or [])
+        if b
+    ]
+    active_leader_bands = [b for b in raw_bands if b in _LEADERSHIP_SENIORITY_BANDS]
+    if not active_leader_bands:
+        return []
+
+    all_leader_phrases = leadership_title_phrases(filters, bands_override=active_leader_bands)
+    if not all_leader_phrases:
+        return []
+
+    # For strict single-specialist roles, require existing leadership terms to actually mention
+    # that specialty (so generic "VP of Engineering" does not suppress "VP of Hardware").
+    role_ids = list(dict.fromkeys(
+        str(raw_rid.get("id") if isinstance(raw_rid, dict) else raw_rid).strip().lower()
+        for raw_rid in [*(filters.get("role_agent_ids") or []), *(filters.get("role_ids") or [])]
+        if raw_rid
+    ))
+    specialist_required_nouns = (
+        _specialist_nouns_for_role(role_ids[0])
+        if len(role_ids) == 1 and role_ids[0] not in _BROAD_DEPARTMENT_ROLE_IDS
+        else None
+    )
+    missing_bands = _bands_missing_leadership_terms(
+        active_leader_bands,
+        existing_bm25,
+        required_nouns=specialist_required_nouns,
+    )
+    phrases_to_add = (
+        leadership_title_phrases(filters, bands_override=missing_bands)
+        if missing_bands
+        else []
+    )
+    existing_lower = {str(q).strip().lower() for q in existing_bm25}
+    added = [phrase for phrase in phrases_to_add if phrase.lower() not in existing_lower]
+
+    leader_set_lower = {p.lower() for p in all_leader_phrases}
+    non_leader_existing = [q for q in existing_bm25 if str(q).strip().lower() not in leader_set_lower]
+    leader_existing = [q for q in existing_bm25 if str(q).strip().lower() in leader_set_lower]
+    leader_ordered = _dedupe_strings([*added, *leader_existing])
+
+    has_non_leader_band = any(b not in _LEADERSHIP_SENIORITY_BANDS for b in raw_bands)
+    if has_non_leader_band:
+        merged = _dedupe_strings([*non_leader_existing[:3], *leader_ordered, *non_leader_existing[3:]])
+    else:
+        merged = _dedupe_strings([*leader_ordered, *non_leader_existing])
+
+    if merged != existing_bm25:
+        filters["bm25_queries"] = merged
+        if "role_bm25_queries" in filters:
+            filters["role_bm25_queries"] = merged
+
+    if rebuild_patterns and added:
+        existing_patterns = list(filters.get("role_core_patterns") or [])
+        if existing_patterns:
+            added_patterns = role_core_patterns_from_bm25(added)
+            existing_regexes = {str(p.get("regex") or "") for p in existing_patterns if isinstance(p, dict)}
+            for pat in added_patterns:
+                if pat["regex"] not in existing_regexes:
+                    existing_patterns.append(pat)
+            filters["role_core_patterns"] = existing_patterns
+        else:
+            filters["role_core_patterns"] = role_core_patterns_from_bm25(merged)
+    return added
+
+
 def injected_role_titles(role_ids: list[str]) -> list[str]:
     return sorted({title for role_id in role_ids for title in ROLE_ID_TITLE_INJECTIONS.get(role_id, [])})
 
@@ -751,6 +1132,7 @@ def _apply_role_expansion_parity(filters: dict[str, Any], query: str) -> None:
         phrases = [re.split(r"[|,]", seniority_prefixes.sub("", title).strip())[0].strip()
                    for title in filters["bm25_queries"]]
         filters["role_core_patterns"] = role_core_patterns_from_bm25(phrases)
+    apply_leadership_role_keywords(filters, rebuild_patterns=True)
 
 
 def _add_unique(filters: dict[str, Any], key: str, value: str) -> None:
