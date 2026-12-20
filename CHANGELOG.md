@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.82.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.81.0...powerpacks-v3.82.0) (2026-12-20)
+
+
+### Features
+
+* **directory:** unified hydrated person drawer across People & Companies (cloud & local) ([#1348](https://github.com/powerset-co/powerpacks/issues/1348)) ([ba7f8a7](https://github.com/powerset-co/powerpacks/commit/ba7f8a72efb21ba02d4412b2f26a830264263604))
+
+
+### Bug Fixes
+
+* **search,attribution:** leadership-aware BM25/patterns, explicit-only seniority, and per-mailbox Gmail attribution ([#1350](https://github.com/powerset-co/powerpacks/issues/1350)) ([d679366](https://github.com/powerset-co/powerpacks/commit/d6793667be121f2889ad9eddedf6bb75ce5429de))
+* **search,indexing:** align local hydration schema, company backfill, and warmth with cloud ([#1347](https://github.com/powerset-co/powerpacks/issues/1347)) ([edfce83](https://github.com/powerset-co/powerpacks/commit/edfce83e7f0261e20156c758491d1ffdee8b6699))
+
 ## [3.81.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.80.1...powerpacks-v3.81.0) (2026-12-19)
 
 
