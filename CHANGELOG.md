@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.84.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.83.0...powerpacks-v3.84.0) (2026-12-20)
+
+
+### Features
+
+* **directory,sidebar:** add local relationship tabs to company drawer and fix mid-refresh source prompt ([#1353](https://github.com/powerset-co/powerpacks/issues/1353)) ([8f73153](https://github.com/powerset-co/powerpacks/commit/8f7315391fe225c98cc0acf7e38330ddf9186c32))
+
+
+### Bug Fixes
+
+* **indexing:** prevent bare-name company poisoning and fetch RapidAPI details for all uncached misses ([#1356](https://github.com/powerset-co/powerpacks/issues/1356)) ([31d8311](https://github.com/powerset-co/powerpacks/commit/31d8311c8c5194cae5e67ab439c85054bf2fefdd))
+* **people,sync:** unify Skip into Delete soft-delete across People, DuckDB, and Cloud ([#1355](https://github.com/powerset-co/powerpacks/issues/1355)) ([d8e9d1a](https://github.com/powerset-co/powerpacks/commit/d8e9d1a0a0cde755f875662c5a2f4cc69eb5d24e))
+
 ## [3.83.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.82.0...powerpacks-v3.83.0) (2026-12-20)
 
 
