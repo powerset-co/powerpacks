@@ -371,7 +371,7 @@ class EnrichCompaniesCheckpointedTests(unittest.TestCase):
                              "d2q_text": "ai company", "word_text": "ai", "confidence_score": 0.9}
             self._write_jsonl(artifact_path, [
                 {**base_artifact, "company_name": "Acme", "semantic_text": "Acme"},
-                {**base_artifact, "company_name": "Slug Co", "semantic_text": "Slug Co"},
+                {**base_artifact, "company_name": "Slug Co", "linkedin_url": "https://www.linkedin.com/company/slug-co", "semantic_text": "Slug Co"},
             ])
             for name, payload in (
                 ("1.json", {"success": True, "data": {"staffCount": 10, "logos": [{"url": "https://x/acme-1.png", "width": 200}]}}),
@@ -462,6 +462,204 @@ class EnrichCompaniesCheckpointedTests(unittest.TestCase):
             self.assertEqual(row["headcount"], 42)
             self.assertEqual(row["founded_year"], 2019)
             self.assertEqual(row["website_domain"], "acme.ai")
+
+    def test_slug_row_never_falls_back_to_bare_name_and_matches_renamed_slug_by_domain_and_name(self) -> None:
+        """A slugged company that misses slug: must NOT collide on bare name: with a different
+        company (e.g. a VC fund sharing the same short name), but CAN reuse a renamed slug in
+        the past corpus when both normalized website_domain and company_name match."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            input_path = root / "input.jsonl"
+            artifact_path = root / "companies_corpus_v3.jsonl"
+            output_path = root / "out.jsonl"
+            cache_dir = root / "rapidapi-cache"
+            cache_dir.mkdir()
+            self._write_jsonl(input_path, [
+                # Renamed slug whose RapidAPI website matches an existing past-corpus company of same name
+                {"company_urn": "urn:li:company:10", "company_name": "Orbit", "company_public_identifier": "orbithq", "logo_url": "https://x/own-logo.png"},
+                # Distinct slug sharing the name "Orbit" with a DIFFERENT website — must NOT inherit Orbit Bank OR Orbit Fund!
+                {"company_urn": "urn:li:company:11", "company_name": "Orbit", "company_public_identifier": "orbit-robotics", "logo_url": "https://x/own-logo2.png"},
+                # Generic placeholder — must NEVER match bare name: in the corpus
+                {"company_urn": "urn:li:company:12", "company_name": "Self-Employed", "company_public_identifier": "self-emp-1"},
+            ])
+            self._write_jsonl(artifact_path, [
+                {
+                    "company_urn": "urn:seed:1",
+                    "company_name": "Orbit",
+                    "linkedin_url": "https://www.linkedin.com/company/orbit-fund",
+                    "website_domain": "orbitfund.example",
+                    "entity_types": ["vc_firm"],
+                    "sector_types": [],
+                    "doc2query": ["orbit fund vc"],
+                    "d2q_text": "orbit fund vc",
+                    "word_text": "vc firm",
+                    "semantic_text": "Orbit Fund is a venture capital firm.",
+                    "confidence_score": 0.9,
+                },
+                {
+                    "company_urn": "urn:seed:2",
+                    "company_name": "Orbit",
+                    "linkedin_url": "https://www.linkedin.com/company/orbitbank",
+                    "website_domain": "orbit.example",
+                    "funding_total": 123000000.0,
+                    "entity_types": ["venture_backed_startup", "bank"],
+                    "sector_types": ["fintech", "saas"],
+                    "doc2query": ["orbit fintech"],
+                    "d2q_text": "orbit fintech",
+                    "word_text": "fintech startup",
+                    "semantic_text": "Orbit provides banking software for startups.",
+                    "confidence_score": 0.95,
+                },
+                {
+                    "company_urn": "urn:seed:3",
+                    "company_name": "Self-Employed",
+                    "entity_types": ["vc_firm"],
+                    "sector_types": ["govtech"],
+                    "doc2query": ["poison"],
+                    "d2q_text": "poison",
+                    "word_text": "poison",
+                    "semantic_text": "Poisoned generic row.",
+                    "confidence_score": 0.9,
+                },
+            ])
+
+            fetched_slugs: list[str] = []
+
+            def fake_fetch_by_slug(slugs, **_kwargs):
+                fetched_slugs.extend(slugs)
+                payloads = {
+                    "orbithq": {"success": True, "data": {"website": "https://orbit.example", "staffCount": 500, "description": "Startup banking platform.", "industries": ["Financial Services"]}},
+                    "orbit-robotics": {"success": True, "data": {"website": "https://orbitrobotics.example", "staffCount": 35, "description": "Autonomous warehouse robots.", "industries": ["Robotics"]}},
+                    "self-emp-1": {"success": True, "data": {"description": "Independent work."}},
+                }
+                return {s: payloads[s] for s in slugs if s in payloads}
+
+            classified_inputs: list[tuple[str, dict]] = []
+
+            def fake_stream(rows, *, rapidapi_contexts, on_result, **_kwargs):
+                for i, (row, ctx) in enumerate(zip(rows, rapidapi_contexts)):
+                    classified_inputs.append((row["company_urn"], ctx))
+                    on_result(i, {
+                        "entity_types": ["venture_backed_startup"] if row["company_urn"] == "urn:li:company:11" else [],
+                        "sector_types": ["robotics_drones"] if row["company_urn"] == "urn:li:company:11" else [],
+                        "confidence_score": 0.88,
+                        "semantic_text": ctx.get("description") or row["company_name"],
+                        "doc2query": [row["company_name"]],
+                        "signals_semantic_text": "",
+                        "signals_doc2query": [],
+                    })
+                return None
+
+            with mock.patch.dict(os.environ, {"POWERSET_API_KEY": "test-key", "POWERPACKS_RAPIDAPI_COMPANY_CACHE": str(cache_dir)}), \
+                    mock.patch.object(rapidapi_company, "fetch_company_details_batch_by_slug", side_effect=fake_fetch_by_slug), \
+                    mock.patch.object(stage, "stream_openai_company_classifiers", side_effect=fake_stream):
+                manifest = stage.run(Namespace(
+                    input=str(input_path), output=str(output_path), output_dir=str(root / "checkpoint"), checkpoint_every=100,
+                    provider="artifact", artifact_path=str(artifact_path), artifact_missing_policy="error",
+                    dry_run=False, estimate=False, allow_paid=True, model=None, api_key="test", base_url=None,
+                    force=False, stop_after_chunks=None,
+                ))
+
+            self.assertEqual(manifest["status"], "completed")
+            # Even though orbithq & orbit-robotics already had logo_url, RapidAPI MUST still fetch them
+            # because they missed slug: in the corpus!
+            self.assertEqual(sorted(fetched_slugs), ["orbit-robotics", "orbithq", "self-emp-1"])
+            # orbithq matched orbitbank via (orbit.example, orbit) AFTER RapidAPI fetch -> 0 OpenAI call!
+            # Only orbit-robotics and self-emp-1 went to OpenAI, WITH full RapidAPI context!
+            self.assertEqual([urn for urn, _ in classified_inputs], ["urn:li:company:11", "urn:li:company:12"])
+            self.assertEqual(classified_inputs[0][1]["description"], "Autonomous warehouse robots.")
+            rows = {row["company_urn"]: row for line in output_path.read_text(encoding="utf-8").splitlines() for row in [json.loads(line)]}
+            self.assertEqual(rows["urn:li:company:10"]["entity_types"], ["venture_backed_startup", "bank"])
+            self.assertEqual(rows["urn:li:company:10"]["sector_types"], ["fintech", "saas"])
+            self.assertEqual(rows["urn:li:company:10"]["funding_total"], 123000000.0)
+            self.assertEqual(rows["urn:li:company:10"]["headcount"], 500)
+            self.assertEqual(rows["urn:li:company:10"]["website_domain"], "orbit.example")
+            self.assertEqual(rows["urn:li:company:11"]["entity_types"], ["venture_backed_startup"])
+            self.assertEqual(rows["urn:li:company:11"]["sector_types"], ["robotics_drones"])
+            self.assertEqual(rows["urn:li:company:12"]["entity_types"], [])
+            self.assertEqual(rows["urn:li:company:12"]["sector_types"], [])
+
+    def test_subsidiary_sharing_parent_domain_with_different_name_does_not_collide(self) -> None:
+        artifact = {
+            "slug:parentco": {"company_name": "ParentCo", "website_domain": "parent.example", "entity_types": []},
+            "domain_name:parent.example|parentco": {"company_name": "ParentCo", "website_domain": "parent.example", "entity_types": []},
+        }
+        sub = {"company_name": "ParentCo Cloud", "company_public_identifier": "parentco-cloud", "website_domain": "parent.example"}
+        self.assertIsNone(stage.lookup_artifact_row(artifact, sub))
+
+    def test_build_company_corpus_does_not_copy_employee_job_description(self) -> None:
+        from packs.indexing.lib.artifacts import build_company_corpus
+        people = [{
+            "id": "p1",
+            "public_identifier": "alex-example",
+            "full_name": "Alex Example",
+            "work_experiences": [{
+                "title": "General Counsel",
+                "company_name": "Orbit",
+                "company_public_identifier": "orbithq",
+                "description": "I was the first lawyer at Orbit and scaled the legal team.",
+            }],
+        }]
+        companies = build_company_corpus(people)
+        self.assertEqual(len(companies), 1)
+        self.assertEqual(companies[0]["description"], "")
+
+    def test_generic_canonical_names_never_match_bare_name_and_dry_run_uses_cached_rapidapi(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            input_path = root / "input.jsonl"
+            artifact_path = root / "companies_corpus_v3.jsonl"
+            output_path = root / "out.jsonl"
+            cache_dir = root / "rapidapi-cache"
+            cache_dir.mkdir()
+            self._write_jsonl(input_path, [
+                {"company_urn": "urn:li:company:20", "company_name": "Consulting"},
+                {"company_urn": "urn:li:company:21", "company_name": "Orbit", "company_public_identifier": "orbithq"},
+            ])
+            self._write_jsonl(artifact_path, [
+                {"company_urn": "urn:seed:c", "company_name": "Consulting", "entity_types": ["vc_firm"], "sector_types": ["fintech"]},
+                {"company_urn": "urn:seed:o", "company_name": "Orbit", "linkedin_url": "https://www.linkedin.com/company/orbitbank", "website_domain": "orbit.example", "entity_types": ["venture_backed_startup"], "sector_types": ["fintech"]},
+            ])
+            (cache_dir / "slug__orbithq.json").write_text(
+                json.dumps({"success": True, "data": {"website": "https://orbit.example"}}),
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {"POWERSET_API_KEY": "test-key", "POWERPACKS_RAPIDAPI_COMPANY_CACHE": str(cache_dir)}):
+                dry = stage.run(Namespace(
+                    input=str(input_path), output=str(output_path), output_dir=str(root / "checkpoint"),
+                    checkpoint_every=100, provider="artifact", artifact_path=str(artifact_path),
+                    artifact_missing_policy="error", dry_run=True, estimate=False, allow_paid=False,
+                    model=None, api_key=None, base_url=None, force=False, stop_after_chunks=None,
+                ))
+            # Consulting MUST miss (generic); orbithq MUST hit via cached RapidAPI website domain!
+            self.assertEqual(dry["missing_artifact_companies"], ["Consulting"])
+
+    def test_pipeline_estimate_honors_cached_rapidapi_slug_and_record_domain_conflicts(self) -> None:
+        from packs.indexing.primitives.build_processing_pipeline import build_processing_pipeline as pipeline
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cache_dir = root / "rapidapi-cache"
+            cache_dir.mkdir()
+            (cache_dir / "123.json").write_text(
+                json.dumps({"success": True, "data": {"universalName": "example-robotics", "website": "https://robotics.example"}}),
+                encoding="utf-8",
+            )
+            args = Namespace(output_dir=str(root / "out"), default_operator_id=None, skip_unresolved_companies=True)
+            row = {"company_urn": "synthetic:1", "company_name": "Example Robotics", "rapidapi_company_id": "123"}
+            with mock.patch.dict(os.environ, {"POWERSET_API_KEY": "test-key", "POWERPACKS_RAPIDAPI_COMPANY_CACHE": str(cache_dir)}), \
+                    mock.patch.object(pipeline, "_arg_artifact", return_value=None):
+                est = pipeline.estimate_costs(args, [], [row])["stages"]["company_enrichment"]
+            self.assertEqual(est["calls"], 1)
+            self.assertEqual(est["artifact_coverage"]["skipped_unresolved"], 0)
+
+            # Existing record with conflicting website_domain must NOT count as reused
+            row2 = {"company_urn": "synthetic:2", "company_name": "Example", "linkedin_url": "https://www.linkedin.com/company/example", "website_domain": "new.example"}
+            old_rec = {**row2, "website_domain": "old.example"}
+            with mock.patch.object(pipeline, "_arg_artifact", return_value=None), \
+                    mock.patch.object(pipeline, "_records_company_index", return_value={"slug:example": old_rec}), \
+                    mock.patch.object(stage.LinkedInApiConfig, "resolve", return_value=Namespace(api_key="")):
+                est2 = pipeline.estimate_costs(args, [], [row2])["stages"]["company_enrichment"]
+            self.assertEqual(est2["calls"], 1)
 
 
 if __name__ == "__main__":

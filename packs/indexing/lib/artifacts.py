@@ -156,7 +156,7 @@ def _company_from_experience(exp: dict[str, Any], local_map: dict[str, str] | No
     canonical_row = canonical_row_by_key(canonical_key)
     raw_name = identity.get("company_name") or _first(exp, "company_name", "company", "organization", "name")
     name = (canonical_row.get("canonical_name") if canonical_row else "") or raw_name
-    description = _first(exp, "description", "summary")
+    description = _first(exp, "company_description")
     semantic_text = " ".join(part for part in [name, description, _first(exp, "industry", "sector")] if part)
     company_urn = company_uuid(canonical_key)
     aliases: list[str] = []
