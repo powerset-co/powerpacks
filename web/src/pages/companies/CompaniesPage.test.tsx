@@ -155,6 +155,22 @@ function setup(
               },
             ],
           },
+          local_context: {
+            parent_id: "li:ada-42",
+            relationship_kind: "colleague",
+            relationship_to_owner: "Worked together on the analytical engine compiler.",
+            warmth: 3.2,
+            tags: ["compiler", "advisor"],
+            note: "Strong systems thinker",
+            events: [
+              { date: "2026-08-10", summary: "Reviewed compiler RFC over coffee." },
+              { date: "2025-11-01", summary: "Met at systems workshop in London." },
+            ],
+            shared_context: ["Analytical Engine Co: co-authored design docs"],
+            topics: ["compilers", "distributed systems"],
+            emails: ["ada@example.com"],
+            phones: [],
+          },
         }),
       )
     }
@@ -368,6 +384,22 @@ it("opens the shared hydrated person drawer when clicking a person in local or c
   expect(within(drawer).getByText("Writes analytical algorithms.")).toBeTruthy()
   expect(within(drawer).getByText("University of London")).toBeTruthy()
   expect(within(drawer).getByText("Jordan Bravo")).toBeTruthy()
+  // Drawer shows a segmented tab bar to switch cleanly between Profile and Relationship & timeline.
+  const relTab = within(drawer).getByRole("tab", { name: /Relationship & timeline/ })
+  expect(relTab.getAttribute("aria-selected")).toBe("false")
+  fireEvent.click(relTab)
+  expect(relTab.getAttribute("aria-selected")).toBe("true")
+  expect(within(drawer).getByText("Your relationship")).toBeTruthy()
+  expect(within(drawer).getByText("Colleague")).toBeTruthy()
+  expect(within(drawer).getByText("Worked together on the analytical engine compiler.")).toBeTruthy()
+  expect(within(drawer).getByText("Reviewed compiler RFC over coffee.")).toBeTruthy()
+  expect(within(drawer).getByText("Met at systems workshop in London.")).toBeTruthy()
+  expect(within(drawer).getByText("Strong systems thinker")).toBeTruthy()
+  const fullDossierLink = within(drawer).getByRole("link", { name: /Open full People dossier/ })
+  expect(fullDossierLink.getAttribute("href")).toBe("/people?person=li%3Aada-42")
+  // Tab back to Profile and confirm hydrated work history renders again.
+  fireEvent.click(within(drawer).getByRole("tab", { name: "Profile" }))
+  expect(within(drawer).getByText("Founding Mathematician")).toBeTruthy()
   expect(
     fetch.mock.calls.some(
       ([url]) =>
@@ -389,6 +421,10 @@ it("opens the shared hydrated person drawer when clicking a person in local or c
 
   const cloudDrawer = await screen.findByRole("complementary", { name: "Ada Lovelace" })
   expect(await within(cloudDrawer).findByText("Founding Mathematician")).toBeTruthy()
+  // Cloud set scope shows experience only — never local relationship/timeline tabs or dossier link.
+  expect(within(cloudDrawer).queryByRole("tab", { name: /Relationship & timeline/ })).toBeNull()
+  expect(within(cloudDrawer).queryByText("Your relationship")).toBeNull()
+  expect(within(cloudDrawer).queryByRole("link", { name: /Open full People dossier/ })).toBeNull()
   expect(
     fetch.mock.calls.some(
       ([url]) =>

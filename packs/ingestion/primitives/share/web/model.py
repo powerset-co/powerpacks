@@ -23,6 +23,7 @@ import json
 import logging
 import sqlite3
 import threading
+from contextlib import closing
 from dataclasses import asdict, astuple, dataclass, fields
 from pathlib import Path
 from typing import Any
@@ -538,6 +539,171 @@ class SharePeople:
         profile = profile_from_record(url, record)
         return {"summary": str(normalized.get("summary") or "").strip(), "experiences": profile.experiences,
                 "education": profile.education}
+
+
+def local_relationship_context(
+    data_root: Path,
+    *,
+    parent_id: str = "",
+    public_identifier: str = "",
+    emails: tuple[str, ...] | list[str] = (),
+) -> dict[str, Any] | None:
+    """Read-only lookup of a person's local Deep Context relationship, timeline, and facts.
+
+    Used by directory person drawers (Local Companies, Set People, Set Companies) to surface
+    the user's own local memory (relationship, timeline, facts, topics, notes, tags) whenever
+    the clicked person exists in this Mac's `deep-context-v2.sqlite`. Never writes to SQLite.
+    """
+    store_path = data_root / "deep-context" / "deep-context-v2.sqlite"
+    if not store_path.is_file():
+        return None
+    pid = parent_id.strip()
+    slug = extract_linkedin_slug(public_identifier)
+    norm_emails = tuple(
+        dict.fromkeys(
+            e.strip().lower() for e in emails if isinstance(e, str) and "@" in e.strip()
+        )
+    )
+    if not pid and not slug and not norm_emails:
+        return None
+
+    try:
+        with closing(sqlite3.connect(f"file:{store_path}?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            tables = {
+                str(r[0])
+                for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')").fetchall()
+            }
+            if "families" not in tables:
+                return None
+
+            not_deleted = (
+                " AND parent_id NOT IN (SELECT parent_id FROM deleted_parents)"
+                if "deleted_parents" in tables
+                else ""
+            )
+            not_deleted_f = (
+                " AND f.parent_id NOT IN (SELECT parent_id FROM deleted_parents)"
+                if "deleted_parents" in tables
+                else ""
+            )
+
+            matched_id = ""
+            if pid:
+                hit = conn.execute(
+                    f"SELECT parent_id FROM families WHERE parent_id = ?{not_deleted} LIMIT 1",
+                    (pid,),
+                ).fetchone()
+                if hit is not None:
+                    matched_id = str(hit["parent_id"])
+            if not matched_id and slug:
+                hit = conn.execute(
+                    f"SELECT parent_id FROM families WHERE lower(public_identifier) = ?{not_deleted} "
+                    "ORDER BY parent_id LIMIT 1",
+                    (slug,),
+                ).fetchone()
+                if hit is not None:
+                    matched_id = str(hit["parent_id"])
+            if not matched_id and norm_emails and {"current_parent", "candidate_identifiers"} <= tables:
+                placeholders = ",".join("?" * len(norm_emails))
+                hit = conn.execute(
+                    "SELECT f.parent_id FROM families f "
+                    "JOIN current_parent cp ON cp.parent_id = f.parent_id "
+                    "JOIN candidate_identifiers ci ON ci.candidate_id = cp.candidate_id "
+                    f"WHERE ci.kind = 'email' AND lower(ci.normalized_value) IN ({placeholders}){not_deleted_f} "
+                    "ORDER BY f.parent_id LIMIT 1",
+                    norm_emails,
+                ).fetchone()
+                if hit is not None:
+                    matched_id = str(hit["parent_id"])
+            if not matched_id:
+                return None
+
+            row = queries_share.families(conn, (matched_id,)).get(matched_id)
+            if row is None:
+                return None
+
+            members = queries_review.family_members(conn, matched_id) if "current_parent" in tables else []
+            ids = [member.candidate_id for member in members]
+            has_facts = bool(ids and "facts" in tables and queries_review.member_facts(conn, matched_id, ids))
+            card = load_card(conn, data_root, matched_id) if has_facts else None
+            facts = card.facts.to_payload() if card else {}
+
+            label = (
+                queries_share.labels_by_parent(conn, (matched_id,)).get(matched_id)
+                if {"current_parent", "person_labels", "person_tags"} <= tables
+                else None
+            )
+            cells = parse_json_object(label.labels_json) if label else {}
+            relationships = (
+                queries_share.relationships_by_parent(conn, (matched_id,))
+                if {"current_parent", "person_tags"} <= tables
+                else {}
+            )
+            held = (
+                queries_share.current_tags(conn, (matched_id,)).get(matched_id)
+                if {"current_parent", "person_tags"} <= tables
+                else None
+            )
+
+            kind = relationships.get(matched_id, str(cells.get("relationship_kind") or ""))
+            kind_source = (
+                "human"
+                if matched_id in relationships
+                else (label.relationship_kind_source if label else "")
+            )
+            raw_warmth = cells.get("warmth")
+            warmth = round(float(raw_warmth), 3) if isinstance(raw_warmth, (int, float)) else None
+            if warmth is None and "warmth" in row.keys() and isinstance(row["warmth"], (int, float)):
+                warmth = round(float(row["warmth"]), 3)
+
+            source_channels = str(row["source_channels"] or "")
+            linkedin_only = _families(tuple(source_channels.split(","))) == ("linkedin",)
+
+            name = str(row["name"] or "")
+            known_as = (
+                str(facts.get("canonical_name") or ""),
+                *(member.display_name for member in members),
+                *(str(alias) for alias in facts.get("aliases") or []),
+            )
+            contact_emails: list[str] = []
+            contact_phones: list[str] = []
+            ident_list = (
+                card.identifiers
+                if card
+                else (queries_review.identifiers(conn, ids) if ids and "candidate_identifiers" in tables else [])
+            )
+            for identifier in ident_list:
+                (contact_emails if identifier.kind == "email" else contact_phones).append(identifier.display_value)
+
+            return {
+                "parent_id": matched_id,
+                "linkedin_only": linkedin_only,
+                "relationship_kind": kind,
+                "relationship_kind_source": kind_source,
+                "relationship_to_owner": str(facts.get("relationship_to_owner") or ""),
+                "warmth": warmth,
+                "tags": sorted(split_tags(held.tags)) if held else [],
+                "note": held.note if held else "",
+                "events": [{"date": e.date, "summary": e.summary} for e in _events(facts)],
+                "shared_context": list(_shared_context(facts)),
+                "topics": [str(topic) for topic in facts.get("topics") or [] if str(topic or "").strip()],
+                "employers": [
+                    " · ".join(part for part in (str(item.get("role") or ""), str(item.get("name") or "")) if part)
+                    for item in facts.get("employers") or []
+                    if isinstance(item, dict) and (item.get("role") or item.get("name"))
+                ],
+                "school": str(facts.get("school") or ""),
+                "location": str(row["location"] or ""),
+                "aliases": list(dict.fromkeys(alias for alias in known_as if alias and alias != name)),
+                "emails": list(dict.fromkeys(contact_emails)),
+                "phones": list(dict.fromkeys(contact_phones)),
+            }
+    except sqlite3.Error:
+        logging.getLogger(__name__).warning(
+            "Failed reading local relationship context for %s", pid or slug, exc_info=True
+        )
+        return None
 
 
 def _reason(is_owner: bool, decision: sqlite3.Row | None, flag: str) -> str:

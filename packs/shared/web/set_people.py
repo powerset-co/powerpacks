@@ -394,6 +394,103 @@ def local_person_detail(
     }
 
 
+def _parse_string_list(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, (list, tuple, set)):
+        return [str(item).strip() for item in raw if str(item or "").strip()]
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, list):
+                return [str(item).strip() for item in parsed if str(item or "").strip()]
+        return [part.strip() for part in text.replace(";", ",").split(",") if part.strip()]
+    return []
+
+
+def _local_profile_emails(db_path: Path, person_id: str) -> list[str]:
+    """Read normalized contact emails for one local DuckDB profile (fallback when slug is absent)."""
+    if not person_id or not db_path.is_file():
+        return []
+    import duckdb
+
+    emails: list[str] = []
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        table = ""
+        cols: list[str] = []
+        for candidate in ("local_person_profiles", "local_people_profiles"):
+            cols = _table_columns(conn, candidate)
+            if cols:
+                table = candidate
+                break
+        if not table:
+            return []
+        col_set = set(cols)
+        email_cols = [c for c in ("primary_email", "all_emails") if c in col_set]
+        if not email_cols:
+            return []
+        id_col = "person_id" if "person_id" in col_set else "base_id" if "base_id" in col_set else "id"
+        row = conn.execute(
+            f"SELECT {', '.join(email_cols)} FROM {table} WHERE cast({id_col} as varchar) = ? LIMIT 1",
+            [person_id],
+        ).fetchone()
+        if row is None:
+            return []
+        for idx, col in enumerate(email_cols):
+            val = row[idx]
+            if col == "primary_email":
+                text = _opt_str(val)
+                if text and "@" in text and text.lower() not in emails:
+                    emails.append(text.lower())
+            else:
+                for item in _parse_string_list(val):
+                    if "@" in item and item.lower() not in emails:
+                        emails.append(item.lower())
+    return emails
+
+
+def _attach_local_context(
+    root: Path,
+    detail: dict[str, Any],
+    *,
+    person_id: str = "",
+    public_identifier: str = "",
+    local_db: Path | None = None,
+) -> dict[str, Any]:
+    """Attach this Mac's local Deep Context (timeline, relationship, facts, topics) when present."""
+    from packs.ingestion.primitives.share.web.model import local_relationship_context
+
+    slug = extract_linkedin_slug(
+        detail.get("public_identifier")
+        or detail.get("public_profile_url")
+        or public_identifier
+    )
+    lookup_emails: list[str] = []
+    raw_email = _opt_str(detail.get("email"))
+    if raw_email and "@" in raw_email:
+        lookup_emails.append(raw_email.lower())
+    if not slug and local_db is not None:
+        for email in _local_profile_emails(local_db, str(detail.get("id") or person_id)):
+            if email not in lookup_emails:
+                lookup_emails.append(email)
+
+    local_ctx = local_relationship_context(
+        root / ".powerpacks",
+        parent_id=person_id,
+        public_identifier=slug,
+        emails=lookup_emails,
+    )
+    if local_ctx is not None:
+        detail["local_context"] = local_ctx
+    return detail
+
+
 def list_people(
     root: Path,
     set_id: str,
@@ -435,7 +532,7 @@ def person_detail(
         detail = local_person_detail(db_path, person_id=pid, public_identifier=slug)
         if detail is None:
             raise KeyError(f"No local profile for {pid or slug}")
-        return detail
+        return _attach_local_context(root, detail, person_id=pid, public_identifier=slug, local_db=db_path)
 
     pid = person_id.strip()
     if not pid:
