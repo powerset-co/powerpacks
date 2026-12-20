@@ -140,6 +140,73 @@ class PersonAttributionTests(unittest.TestCase):
         self.assertIsNone(out["p2"]["warmth"])
         self.assertIsNone(out["p2"]["operators"][0]["warmth"])
 
+    def test_local_backend_resolves_per_mailbox_gmail_accounts_without_rebuild(self) -> None:
+        import csv
+        import duckdb
+
+        db = self.run_dir / "search-index" / "local-search.duckdb"
+        db.parent.mkdir()
+        deep_dir = self.run_dir / "deep-context"
+        deep_dir.mkdir()
+        (deep_dir / "owner.json").write_text(json.dumps({"name": "Jordan Bravo"}))
+
+        gmail_root = self.run_dir / "network-import" / "discover" / "gmail"
+        work_dir = gmail_root / "jordan-work.example"
+        personal_dir = gmail_root / "jordan-personal.example"
+        work_dir.mkdir(parents=True)
+        personal_dir.mkdir(parents=True)
+        (gmail_root / "manifest.json").write_text(json.dumps({
+            "children": [
+                {"account_email": "jordan@work.example", "artifact_dir": str(work_dir)},
+                {"account_email": "jordan@personal.example", "artifact_dir": str(personal_dir)},
+            ]
+        }))
+        with (work_dir / "gmail_contacts_aggregated.csv").open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=["email", "total_messages"])
+            writer.writeheader()
+            writer.writerow({"email": "both@contact.example", "total_messages": "12"})
+        with (personal_dir / "gmail_contacts_aggregated.csv").open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=["email", "total_messages"])
+            writer.writeheader()
+            writer.writerow({"email": "onlypersonal@contact.example", "total_messages": "1"})
+            writer.writerow({"email": "both@contact.example", "total_messages": "3"})
+
+        with duckdb.connect(str(db)) as conn:
+            conn.execute(
+                "CREATE TABLE local_person_profiles("
+                "person_id VARCHAR, public_identifier VARCHAR, primary_email VARCHAR, all_emails VARCHAR[], "
+                "source_channels VARCHAR[], source_artifacts VARCHAR[], interaction_counts JSON, total_interactions BIGINT)"
+            )
+            conn.execute(
+                "INSERT INTO local_person_profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ["p1", "casey-one", "onlypersonal@contact.example", ["onlypersonal@contact.example"],
+                 ["gmail_msgvault"], [], '{"gmail":0}', 0],
+            )
+            conn.execute(
+                "INSERT INTO local_person_profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ["p2", "morgan-two", "both@contact.example", ["both@contact.example"],
+                 ["gmail_msgvault", "linkedin"], [], '{"gmail":15}', 15],
+            )
+            conn.execute(
+                "INSERT INTO local_person_profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ["p3", "alex-three", "", [], ["linkedin"], [], "{}", 0],
+            )
+        db.with_name("manifest.json").write_text(json.dumps({"operator_id": "owner-1"}))
+
+        out = attribution.local_network_attribution(db, ["p1", "p2", "p3"])
+        self.assertEqual(
+            list(out["p1"]["operators"][0]["gmail_account_details"]),
+            [{"email": "jordan@personal.example", "interactions": 1}],
+        )
+        self.assertEqual(
+            list(out["p2"]["operators"][0]["gmail_account_details"]),
+            [
+                {"email": "jordan@work.example", "interactions": 12},
+                {"email": "jordan@personal.example", "interactions": 3},
+            ],
+        )
+        self.assertEqual(list(out["p3"]["operators"][0]["gmail_account_details"]), [])
+
     def test_incremental_pond_requests_only_uncached_people(self) -> None:
         self.results["person_attribution"] = {"p1": {"person_id": "p1", "sources": [],
                                                     "operators": [], "total_interactions": 0}}

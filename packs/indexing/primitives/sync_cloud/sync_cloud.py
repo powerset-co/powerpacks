@@ -42,6 +42,7 @@ REPO = Path(__file__).resolve().parents[4]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
+from packs.indexing.lib.gmail_accounts import GmailAccountIndex, load_gmail_contact_accounts  # noqa: E402
 from packs.indexing.lib.identity import position_uuid  # noqa: E402
 from packs.indexing.primitives.upload_powerset import local_index  # noqa: E402
 from packs.indexing.primitives.upload_powerset.models import LocalPerson, PersonProfile  # noqa: E402
@@ -99,7 +100,11 @@ def read_warmth(store: Path) -> dict[str, float]:
     return {slug: round(float(warmth), 3) for slug, warmth in rows}
 
 
-def read_people(con: Any, warmth: dict[str, float]) -> dict[str, dict[str, Any]]:
+def read_people(
+    con: Any,
+    warmth: dict[str, float],
+    gmail_accounts: GmailAccountIndex | None = None,
+) -> dict[str, dict[str, Any]]:
     """person_id -> what the cloud keeps about them apart from search documents."""
     rows = con.execute("SELECT * FROM local_person_profiles WHERE coalesce(public_identifier, '') != ''")
     columns = [c[0] for c in rows.description]
@@ -108,12 +113,54 @@ def read_people(con: Any, warmth: dict[str, float]) -> dict[str, dict[str, Any]]
         row = dict(zip(columns, values))
         local = LocalPerson.from_csv_row({k: _cell(v) for k, v in row.items()} | {"id": str(row["person_id"])})
         profile = PersonProfile.from_db_row(row)
-        sources = [{"source_channel": channel,
-                    "source_identifier": local.source_identifier(channel).lower() if channel == "gmail"
-                    else local.source_identifier(channel),
-                    "total_interactions": local.interaction_counts.get(channel, 0),
-                    "last_interaction_at": local.last_interaction or None}
-                   for channel in local.channels if local.source_identifier(channel)]
+        gmail_by_contact = (
+            gmail_accounts.mailboxes_by_contact_email(
+                primary_email=row.get("primary_email"),
+                all_emails=row.get("all_emails"),
+            )
+            if gmail_accounts and "gmail" in local.channels
+            else {}
+        )
+        gmail_mailboxes = (
+            gmail_accounts.mailboxes_for_person(
+                primary_email=row.get("primary_email"),
+                all_emails=row.get("all_emails"),
+                source_artifacts=row.get("source_artifacts"),
+                fallback_interactions=local.interaction_counts.get("gmail", 0),
+            )
+            if gmail_accounts and "gmail" in local.channels
+            else []
+        )
+        sources = []
+        for channel in local.channels:
+            identifier = local.source_identifier(channel)
+            if not identifier:
+                continue
+            if channel == "gmail" and len(gmail_by_contact) > 1:
+                # Distinct contact emails in separate mailboxes can each carry an exact source_account
+                # and per-email interaction count under UNIQUE (operator, person, channel, identifier).
+                for contact_email, mb_pairs in sorted(gmail_by_contact.items()):
+                    entry: dict[str, Any] = {
+                        "source_channel": "gmail",
+                        "source_identifier": contact_email,
+                        "total_interactions": sum(cnt for _, cnt in mb_pairs),
+                        "last_interaction_at": local.last_interaction or None,
+                    }
+                    if len(mb_pairs) == 1:
+                        entry["source_account"] = mb_pairs[0][0]
+                    sources.append(entry)
+                continue
+            entry = {
+                "source_channel": channel,
+                "source_identifier": identifier.lower() if channel == "gmail" else identifier,
+                "total_interactions": local.interaction_counts.get(channel, 0),
+                "last_interaction_at": local.last_interaction or None,
+            }
+            # Only attribute a single unambiguous mailbox on a single-identifier Gmail row;
+            # never falsely assign combined multi-mailbox counts to only one mailbox.
+            if channel == "gmail" and len(gmail_mailboxes) == 1:
+                entry["source_account"] = gmail_mailboxes[0][0]
+            sources.append(entry)
         emails = ([{"primary_email": local.primary_email.lower(), "display_name": profile.full_name,
                     "total_messages": local.interaction_counts.get("gmail", 0)}]
                   if "gmail" in local.channels and local.primary_email else [])
@@ -126,6 +173,7 @@ def read_people(con: Any, warmth: dict[str, float]) -> dict[str, dict[str, Any]]
             "sources": sources,
             "emails": emails,
             "_ordinals": ordinals(profile.id, row.get("work_experiences")),
+            "_gmail_mailboxes": gmail_mailboxes,
         }
     return people
 
@@ -158,8 +206,17 @@ def fingerprints(con: Any, people: dict[str, dict[str, Any]]) -> dict[str, str]:
     out = {}
     for person_id in ids:
         person = people[person_id]
-        extra = json.dumps([index_hashes.get(person_id), person["sources"], person["emails"], person["warmth"]],
-                           sort_keys=True, default=str)
+        extra = json.dumps(
+            [
+                index_hashes.get(person_id),
+                person["sources"],
+                person["emails"],
+                person["warmth"],
+                person.get("_gmail_mailboxes") or [],
+            ],
+            sort_keys=True,
+            default=str,
+        )
         out[person_id] = hashlib.sha256(extra.encode()).hexdigest()
     return out
 
@@ -254,7 +311,11 @@ def sync(root: Path, api: Api, *, dry_run: bool = False, log: Callable[[str], No
     started = time.monotonic()
     con = duckdb.connect(str(root / INDEX_RELATIVE), read_only=True)
     try:
-        people = read_people(con, read_warmth(root / ".powerpacks" / STORE_RELATIVE_PATH))
+        people = read_people(
+            con,
+            read_warmth(root / ".powerpacks" / STORE_RELATIVE_PATH),
+            gmail_accounts=load_gmail_contact_accounts(root / ".powerpacks"),
+        )
         hashes = fingerprints(con, people)
         read_seconds = time.monotonic() - started
         plan = call_with_retry(api, "/v2/network-sync/diff", encode({"hashes": hashes}), log)

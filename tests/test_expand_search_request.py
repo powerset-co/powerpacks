@@ -568,14 +568,16 @@ class ExpandSearchRequestTests(unittest.TestCase):
         self.assertEqual(filters["role_departments"], ["engineering"])
         self.assertEqual(filters["seniority_bands"], ["director", "vice-president"])
 
-    def test_bare_role_defaults_to_general_ic_seniority(self):
+    def test_bare_role_does_not_default_to_ic_seniority(self):
         prompt = load_module().load_prompt_bundle()["seniority"]
-        self.assertIn('general IC bands: ["junior", "mid", "senior", "staff"]', prompt)
+        self.assertNotIn("DEFAULT IC BEHAVIOR", prompt)
+        self.assertIn("NO EXPLICIT SENIORITY", prompt)
+        self.assertIn('"software engineers" → `[]`', prompt)
 
     def test_seniority_prompt_maps_lead_and_head_explicitly(self):
         prompt = load_module().load_prompt_bundle()["seniority"]
-        self.assertIn('"Lead" maps to ["senior"]', prompt)
-        self.assertIn('"Head of" maps to ["director", "vice-president"]', prompt)
+        self.assertIn('"lead engineers" → ["senior"]', prompt)
+        self.assertIn('**"Head of X"** → `["director", "vice-president"]`', prompt)
 
     def test_seniority_extractor_overrides_role_agent_seniority_when_present(self):
         mod = load_module()
@@ -828,6 +830,158 @@ class ExpandSearchRequestTests(unittest.TestCase):
             {"role_search_filters": {"seniority_bands": sorted(canonical)}}
         )
         self.assertEqual([w for w in warnings if "seniority" in w], [])
+
+    def test_apply_leadership_role_keywords_across_departments_and_mixed_bands(self):
+        import re
+
+        mod = load_module()
+        # Engineering + VP only: prepends VP/Head of Engineering and preserves existing regex patterns.
+        eng_filters = {
+            "bm25_queries": ["software engineer", "engineer", "automation engineer"],
+            "role_departments": ["engineering"],
+            "role_ids": ["software_engineer"],
+            "seniority_bands": ["vice-president"],
+            "role_core_patterns": [{"regex": r"\b(software engineer|engineering director)\b", "examples": ["software engineer", "engineering director"]}],
+        }
+        added = mod.apply_leadership_role_keywords(eng_filters, rebuild_patterns=True)
+        self.assertIn("VP of Engineering", added)
+        self.assertIn("Vice President of Engineering", added)
+        self.assertEqual(eng_filters["bm25_queries"][0], "VP of Engineering")
+        combined_patterns = [re.compile(p["regex"], re.IGNORECASE) for p in eng_filters["role_core_patterns"]]
+        self.assertTrue(any(p.search("Vice President of Engineering") for p in combined_patterns))
+        self.assertTrue(any(p.search("VP of Engineering") for p in combined_patterns))
+        # Existing cluster/title pattern MUST NOT be overwritten or dropped.
+        self.assertTrue(any(p.search("Engineering Director") for p in combined_patterns))
+
+        # Repeated edit from VP-only -> mixed IC+VP reorders base IC queries back to the front.
+        eng_filters["seniority_bands"] = ["senior", "vice-president"]
+        mod.apply_leadership_role_keywords(eng_filters, rebuild_patterns=True)
+        self.assertEqual(eng_filters["bm25_queries"][:3], ["software engineer", "engineer", "automation engineer"])
+        self.assertIn("VP of Engineering", eng_filters["bm25_queries"][:7])
+
+        # Other departments: design, people_hr (recruiting), finance, security+c-suite (CISO).
+        for dept, role_id, band, expected_phrase in (
+            ("design", "product_designer", "vice-president", "VP of Design"),
+            ("people_hr", "recruiter", "vice-president", "VP of Recruiting"),
+            ("finance", "financial_analyst", "director", "Director of Finance"),
+            ("security", "security_engineer", "c-suite", "Chief Information Security Officer"),
+        ):
+            f = {
+                "bm25_queries": [role_id.replace("_", " ")],
+                "role_departments": [dept],
+                "role_ids": [role_id],
+                "seniority_bands": [band],
+            }
+            out = mod.apply_leadership_role_keywords(f, rebuild_patterns=True)
+            self.assertIn(expected_phrase, out)
+            self.assertIn(expected_phrase, f["bm25_queries"])
+
+        # Specialist occupation guard: QA managers already has manager titles -> untouched (never widened to Engineering Manager).
+        qa_mgr = {
+            "bm25_queries": ["qa manager", "quality assurance manager"],
+            "role_departments": ["engineering"],
+            "role_ids": ["qa_engineer"],
+            "seniority_bands": ["manager"],
+        }
+        self.assertEqual(mod.apply_leadership_role_keywords(qa_mgr, rebuild_patterns=True), [])
+        self.assertNotIn("Engineering Manager", qa_mgr["bm25_queries"])
+        self.assertNotIn("Head of Engineering", qa_mgr["bm25_queries"])
+
+        # Specialist IC query + VP chip uses specialist noun (VP of QA), NOT generic VP of Engineering.
+        qa_vp = {
+            "bm25_queries": ["qa engineer"],
+            "role_departments": ["engineering"],
+            "role_ids": ["qa_engineer"],
+            "seniority_bands": ["vice-president"],
+        }
+        added_qa = mod.apply_leadership_role_keywords(qa_vp, rebuild_patterns=True)
+        self.assertIn("VP of QA", added_qa)
+        self.assertNotIn("VP of Engineering", qa_vp["bm25_queries"])
+
+        # Repeated edit from VP -> manager still adds "QA Manager" (Head of QA must NOT mask manager).
+        qa_vp["seniority_bands"] = ["manager"]
+        added_qa_mgr = mod.apply_leadership_role_keywords(qa_vp, rebuild_patterns=True)
+        self.assertIn("QA Manager", added_qa_mgr)
+        self.assertTrue(
+            any(re.search(p["regex"], "QA Manager", re.IGNORECASE) for p in qa_vp["role_core_patterns"])
+        )
+
+        # Unlisted single specialist (hardware_engineer + VP) derives discipline noun, NOT generic VP of Engineering.
+        hw_vp = {
+            "bm25_queries": ["hardware engineer"],
+            "role_departments": ["engineering"],
+            "role_ids": ["hardware_engineer"],
+            "seniority_bands": ["vice-president"],
+        }
+        added_hw = mod.apply_leadership_role_keywords(hw_vp, rebuild_patterns=True)
+        self.assertIn("VP of Hardware", added_hw)
+        self.assertNotIn("VP of Engineering", hw_vp["bm25_queries"])
+
+        # Even if existing bm25_queries already contain generic "VP of Engineering", single-specialist
+        # hardware_engineer + VP must still add "VP of Hardware" ahead of generic phrases.
+        hw_with_generic = {
+            "bm25_queries": ["hardware engineer", "VP of Engineering"],
+            "role_departments": ["engineering"],
+            "role_ids": ["hardware_engineer"],
+            "seniority_bands": ["vice-president"],
+        }
+        added_hw_gen = mod.apply_leadership_role_keywords(hw_with_generic, rebuild_patterns=True)
+        self.assertIn("VP of Hardware", added_hw_gen)
+        self.assertEqual(hw_with_generic["bm25_queries"][0], "VP of Hardware")
+
+        # Non-leadership / empty / partner / founder make zero changes.
+        for bands, role_fn in (([], "engineer"), (["senior"], "engineer"), (["partner"], "legal"), (["vice-president"], "founder")):
+            untouched = {
+                "bm25_queries": ["software engineer"],
+                "role_departments": ["engineering"],
+                "role_function": role_fn,
+                "seniority_bands": bands,
+            }
+            self.assertEqual(mod.apply_leadership_role_keywords(untouched, rebuild_patterns=True), [])
+            self.assertEqual(untouched["bm25_queries"], ["software engineer"])
+
+    def test_apply_card_edits_and_pinning_persist_leadership_bm25_and_patterns(self):
+        import re
+        import tempfile
+        spec = importlib.util.spec_from_file_location(
+            "search_network_pipeline_test",
+            ROOT / "packs/search/primitives/search_network_pipeline/search_network_pipeline.py",
+        )
+        pipeline = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pipeline)  # type: ignore[union-attr]
+        prepared = {
+            "normalized_query": "engineers with industrial automation experience",
+            "role_search_filters": {
+                "bm25_queries": ["software engineer", "automation engineer", "engineer"],
+                "role_departments": ["engineering"],
+                "role_ids": ["software_engineer"],
+                "role_core_patterns": [{"regex": r"\b(software engineer|automation engineer|engineer)\b", "examples": ["software engineer"]}],
+            },
+            "traits": [],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            edited = pipeline.apply_card_edits(prepared, {"filters": {"seniority_bands": ["vice-president"]}}, Path(tmp))
+            filters = edited["role_search_filters"]
+            self.assertIn("VP of Engineering", filters["bm25_queries"][:4])
+            self.assertIn("Vice President of Engineering", filters["bm25_queries"][:4])
+            self.assertTrue(
+                any(
+                    re.search(p["regex"], "Vice President of Engineering", re.IGNORECASE)
+                    for p in filters["role_core_patterns"]
+                )
+            )
+
+        # Verify pinning hook persists mutations onto payload["role_search_filters"] (not discarded copy).
+        pinned = pipeline._with_leadership_role_keywords(
+            pipeline.pin_payload_seniority_bands(prepared, ["vice-president"])
+        )
+        self.assertIn("VP of Engineering", pinned["role_search_filters"]["bm25_queries"][:4])
+        self.assertTrue(
+            any(
+                re.search(p["regex"], "Vice President of Engineering", re.IGNORECASE)
+                for p in pinned["role_search_filters"]["role_core_patterns"]
+            )
+        )
 
 
 if __name__ == "__main__":

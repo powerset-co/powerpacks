@@ -303,6 +303,61 @@ class SyncCloudTest(unittest.TestCase):
             self.assertEqual([len(b["people"]) for b in cloud.applied], [1, 1])
             self.assertEqual(result["batches"], 2)
 
+    def test_sync_emits_gmail_source_account_and_updates_fingerprint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = build_root(Path(tmp))
+            con = duckdb.connect(str(root / sync_cloud.INDEX_RELATIVE))
+            con.execute("UPDATE local_person_profiles SET primary_email = 'casey@example.com' WHERE person_id = ?", [P1])
+            con.close()
+            cloud = FakeCloud()
+            sync_cloud.sync(root, cloud, log=lambda _: None)
+            cloud.applied.clear()
+
+            gmail_root = root / ".powerpacks" / "network-import" / "discover" / "gmail"
+            personal_dir = gmail_root / "owner-personal.example"
+            work_dir = gmail_root / "owner-work.example"
+            personal_dir.mkdir(parents=True)
+            work_dir.mkdir(parents=True)
+            (gmail_root / "manifest.json").write_text(json.dumps({
+                "children": [
+                    {"account_email": "owner@personal.example", "artifact_dir": str(personal_dir)},
+                    {"account_email": "owner@work.example", "artifact_dir": str(work_dir)},
+                ]
+            }))
+            with (personal_dir / "gmail_contacts_aggregated.csv").open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, fieldnames=["email", "total_messages"])
+                writer.writeheader()
+                writer.writerow({"email": "casey@example.com", "total_messages": "7"})
+
+            # Single unambiguous mailbox -> emits source_account and triggers incremental upsert.
+            result = sync_cloud.sync(root, cloud, log=lambda _: None)
+            self.assertEqual((result["upsert"], result["remove"]), (1, 0))
+            person = cloud.applied[0]["people"][0]
+            self.assertEqual(person["person_id"], P1)
+            by_channel = {s["source_channel"]: s for s in person["sources"]}
+            self.assertEqual(by_channel["gmail"].get("source_account"), "owner@personal.example")
+            self.assertNotIn("source_account", by_channel["linkedin"])
+
+            # Same contact email appearing in a second mailbox -> does NOT falsely assign combined
+            # total to only one mailbox, AND fingerprint still changes whenever secondary count changes.
+            cloud.applied.clear()
+            with (work_dir / "gmail_contacts_aggregated.csv").open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, fieldnames=["email", "total_messages"])
+                writer.writeheader()
+                writer.writerow({"email": "casey@example.com", "total_messages": "3"})
+            result2 = sync_cloud.sync(root, cloud, log=lambda _: None)
+            self.assertEqual(result2["upsert"], 1)
+            by_channel2 = {s["source_channel"]: s for s in cloud.applied[0]["people"][0]["sources"]}
+            self.assertNotIn("source_account", by_channel2["gmail"])
+
+            cloud.applied.clear()
+            with (work_dir / "gmail_contacts_aggregated.csv").open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, fieldnames=["email", "total_messages"])
+                writer.writeheader()
+                writer.writerow({"email": "casey@example.com", "total_messages": "9"})
+            result3 = sync_cloud.sync(root, cloud, log=lambda _: None)
+            self.assertEqual(result3["upsert"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
