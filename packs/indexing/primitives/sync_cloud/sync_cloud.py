@@ -121,12 +121,22 @@ def read_people(
             if gmail_accounts and "gmail" in local.channels
             else {}
         )
+        gmail_split_total = sum(
+            sum(cnt for _, cnt in mb_pairs)
+            for mb_pairs in gmail_by_contact.values()
+        )
+        gmail_aggregate_total = local.interaction_counts.get("gmail", 0)
+        can_split_gmail = (
+            len(gmail_by_contact) > 1
+            and gmail_split_total >= gmail_aggregate_total
+        )
         gmail_mailboxes = (
             gmail_accounts.mailboxes_for_person(
+                public_identifier=profile.public_identifier,
                 primary_email=row.get("primary_email"),
                 all_emails=row.get("all_emails"),
                 source_artifacts=row.get("source_artifacts"),
-                fallback_interactions=local.interaction_counts.get("gmail", 0),
+                fallback_interactions=gmail_aggregate_total,
             )
             if gmail_accounts and "gmail" in local.channels
             else []
@@ -136,7 +146,7 @@ def read_people(
             identifier = local.source_identifier(channel)
             if not identifier:
                 continue
-            if channel == "gmail" and len(gmail_by_contact) > 1:
+            if channel == "gmail" and can_split_gmail:
                 # Distinct contact emails in separate mailboxes can each carry an exact source_account
                 # and per-email interaction count under UNIQUE (operator, person, channel, identifier).
                 for contact_email, mb_pairs in sorted(gmail_by_contact.items()):
@@ -156,9 +166,17 @@ def read_people(
                 "total_interactions": local.interaction_counts.get(channel, 0),
                 "last_interaction_at": local.last_interaction or None,
             }
-            # Only attribute a single unambiguous mailbox on a single-identifier Gmail row;
-            # never falsely assign combined multi-mailbox counts to only one mailbox.
-            if channel == "gmail" and len(gmail_mailboxes) == 1:
+            # Only attribute a single unambiguous mailbox when every Gmail candidate of the person
+            # has canonical per-account source_artifacts (no unresolved legacy sibling candidate).
+            gmail_unresolved = bool(
+                gmail_accounts
+                and gmail_accounts.has_unresolved_provenance(
+                    public_identifier=profile.public_identifier,
+                    primary_email=row.get("primary_email"),
+                    all_emails=row.get("all_emails"),
+                )
+            )
+            if channel == "gmail" and len(gmail_mailboxes) == 1 and not gmail_unresolved:
                 entry["source_account"] = gmail_mailboxes[0][0]
             sources.append(entry)
         emails = ([{"primary_email": local.primary_email.lower(), "display_name": profile.full_name,

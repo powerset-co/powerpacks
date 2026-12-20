@@ -143,6 +143,7 @@ class PersonAttributionTests(unittest.TestCase):
     def test_local_backend_resolves_per_mailbox_gmail_accounts_without_rebuild(self) -> None:
         import csv
         import duckdb
+        import sqlite3
 
         db = self.run_dir / "search-index" / "local-search.duckdb"
         db.parent.mkdir()
@@ -165,11 +166,36 @@ class PersonAttributionTests(unittest.TestCase):
             writer = csv.DictWriter(handle, fieldnames=["email", "total_messages"])
             writer.writeheader()
             writer.writerow({"email": "both@contact.example", "total_messages": "12"})
+            writer.writerow({"email": "csvonly@contact.example", "total_messages": "5"})
         with (personal_dir / "gmail_contacts_aggregated.csv").open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=["email", "total_messages"])
             writer.writeheader()
             writer.writerow({"email": "onlypersonal@contact.example", "total_messages": "1"})
             writer.writerow({"email": "both@contact.example", "total_messages": "3"})
+
+        # Seed deep-context-v2.sqlite for DuckDB indexes that predate realize preserving source_artifacts:
+        # - p2 (morgan-two) has both mailbox artifacts recorded in candidates.import_json
+        with sqlite3.connect(str(deep_dir / "deep-context-v2.sqlite")) as sconn:
+            sconn.execute("CREATE TABLE candidates (candidate_id TEXT, import_json TEXT)")
+            sconn.execute("CREATE TABLE candidate_sources (candidate_id TEXT, source TEXT)")
+            sconn.execute("CREATE TABLE current_parent (candidate_id TEXT, parent_id TEXT)")
+            sconn.execute("CREATE TABLE families (parent_id TEXT, public_identifier TEXT, warmth REAL)")
+            sconn.execute(
+                "INSERT INTO candidates VALUES (?, ?)",
+                [
+                    "cand-2",
+                    json.dumps({
+                        "primary_email": "both@contact.example",
+                        "source_artifacts": [
+                            str(work_dir / "people.csv"),
+                            str(personal_dir / "people.csv"),
+                        ],
+                    }),
+                ],
+            )
+            sconn.execute("INSERT INTO candidate_sources VALUES ('cand-2', 'gmail_msgvault')")
+            sconn.execute("INSERT INTO current_parent VALUES ('cand-2', 'fam-2')")
+            sconn.execute("INSERT INTO families VALUES ('fam-2', 'morgan-two', 1.5)")
 
         with duckdb.connect(str(db)) as conn:
             conn.execute(
@@ -177,23 +203,32 @@ class PersonAttributionTests(unittest.TestCase):
                 "person_id VARCHAR, public_identifier VARCHAR, primary_email VARCHAR, all_emails VARCHAR[], "
                 "source_channels VARCHAR[], source_artifacts VARCHAR[], interaction_counts JSON, total_interactions BIGINT)"
             )
+            # p1: canonical source_artifacts right in DuckDB
             conn.execute(
                 "INSERT INTO local_person_profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 ["p1", "casey-one", "onlypersonal@contact.example", ["onlypersonal@contact.example"],
-                 ["gmail_msgvault"], [], '{"gmail":0}', 0],
+                 ["gmail_msgvault"], [str(personal_dir / "people.csv")], '{"gmail":0}', 0],
             )
+            # p2: empty source_artifacts in DuckDB, proven via deep-context-v2.sqlite import_json
             conn.execute(
                 "INSERT INTO local_person_profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 ["p2", "morgan-two", "both@contact.example", ["both@contact.example"],
                  ["gmail_msgvault", "linkedin"], [], '{"gmail":15}', 15],
             )
+            # p3: LinkedIn only -> []
             conn.execute(
                 "INSERT INTO local_person_profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 ["p3", "alex-three", "", [], ["linkedin"], [], "{}", 0],
             )
+            # p4: appears only in CSV without pipeline source_artifacts -> MUST stay [] (zero fallback)
+            conn.execute(
+                "INSERT INTO local_person_profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ["p4", "riley-four", "csvonly@contact.example", ["csvonly@contact.example"],
+                 ["gmail_msgvault"], [], '{"gmail":5}', 5],
+            )
         db.with_name("manifest.json").write_text(json.dumps({"operator_id": "owner-1"}))
 
-        out = attribution.local_network_attribution(db, ["p1", "p2", "p3"])
+        out = attribution.local_network_attribution(db, ["p1", "p2", "p3", "p4"])
         self.assertEqual(
             list(out["p1"]["operators"][0]["gmail_account_details"]),
             [{"email": "jordan@personal.example", "interactions": 1}],
@@ -206,6 +241,7 @@ class PersonAttributionTests(unittest.TestCase):
             ],
         )
         self.assertEqual(list(out["p3"]["operators"][0]["gmail_account_details"]), [])
+        self.assertEqual(list(out["p4"]["operators"][0]["gmail_account_details"]), [])
 
     def test_incremental_pond_requests_only_uncached_people(self) -> None:
         self.results["person_attribution"] = {"p1": {"person_id": "p1", "sources": [],

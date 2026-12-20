@@ -76,8 +76,10 @@ for _path in [PRIMITIVES_DIR.parents[2], LIB_DIR, SHARED_DIR, LOCAL_DIR]:
 from token_accounting import count_chat_prompt_tokens, summarize_token_counts  # noqa: E402
 from openai_client import make_async_openai_client  # noqa: E402
 from packs.search.core.decisions_rerank import (  # noqa: E402
+    format_seniority_bands_line,
     quantize_trait_score_safe,
     render_profile_xml,
+    should_disable_recency_penalty,
 )
 from packs.search.core.rerank_core import (  # noqa: E402
     BULK_SCORING_SYSTEM_PROMPT,
@@ -249,6 +251,7 @@ def build_user_prompt(
     *,
     profile_format: str = "json",
     disable_recency_penalty: bool = False,
+    seniority_bands: list[Any] | None = None,
 ) -> str:
     traits_block = format_traits_block(traits)
     use_xml = (
@@ -266,11 +269,14 @@ def build_user_prompt(
                 traits_block,
                 profile_block,
                 query=query,
+                seniority_bands=seniority_bands,
             ).rstrip()
             + "\n\nReturn the JSON verdict object only.\n"
         )
     payload_json = json.dumps(item.payload, sort_keys=True, indent=2)
-    return f"""Query: {query}
+    seniority_line = format_seniority_bands_line(seniority_bands)
+    seniority_section = f"\n{seniority_line}" if seniority_line else ""
+    return f"""Query: {query}{seniority_section}
 
 Expected traits:
 {traits_block}
@@ -483,6 +489,7 @@ async def rerank_one(
     include_prompt: bool,
     profile_format: str = "auto",
     disable_recency_penalty: bool = False,
+    seniority_bands: list[Any] | None = None,
     prompt_cache_key: str | None = None,
 ) -> RerankResult:
     user_prompt = build_user_prompt(
@@ -491,6 +498,7 @@ async def rerank_one(
         item,
         profile_format=profile_format,
         disable_recency_penalty=disable_recency_penalty,
+        seniority_bands=seniority_bands,
     )
     prompt_tokens_estimate = count_chat_prompt_tokens(
         model,
@@ -577,6 +585,7 @@ async def rerank_all(
     max_retries: int,
     include_prompt: bool,
     disable_recency_penalty: bool = False,
+    seniority_bands: list[Any] | None = None,
 ) -> list[RerankResult]:
     worker_count = max(1, min(concurrency, len(items) or 1, 400))
     use_http2 = not (api_base and api_base.startswith("http://127.0.0.1"))
@@ -589,8 +598,9 @@ async def rerank_all(
         http2=use_http2,
         max_connections=max(worker_count, 64),
     )
+    seniority_key = format_seniority_bands_line(seniority_bands)
     cache_key = "rerank_" + hashlib.sha256(
-        f"{model}:{reasoning_effort or ''}:{query}:{format_traits_block(traits)}:{hashlib.sha256(system_prompt.encode('utf-8')).hexdigest()[:12]}".encode("utf-8")
+        f"{model}:{reasoning_effort or ''}:{query}:{seniority_key}:{format_traits_block(traits)}:{hashlib.sha256(system_prompt.encode('utf-8')).hexdigest()[:12]}".encode("utf-8")
     ).hexdigest()[:24]
 
     async def _score_one(item: RerankItem) -> RerankResult:
@@ -606,6 +616,7 @@ async def rerank_all(
             max_retries=max_retries,
             include_prompt=include_prompt,
             disable_recency_penalty=disable_recency_penalty,
+            seniority_bands=seniority_bands,
             prompt_cache_key=cache_key,
         )
 
@@ -1138,16 +1149,13 @@ def main() -> int:
         if isinstance(state, dict)
         else {}
     )
-    disable_recency = bool(
-        role_filters
-        and (
-            role_filters.get("position_after_date")
-            or role_filters.get("position_before_date")
-            or (
-                role_filters.get("is_current_role") is not True
-                and role_filters.get("is_current_company") is not True
-            )
-        )
+    seniority_bands = role_filters.get("seniority_bands") or None
+    disable_recency = should_disable_recency_penalty(
+        args.traits,
+        is_current_role=role_filters.get("is_current_role") if role_filters else True,
+        is_current_company=role_filters.get("is_current_company") if role_filters else None,
+        position_after_date=role_filters.get("position_after_date") if role_filters else None,
+        position_before_date=role_filters.get("position_before_date") if role_filters else None,
     )
 
     saved_prompt_text = system_prompt
@@ -1169,6 +1177,7 @@ def main() -> int:
                     item,
                     profile_format="auto",
                     disable_recency_penalty=disable_recency,
+                    seniority_bands=seniority_bands,
                 )
                 sys.stderr.write(f"--- {item.id} ---\n{prompt}\n\n")
         sys.stderr.write(
@@ -1221,6 +1230,7 @@ def main() -> int:
                 max_retries=args.max_retries,
                 include_prompt=args.include_prompt,
                 disable_recency_penalty=disable_recency,
+                seniority_bands=seniority_bands,
             )
         )
     else:

@@ -678,7 +678,103 @@ class PromptContractTests(unittest.TestCase):
         self.assertIn("do NOT give high scores to CTOs, VPs, Founders, Directors", prompt)
         self.assertIn("score 0.05-0.30", prompt)
         self.assertIn("Staff/Principal are distinct from \"Senior\"", prompt)
-        self.assertIn("When the query does NOT specify seniority", prompt)
+        self.assertIn("When neither the query nor `Active seniority filter` specifies seniority", prompt)
+        self.assertIn("evaluate role traits", prompt)
+        self.assertIn("NO recency bias and NO `<recency_weight>` cap", prompt)
+        # Regression check: no contradictory unscoped recency requirement in Layer 2 or Layer 1 prompts.
+        self.assertNotIn("unambiguous, current/recent standout fits", prompt)
+        self.assertIn("(2) recency (for `(scope: current)` traits only", prompt)
+        from packs.search.core.decisions_rerank import ORDINAL_CHOICES, RUBRIC_V2_POLICY
+        self.assertNotIn("with strong recency,", RUBRIC_V2_POLICY)
+        self.assertNotIn("strong recency", ORDINAL_CHOICES[-1]["description"])
+
+    def test_shared_search_core_temporal_recency_and_seniority_helpers(self) -> None:
+        from packs.search.core.decisions_rerank import (
+            build_filter_prefix,
+            format_seniority_bands_line,
+            should_disable_recency_penalty,
+            should_prune_profile_to_current,
+        )
+        from packs.search.core.rerank_core import build_bulk_scoring_human_prompt
+
+        current_role = {"value": "Engineer", "temporal": "current", "meaning": "role"}
+        current_co = {"value": "Works at Acme", "temporal": "current", "meaning": "company"}
+        all_exp = {"value": "Industrial automation experience", "temporal": "all", "meaning": "experience"}
+        past_exp = {"value": "Former CTO", "temporal": "past", "meaning": "role"}
+
+        self.assertTrue(should_prune_profile_to_current(True, [current_role, current_co]))
+        self.assertFalse(should_prune_profile_to_current(True, [current_role, all_exp]))
+        self.assertFalse(should_prune_profile_to_current(True, [current_role, past_exp]))
+        self.assertFalse(should_prune_profile_to_current(False, [current_role]))
+
+        self.assertFalse(should_disable_recency_penalty([current_role, current_co], is_current_role=True))
+        self.assertTrue(should_disable_recency_penalty([current_role, all_exp], is_current_role=True))
+        self.assertTrue(should_disable_recency_penalty([current_role, past_exp], is_current_role=True))
+        self.assertTrue(should_disable_recency_penalty([current_role], is_current_role=False))
+        self.assertTrue(should_disable_recency_penalty([current_role], is_current_role=True, position_before_date="2023-01-01"))
+
+        self.assertEqual(format_seniority_bands_line(None), "")
+        self.assertEqual(format_seniority_bands_line([]), "")
+        self.assertEqual(
+            format_seniority_bands_line(["vice-president", "director"]),
+            "Active seniority filter: vice-president, director",
+        )
+
+        filter_prefix = build_filter_prefix(
+            "engineers with industrial automation experience",
+            [current_role, all_exp],
+            seniority_bands=["vice-president"],
+        )
+        self.assertIn("Active seniority filter: vice-president", filter_prefix)
+
+        bulk_prompt = build_bulk_scoring_human_prompt(
+            '1. "Engineer" (scope: current, type: role)',
+            "<person id='p1'/>",
+            query="engineers with industrial automation experience",
+            seniority_bands=["vice-president"],
+        )
+        self.assertIn("Active seniority filter: vice-president", bulk_prompt)
+        self.assertLess(bulk_prompt.index("Active seniority filter:"), bulk_prompt.index("People to evaluate:"))
+
+        bulk_no_sen = build_bulk_scoring_human_prompt(
+            '1. "Engineer"',
+            "<person id='p1'/>",
+            query="engineers",
+        )
+        self.assertNotIn("Active seniority filter:", bulk_no_sen)
+
+    def test_local_rerank_prompt_includes_active_seniority_filter(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("llm_rerank_candidates_seniority", RERANK_PY)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["llm_rerank_candidates_seniority"] = mod
+        spec.loader.exec_module(mod)  # type: ignore[union-attr]
+
+        item = mod.RerankItem(
+            position=0,
+            payload={
+                "person_id": "p1",
+                "name": "Jordan Bravo",
+                "positions": [{"position_title": "VP of Engineering", "company_name": "Acme", "is_current": True}],
+            },
+        )
+        prompt_with = mod.build_user_prompt(
+            "engineers with industrial automation experience",
+            [{"value": "Engineer", "temporal": "current", "meaning": "role"}],
+            item,
+            profile_format="auto",
+            seniority_bands=["vice-president"],
+        )
+        self.assertIn("Active seniority filter: vice-president", prompt_with)
+
+        prompt_without = mod.build_user_prompt(
+            "engineers",
+            [{"value": "Engineer", "temporal": "current", "meaning": "role"}],
+            item,
+            profile_format="auto",
+        )
+        self.assertNotIn("Active seniority filter:", prompt_without)
 
     def test_prompt_requires_displayable_overall_and_per_trait_reasoning(self) -> None:
         import importlib.util

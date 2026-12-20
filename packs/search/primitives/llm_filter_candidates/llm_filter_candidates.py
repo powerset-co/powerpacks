@@ -38,6 +38,7 @@ from packs.search.core.decisions_rerank import (  # noqa: E402
     normalize_trait_specs,
     parse_filter_decision,
     render_profile_xml,
+    should_prune_profile_to_current,
 )
 from packs.search.core.role_exclusion import filter_candidates_layer0  # noqa: E402
 from openai_client import append_usage_row, make_async_openai_client  # noqa: E402
@@ -263,7 +264,12 @@ def role_filters_from_state(state: dict[str, Any]) -> dict[str, Any]:
     return expand if isinstance(expand, dict) else {}
 
 
-def use_compact_profiles(args: argparse.Namespace, state: dict[str, Any]) -> bool:
+def use_compact_profiles(
+    args: argparse.Namespace,
+    state: dict[str, Any],
+    *,
+    traits: list[dict[str, str]] | None = None,
+) -> bool:
     if args.profile_scope == "current":
         return True
     if args.profile_scope == "all":
@@ -271,7 +277,8 @@ def use_compact_profiles(args: argparse.Namespace, state: dict[str, Any]) -> boo
     if args.current_and_matched_only:
         return True
     role_filters = role_filters_from_state(state)
-    return role_filters.get("is_current_role") is True
+    effective_traits = traits if traits is not None else state_traits_list(state)
+    return should_prune_profile_to_current(role_filters.get("is_current_role"), effective_traits)
 
 
 def state_traits_list(state: dict[str, Any]) -> list[dict[str, str]]:
@@ -657,7 +664,7 @@ async def score_decisions(
             max_positions=10,
             current_and_matched_only=compact_profiles,
         )
-        compact_xml = compact_xml_for_filter(full_xml, max_positions=5)
+        compact_xml = compact_xml_for_filter(full_xml, max_positions=5 if compact_profiles else 10)
         body = build_filter_decision_request(
             model=args.model,
             shared_prefix=shared_prefix,
@@ -761,19 +768,6 @@ def cmd_filter(args: argparse.Namespace) -> None:
     state_path = Path(args.state)
     state = read_json(state_path)
     ids = frontier_ids(state)
-    compact_profiles = use_compact_profiles(args, state)
-    profiles = hydrated_profiles(state, llm_handoff=compact_profiles)
-    missing = [pid for pid in ids if pid not in profiles]
-    if missing and not args.allow_partial_hydration:
-        raise SystemExit(
-            f"hydrate_people must cover the full frontier before LLM filtering: "
-            f"{len(missing)}/{len(ids)} missing. Re-run hydrate_people for all frontier IDs "
-            f"or pass --allow-partial-hydration."
-        )
-
-    filter_ids = [pid for pid in ids if pid in profiles]
-    if args.max_candidates:
-        filter_ids = filter_ids[: args.max_candidates]
     retrieval_query = state.get("query") or ""
     evaluation_query = args.evaluation_query or retrieval_query
     evaluation_traits = parse_evaluation_traits(args.evaluation_traits_json)
@@ -787,6 +781,20 @@ def cmd_filter(args: argparse.Namespace) -> None:
         else []
     )
     effective_trait_specs = evaluation_traits or cli_traits or state_traits_list(state)
+    compact_profiles = use_compact_profiles(args, state, traits=effective_trait_specs)
+    profiles = hydrated_profiles(state, llm_handoff=compact_profiles)
+    missing = [pid for pid in ids if pid not in profiles]
+    if missing and not args.allow_partial_hydration:
+        raise SystemExit(
+            f"hydrate_people must cover the full frontier before LLM filtering: "
+            f"{len(missing)}/{len(ids)} missing. Re-run hydrate_people for all frontier IDs "
+            f"or pass --allow-partial-hydration."
+        )
+
+    filter_ids = [pid for pid in ids if pid in profiles]
+    if args.max_candidates:
+        filter_ids = filter_ids[: args.max_candidates]
+    role_filters = role_filters_from_state(state)
     traits = (format_evaluation_traits(evaluation_traits) if evaluation_traits
               else args.traits or trait_lines(state))
     system_prompt, system_sha256 = load_system_prompt(args.system_file)
@@ -799,6 +807,7 @@ def cmd_filter(args: argparse.Namespace) -> None:
             traits=effective_trait_specs,
             is_current_only=compact_profiles,
             policy_override=system_prompt if args.system_file else "",
+            seniority_bands=role_filters.get("seniority_bands"),
         )
         if filter_mode == "decisions"
         else ""
@@ -821,13 +830,12 @@ def cmd_filter(args: argparse.Namespace) -> None:
         and not is_jd_state(state)
     )
     if layer0_active:
-        role_filters = role_filters_from_state(state)
         filter_ids, layer0_excluded, layer0_target_family = filter_candidates_layer0(
             filter_ids,
             profiles,
             query=evaluation_query,
             role_function=role_filters.get("role_function"),
-            is_current_only=compact_profiles,
+            is_current_only=role_filters.get("is_current_role") is True,
             min_pool_size=50,
         )
 
