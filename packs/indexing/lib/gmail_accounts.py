@@ -124,12 +124,18 @@ def _mailboxes_from_artifacts(source_artifacts: Any, dir_to_mailbox: Mapping[str
 def _load_deep_context_mailboxes(
     store_path: Path,
     dir_to_mailbox: Mapping[str, str],
-) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-    """Read canonical `source_artifacts` mailbox provenance from deep-context-v2.sqlite."""
+) -> tuple[dict[str, set[str]], dict[str, set[str]], set[str], set[str]]:
+    """Read canonical `source_artifacts` mailbox provenance from deep-context-v2.sqlite.
+
+    Also records slugs/emails that have a Gmail candidate lacking per-account `source_artifacts`
+    so callers never claim exclusive aggregate attribution when part of a family is unresolved.
+    """
     slug_to_mailboxes: dict[str, set[str]] = {}
     contact_to_mailboxes: dict[str, set[str]] = {}
+    unresolved_slugs: set[str] = set()
+    unresolved_emails: set[str] = set()
     if not store_path.is_file() or not dir_to_mailbox:
-        return slug_to_mailboxes, contact_to_mailboxes
+        return slug_to_mailboxes, contact_to_mailboxes, unresolved_slugs, unresolved_emails
     try:
         with sqlite3.connect(f"file:{store_path}?mode=ro", uri=True) as conn:
             tables = {
@@ -137,7 +143,7 @@ def _load_deep_context_mailboxes(
                 for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')").fetchall()
             }
             if not {"candidates", "candidate_sources"} <= tables:
-                return slug_to_mailboxes, contact_to_mailboxes
+                return slug_to_mailboxes, contact_to_mailboxes, unresolved_slugs, unresolved_emails
 
             has_families = {"families", "current_parent"} <= tables
             has_identifiers = "candidate_identifiers" in tables
@@ -178,13 +184,7 @@ def _load_deep_context_mailboxes(
                 if not isinstance(imp, dict):
                     imp = {}
 
-                mailboxes = _mailboxes_from_artifacts(imp.get("source_artifacts"), dir_to_mailbox)
-                if not mailboxes:
-                    continue
-
-                for slug in cand_to_slugs.get(cid_str, ()):
-                    slug_to_mailboxes.setdefault(slug, set()).update(mailboxes)
-
+                slugs = cand_to_slugs.get(cid_str, set())
                 emails = set(cand_to_emails.get(cid_str, ()))
                 primary = str(imp.get("primary_email") or "").strip().lower()
                 if primary and "@" in primary:
@@ -193,11 +193,20 @@ def _load_deep_context_mailboxes(
                     norm = extra.strip().lower()
                     if norm and "@" in norm:
                         emails.add(norm)
+
+                mailboxes = _mailboxes_from_artifacts(imp.get("source_artifacts"), dir_to_mailbox)
+                if not mailboxes:
+                    unresolved_slugs.update(slugs)
+                    unresolved_emails.update(emails)
+                    continue
+
+                for slug in slugs:
+                    slug_to_mailboxes.setdefault(slug, set()).update(mailboxes)
                 for email in emails:
                     contact_to_mailboxes.setdefault(email, set()).update(mailboxes)
     except sqlite3.Error:
-        return {}, {}
-    return slug_to_mailboxes, contact_to_mailboxes
+        return {}, {}, set(), set()
+    return slug_to_mailboxes, contact_to_mailboxes, unresolved_slugs, unresolved_emails
 
 
 def _load_per_mailbox_counts(
@@ -230,6 +239,8 @@ class GmailAccountIndex:
     dir_to_mailbox: Mapping[str, str] = field(default_factory=dict)
     slug_to_mailboxes: Mapping[str, set[str]] = field(default_factory=dict)
     contact_email_to_mailboxes: Mapping[str, set[str]] = field(default_factory=dict)
+    unresolved_slugs: frozenset[str] = frozenset()
+    unresolved_emails: frozenset[str] = frozenset()
     # Count splits only; never used to discover mailboxes not proven by source_artifacts.
     contact_email_mailbox_counts: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
 
@@ -247,6 +258,19 @@ class GmailAccountIndex:
                 seen.add(norm)
                 emails.append(norm)
         return emails
+
+    def has_unresolved_provenance(
+        self,
+        *,
+        public_identifier: Any = None,
+        primary_email: Any = None,
+        all_emails: Any = None,
+    ) -> bool:
+        """True if any merged Gmail candidate for this person lacked per-account `source_artifacts`."""
+        slug = str(public_identifier or "").strip().lower()
+        if slug and slug in self.unresolved_slugs:
+            return True
+        return any(email in self.unresolved_emails for email in self._contact_emails(primary_email, all_emails))
 
     def mailboxes_for_person(
         self,
@@ -279,7 +303,11 @@ class GmailAccountIndex:
                 if mb in mb_counts:
                     counts[mb] += mb_counts[mb]
 
-        if len(counts) == 1:
+        if len(counts) == 1 and not self.has_unresolved_provenance(
+            public_identifier=public_identifier,
+            primary_email=primary_email,
+            all_emails=all_emails,
+        ):
             sole_mailbox = next(iter(counts))
             if counts[sole_mailbox] == 0 and fallback_interactions > 0:
                 counts[sole_mailbox] = int(fallback_interactions)
@@ -309,7 +337,7 @@ def load_gmail_contact_accounts(data_root: Path) -> GmailAccountIndex:
     gmail_root = data_root / "network-import" / "discover" / "gmail"
     mailbox_dirs = _collect_mailbox_dirs(gmail_root)
     dir_to_mailbox = {folder_name: mailbox for folder_name, _, mailbox in mailbox_dirs if folder_name}
-    slug_to_mailboxes, contact_to_mailboxes = _load_deep_context_mailboxes(
+    slug_to_mailboxes, contact_to_mailboxes, unresolved_slugs, unresolved_emails = _load_deep_context_mailboxes(
         data_root / _STORE_RELATIVE,
         dir_to_mailbox,
     )
@@ -318,5 +346,7 @@ def load_gmail_contact_accounts(data_root: Path) -> GmailAccountIndex:
         dir_to_mailbox=dir_to_mailbox,
         slug_to_mailboxes=slug_to_mailboxes,
         contact_email_to_mailboxes=contact_to_mailboxes,
+        unresolved_slugs=frozenset(unresolved_slugs),
+        unresolved_emails=frozenset(unresolved_emails),
         contact_email_mailbox_counts=count_splits,
     )

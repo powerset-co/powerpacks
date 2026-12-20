@@ -433,6 +433,31 @@ class SyncCloudTest(unittest.TestCase):
             self.assertEqual(gmail_sources[0]["total_interactions"], 100)
             self.assertNotIn("source_account", gmail_sources[0])
 
+            # Single resolved mailbox + unresolved legacy Gmail candidate in the same family
+            # MUST leave source_account unset rather than claiming all 100 aggregate interactions.
+            cloud.applied.clear()
+            with sqlite3.connect(str(deep_dir / "deep-context-v2.sqlite")) as sconn:
+                sconn.execute("DELETE FROM candidates WHERE candidate_id = 'cand-art2'")
+                sconn.execute("DELETE FROM candidate_sources WHERE candidate_id = 'cand-art2'")
+                sconn.execute(
+                    "INSERT INTO candidates VALUES (?, ?)",
+                    ["cand-legacy", json.dumps({"primary_email": "legacy@example.com"})],
+                )
+                sconn.execute("INSERT INTO candidate_sources VALUES ('cand-legacy', 'gmail_msgvault')")
+            con = duckdb.connect(str(root / sync_cloud.INDEX_RELATIVE))
+            con.execute(
+                "UPDATE local_person_profiles SET primary_email = 'art1@example.com', "
+                "all_emails = ?, interaction_counts = '{\"gmail\": 100}' WHERE person_id = ?",
+                [json.dumps(["art1@example.com", "legacy@example.com"]), P1],
+            )
+            con.close()
+            sync_cloud.sync(root, cloud, log=lambda _: None)
+            person2 = next(p for p in cloud.applied[0]["people"] if p["person_id"] == P1)
+            gmail_sources2 = [s for s in person2["sources"] if s["source_channel"] == "gmail"]
+            self.assertEqual(len(gmail_sources2), 1)
+            self.assertEqual(gmail_sources2[0]["total_interactions"], 100)
+            self.assertNotIn("source_account", gmail_sources2[0])
+
 
 if __name__ == "__main__":
     unittest.main()

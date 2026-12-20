@@ -166,8 +166,17 @@ def read_people(
                 "total_interactions": local.interaction_counts.get(channel, 0),
                 "last_interaction_at": local.last_interaction or None,
             }
-            # Only attribute a single unambiguous mailbox proven by canonical source_artifacts.
-            if channel == "gmail" and len(gmail_mailboxes) == 1:
+            # Only attribute a single unambiguous mailbox when every Gmail candidate of the person
+            # has canonical per-account source_artifacts (no unresolved legacy sibling candidate).
+            gmail_unresolved = bool(
+                gmail_accounts
+                and gmail_accounts.has_unresolved_provenance(
+                    public_identifier=profile.public_identifier,
+                    primary_email=row.get("primary_email"),
+                    all_emails=row.get("all_emails"),
+                )
+            )
+            if channel == "gmail" and len(gmail_mailboxes) == 1 and not gmail_unresolved:
                 entry["source_account"] = gmail_mailboxes[0][0]
             sources.append(entry)
         emails = ([{"primary_email": local.primary_email.lower(), "display_name": profile.full_name,
