@@ -30,12 +30,15 @@ from .decisions_rerank import (
     build_shared_prefix,
     build_trait_predicate_question,
     compact_xml_for_filter,
+    format_seniority_bands_line,
     format_traits_for_decisions,
     normalize_trait_specs,
     parse_filter_decision,
     parse_rerank_decision,
     quantize_trait_score_safe,
     render_profile_xml,
+    should_disable_recency_penalty,
+    should_prune_profile_to_current,
 )
 from .fusion import DEFAULT_VERTICAL_WEIGHTS, blend_prior_scores, fuse_vertical_scores
 from .jd_scoring import (
@@ -192,6 +195,7 @@ __all__ = [
     "fetch_title_matches",
     "filter_candidates_layer0",
     "fold_location",
+    "format_seniority_bands_line",
     "format_traits_for_decisions",
     "fuse_vertical_rows",
     "fuse_vertical_scores",
@@ -225,7 +229,9 @@ __all__ = [
     "run_filter_only_fallback",
     "run_retrieval",
     "run_verticals",
+    "should_disable_recency_penalty",
     "should_exclude_candidate",
+    "should_prune_profile_to_current",
     "sort_company_name_candidates",
     "sort_rerank_items",
     "truncate_company_description",

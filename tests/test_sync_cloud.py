@@ -307,6 +307,7 @@ class SyncCloudTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = build_root(Path(tmp))
             con = duckdb.connect(str(root / sync_cloud.INDEX_RELATIVE))
+            con.execute("ALTER TABLE local_person_profiles ADD COLUMN source_artifacts VARCHAR")
             con.execute("UPDATE local_person_profiles SET primary_email = 'casey@example.com' WHERE person_id = ?", [P1])
             con.close()
             cloud = FakeCloud()
@@ -329,7 +330,17 @@ class SyncCloudTest(unittest.TestCase):
                 writer.writeheader()
                 writer.writerow({"email": "casey@example.com", "total_messages": "7"})
 
-            # Single unambiguous mailbox -> emits source_account and triggers incremental upsert.
+            # CSV-only without canonical pipeline provenance MUST NOT invent source_account.
+            result0 = sync_cloud.sync(root, cloud, log=lambda _: None)
+            self.assertEqual((result0["upsert"], result0["remove"]), (0, 0))
+
+            # Single canonically proven mailbox via source_artifacts -> emits source_account and upserts.
+            con = duckdb.connect(str(root / sync_cloud.INDEX_RELATIVE))
+            con.execute(
+                "UPDATE local_person_profiles SET source_artifacts = ? WHERE person_id = ?",
+                [json.dumps([str(personal_dir / "people.csv")]), P1],
+            )
+            con.close()
             result = sync_cloud.sync(root, cloud, log=lambda _: None)
             self.assertEqual((result["upsert"], result["remove"]), (1, 0))
             person = cloud.applied[0]["people"][0]
@@ -338,9 +349,15 @@ class SyncCloudTest(unittest.TestCase):
             self.assertEqual(by_channel["gmail"].get("source_account"), "owner@personal.example")
             self.assertNotIn("source_account", by_channel["linkedin"])
 
-            # Same contact email appearing in a second mailbox -> does NOT falsely assign combined
-            # total to only one mailbox, AND fingerprint still changes whenever secondary count changes.
+            # Proven across two mailboxes -> omits single source_account (no false attribution of
+            # combined count to one mailbox), AND fingerprint still changes whenever secondary count changes.
             cloud.applied.clear()
+            con = duckdb.connect(str(root / sync_cloud.INDEX_RELATIVE))
+            con.execute(
+                "UPDATE local_person_profiles SET source_artifacts = ? WHERE person_id = ?",
+                [json.dumps([str(personal_dir / "people.csv"), str(work_dir / "people.csv")]), P1],
+            )
+            con.close()
             with (work_dir / "gmail_contacts_aggregated.csv").open("w", newline="", encoding="utf-8") as handle:
                 writer = csv.DictWriter(handle, fieldnames=["email", "total_messages"])
                 writer.writeheader()
@@ -357,6 +374,120 @@ class SyncCloudTest(unittest.TestCase):
                 writer.writerow({"email": "casey@example.com", "total_messages": "9"})
             result3 = sync_cloud.sync(root, cloud, log=lambda _: None)
             self.assertEqual(result3["upsert"], 1)
+
+    def test_sync_does_not_claim_exclusive_source_account_from_sampled_bundle(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = build_root(Path(tmp))
+            con = duckdb.connect(str(root / sync_cloud.INDEX_RELATIVE))
+            con.execute(
+                "UPDATE local_person_profiles SET primary_email = 'sampled@example.com', "
+                "interaction_counts = '{\"gmail\": 101}' WHERE person_id = ?",
+                [P1],
+            )
+            con.close()
+
+            gmail_root = root / ".powerpacks" / "network-import" / "discover" / "gmail"
+            personal_dir = gmail_root / "owner-personal.example"
+            work_dir = gmail_root / "owner-work.example"
+            personal_dir.mkdir(parents=True)
+            work_dir.mkdir(parents=True)
+            (gmail_root / "manifest.json").write_text(json.dumps({
+                "children": [
+                    {"account_email": "owner@personal.example", "artifact_dir": str(personal_dir)},
+                    {"account_email": "owner@work.example", "artifact_dir": str(work_dir)},
+                ]
+            }))
+
+            deep_dir = root / ".powerpacks" / "deep-context"
+            deep_dir.mkdir(parents=True, exist_ok=True)
+            with sqlite3.connect(str(deep_dir / "deep-context-v2.sqlite")) as sconn:
+                sconn.execute("CREATE TABLE candidates (candidate_id TEXT, import_json TEXT)")
+                sconn.execute("CREATE TABLE candidate_sources (candidate_id TEXT, source TEXT)")
+                sconn.execute("CREATE TABLE bundles (candidate_id TEXT, payload_json TEXT)")
+                sconn.execute(
+                    "INSERT INTO candidates VALUES (?, ?)",
+                    ["cand-sampled", json.dumps({"primary_email": "sampled@example.com"})],
+                )
+                sconn.execute("INSERT INTO candidate_sources VALUES ('cand-sampled', 'gmail_msgvault')")
+                sconn.execute(
+                    "INSERT INTO bundles VALUES (?, ?)",
+                    [
+                        "cand-sampled",
+                        json.dumps({
+                            "messages": [{
+                                "channel": "gmail",
+                                "email_headers": {
+                                    "sender": "Sampled <sampled@example.com>",
+                                    "to": ["Owner <owner@personal.example>"],
+                                    "cc": [],
+                                    "bcc": [],
+                                    "account_emails": ["owner@personal.example", "owner@work.example"],
+                                },
+                            }]
+                        }),
+                    ],
+                )
+
+            cloud = FakeCloud()
+            sync_cloud.sync(root, cloud, log=lambda _: None)
+            person = next(p for p in cloud.applied[0]["people"] if p["person_id"] == P1)
+            by_channel = {s["source_channel"]: s for s in person["sources"]}
+            self.assertNotIn("source_account", by_channel["gmail"])
+
+            # Mixed provenance (work artifact in DuckDB + personal bundle evidence in SQLite)
+            # MUST also refuse to claim exclusive work source_account.
+            cloud.applied.clear()
+            con = duckdb.connect(str(root / sync_cloud.INDEX_RELATIVE))
+            con.execute("ALTER TABLE local_person_profiles ADD COLUMN source_artifacts VARCHAR")
+            con.execute(
+                "UPDATE local_person_profiles SET source_artifacts = ? WHERE person_id = ?",
+                [json.dumps([str(work_dir / "people.csv")]), P1],
+            )
+            con.close()
+            sync_cloud.sync(root, cloud, log=lambda _: None)
+            person2 = next(p for p in cloud.applied[0]["people"] if p["person_id"] == P1)
+            by_channel2 = {s["source_channel"]: s for s in person2["sources"]}
+            self.assertNotIn("source_account", by_channel2["gmail"])
+
+            # 3 emails on one person: 2 artifact-only (15+15=30) + 1 bundle-sampled (70) ->
+            # MUST NOT emit a partial 30-message split that drops 70 interactions; falls back to
+            # single aggregate gmail row with full 100 interactions and no false source_account.
+            cloud.applied.clear()
+            with (personal_dir / "gmail_contacts_aggregated.csv").open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, fieldnames=["email", "total_messages"])
+                writer.writeheader()
+                writer.writerow({"email": "art1@example.com", "total_messages": "15"})
+            with (work_dir / "gmail_contacts_aggregated.csv").open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, fieldnames=["email", "total_messages"])
+                writer.writeheader()
+                writer.writerow({"email": "art2@example.com", "total_messages": "15"})
+            with sqlite3.connect(str(deep_dir / "deep-context-v2.sqlite")) as sconn:
+                sconn.execute(
+                    "INSERT INTO candidates VALUES (?, ?)",
+                    ["cand-art1", json.dumps({"primary_email": "art1@example.com", "source_artifacts": [str(personal_dir / "people.csv")]})],
+                )
+                sconn.execute("INSERT INTO candidate_sources VALUES ('cand-art1', 'gmail_msgvault')")
+                sconn.execute(
+                    "INSERT INTO candidates VALUES (?, ?)",
+                    ["cand-art2", json.dumps({"primary_email": "art2@example.com", "source_artifacts": [str(work_dir / "people.csv")]})],
+                )
+                sconn.execute("INSERT INTO candidate_sources VALUES ('cand-art2', 'gmail_msgvault')")
+            con = duckdb.connect(str(root / sync_cloud.INDEX_RELATIVE))
+            con.execute("ALTER TABLE local_person_profiles ADD COLUMN all_emails VARCHAR")
+            con.execute(
+                "UPDATE local_person_profiles SET primary_email = 'art1@example.com', "
+                "all_emails = ?, interaction_counts = '{\"gmail\": 100}' WHERE person_id = ?",
+                [json.dumps(["art1@example.com", "art2@example.com", "sampled@example.com"]), P1],
+            )
+            con.close()
+            sync_cloud.sync(root, cloud, log=lambda _: None)
+            person3 = next(p for p in cloud.applied[0]["people"] if p["person_id"] == P1)
+            gmail_sources = [s for s in person3["sources"] if s["source_channel"] == "gmail"]
+            self.assertEqual(len(gmail_sources), 1)
+            self.assertEqual(gmail_sources[0]["total_interactions"], 100)
+            self.assertNotIn("source_account", gmail_sources[0])
 
 
 if __name__ == "__main__":

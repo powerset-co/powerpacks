@@ -102,7 +102,7 @@ PEOPLE_SCHEMA_COLUMNS = [
 
 CONTACT_CARRY_COLUMNS = [
     "primary_email", "all_emails", "primary_phone", "all_phones",
-    "interaction_counts", "last_interaction", "source_channels",
+    "interaction_counts", "last_interaction", "source_channels", "source_artifacts",
 ]
 
 ENRICHMENT_STATUS_ENRICHED = "enriched"

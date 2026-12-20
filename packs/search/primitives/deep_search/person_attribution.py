@@ -96,6 +96,7 @@ def local_network_attribution(db_path: Path, person_ids: list[str]) -> dict[str,
         gmail_interactions = int(counts.get("gmail") or 0)
         gmail_mailboxes = (
             gmail_index.mailboxes_for_person(
+                public_identifier=slug,
                 primary_email=primary_email,
                 all_emails=all_emails,
                 source_artifacts=source_artifacts,

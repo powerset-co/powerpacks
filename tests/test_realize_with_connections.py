@@ -71,6 +71,49 @@ class IndexDirectoryTests(unittest.TestCase):
                              ("https://media.licdn.com/new.jpg", "Imported headline"))
             conn.close()
 
+    def test_realize_preserves_unioned_source_artifacts_across_merged_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            conn = open_store(store_path(root))
+            li_source = dict.fromkeys(PEOPLE_SCHEMA_COLUMNS, "")
+            li_source.update(
+                linkedin_url="https://www.linkedin.com/in/jordan-bravo",
+                headline="Engineer",
+                source_artifacts=json.dumps(["/tmp/import/linkedin/people.csv"]),
+            )
+            gmail_source = dict.fromkeys(PEOPLE_SCHEMA_COLUMNS, "")
+            gmail_source.update(
+                primary_email="jordan@contact.example",
+                interaction_counts=json.dumps({"gmail": 4}),
+                source_artifacts=json.dumps([
+                    "/tmp/discover/gmail/owner-work.example/people.csv",
+                    "/tmp/discover/gmail/owner-personal.example/people.csv",
+                ]),
+            )
+            queries.upsert_candidates(conn, [
+                ("candidate:linkedin:42", "Jordan Bravo", 0, json.dumps(li_source), "now"),
+                ("candidate:gmail:99", "Jordan Bravo", 0, json.dumps(gmail_source), "now"),
+            ])
+            conn.execute("INSERT INTO candidate_sources VALUES ('candidate:linkedin:42', 'linkedin')")
+            conn.execute("INSERT INTO candidate_sources VALUES ('candidate:gmail:99', 'gmail_msgvault')")
+            conn.execute("INSERT INTO candidate_parent (candidate_id, parent_id, reason, created_at) "
+                         "VALUES ('candidate:linkedin:42', 'li:42', 'singleton', 'now')")
+            conn.execute("INSERT INTO candidate_parent (candidate_id, parent_id, reason, created_at) "
+                         "VALUES ('candidate:gmail:99', 'li:42', 'slam_dunk', 'now')")
+            conn.commit()
+            indexed = realize(root)
+            with indexed.open() as handle:
+                row = next(csv.DictReader(handle))
+            self.assertEqual(
+                json.loads(row["source_artifacts"]),
+                [
+                    "/tmp/discover/gmail/owner-work.example/people.csv",
+                    "/tmp/discover/gmail/owner-personal.example/people.csv",
+                    "/tmp/import/linkedin/people.csv",
+                ],
+            )
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -115,14 +115,25 @@ def read_people(
         profile = PersonProfile.from_db_row(row)
         gmail_by_contact = (
             gmail_accounts.mailboxes_by_contact_email(
+                public_identifier=profile.public_identifier,
                 primary_email=row.get("primary_email"),
                 all_emails=row.get("all_emails"),
             )
             if gmail_accounts and "gmail" in local.channels
             else {}
         )
+        gmail_split_total = sum(
+            sum(cnt for _, cnt in mb_pairs)
+            for mb_pairs in gmail_by_contact.values()
+        )
+        gmail_aggregate_total = local.interaction_counts.get("gmail", 0)
+        can_split_gmail = (
+            len(gmail_by_contact) > 1
+            and gmail_split_total >= gmail_aggregate_total
+        )
         gmail_mailboxes = (
             gmail_accounts.mailboxes_for_person(
+                public_identifier=profile.public_identifier,
                 primary_email=row.get("primary_email"),
                 all_emails=row.get("all_emails"),
                 source_artifacts=row.get("source_artifacts"),
@@ -131,12 +142,23 @@ def read_people(
             if gmail_accounts and "gmail" in local.channels
             else []
         )
+        gmail_exclusive_mailbox = (
+            gmail_accounts.exclusive_mailbox_for_person(
+                public_identifier=profile.public_identifier,
+                primary_email=row.get("primary_email"),
+                all_emails=row.get("all_emails"),
+                source_artifacts=row.get("source_artifacts"),
+                fallback_interactions=local.interaction_counts.get("gmail", 0),
+            )
+            if gmail_accounts and "gmail" in local.channels
+            else None
+        )
         sources = []
         for channel in local.channels:
             identifier = local.source_identifier(channel)
             if not identifier:
                 continue
-            if channel == "gmail" and len(gmail_by_contact) > 1:
+            if channel == "gmail" and can_split_gmail:
                 # Distinct contact emails in separate mailboxes can each carry an exact source_account
                 # and per-email interaction count under UNIQUE (operator, person, channel, identifier).
                 for contact_email, mb_pairs in sorted(gmail_by_contact.items()):
@@ -156,10 +178,10 @@ def read_people(
                 "total_interactions": local.interaction_counts.get(channel, 0),
                 "last_interaction_at": local.last_interaction or None,
             }
-            # Only attribute a single unambiguous mailbox on a single-identifier Gmail row;
-            # never falsely assign combined multi-mailbox counts to only one mailbox.
-            if channel == "gmail" and len(gmail_mailboxes) == 1:
-                entry["source_account"] = gmail_mailboxes[0][0]
+            # Only attribute a single unambiguous mailbox when pipeline provenance exhaustively
+            # proves exclusivity (never from a bounded bundle sample covering only a subset of messages).
+            if channel == "gmail" and gmail_exclusive_mailbox:
+                entry["source_account"] = gmail_exclusive_mailbox
             sources.append(entry)
         emails = ([{"primary_email": local.primary_email.lower(), "display_name": profile.full_name,
                     "total_messages": local.interaction_counts.get("gmail", 0)}]

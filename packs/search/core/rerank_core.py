@@ -19,7 +19,11 @@ from __future__ import annotations
 import math
 from typing import Any, Callable, Mapping, Optional, Sequence, TypeVar
 
-from .decisions_rerank import TRAIT_SCORE_QUANTUM, quantize_trait_score_safe
+from .decisions_rerank import (
+    TRAIT_SCORE_QUANTUM,
+    format_seniority_bands_line,
+    quantize_trait_score_safe,
+)
 
 T = TypeVar("T")
 
@@ -54,8 +58,10 @@ Treat scores as ranking confidence for a broad recruiting search, not a literal 
 === ROLE FUNCTION VS COMPANY ===
 The candidate's actual ROLE FUNCTION must fit the query — working at a relevant company in an unrelated function (e.g., Recruiter, Sales, Marketing, Operations, or non-technical PM for an engineering query) is exposure only (0.00-0.15).
 Distinguish hands-on vs leadership intent:
-- "Working in X" / "X engineer" / "X experience" favors hands-on practitioners (0.90-1.00 direct; 0.60-0.89 strong inference; 0.30-0.45 overseeing only; 0.15-0.30 advising/investing only).
-- "Leading X" / "X leader" / "Head/VP of X" favors people owning outcomes and teams (0.90-1.00; advising only -> 0.35-0.50).
+- When `Active seniority filter` specifies leadership bands (`manager`, `director`, `vice-president`, `c-suite`), ALWAYS evaluate role traits (e.g., "Engineer", "Product designer", "Recruiter", "Financial analyst") at THAT requested leadership level: a VP of Engineering, Director of Design, or Head of Recruiting directly owns that function at the requested seniority (0.90-1.00 direct match — NEVER penalize them for leading instead of doing hands-on IC work).
+- Otherwise (when no leadership seniority is requested):
+  - "Working in X" / "X engineer" / "X experience" favors hands-on practitioners (0.90-1.00 direct; 0.60-0.89 strong inference; 0.30-0.45 overseeing only; 0.15-0.30 advising/investing only).
+  - "Leading X" / "X leader" / "Head/VP of X" favors people owning outcomes and teams (0.90-1.00; advising only -> 0.35-0.50).
 Respect genuine specialty distinctions when there is no crossover evidence (e.g., pure Firmware Engineer without general backend/software evidence for a Backend SWE search; TPM without PM ownership for a PM search).
 
 === METRO-AWARE LOCATION & CREDENTIAL MATCHING ===
@@ -67,17 +73,18 @@ Respect genuine specialty distinctions when there is no crossover evidence (e.g.
 Check each `<work>` entry's `<title>` tag carefully: ONLY treat a position as current if its title explicitly says `(current)` (never call a `(past)` position current, even if it ended recently).
 Each trait specifies `(scope: current)`, `(scope: past)`, or `(scope: all)`:
 - `(scope: current)`: Evaluate ONLY against `(current)` roles. If a candidate has no `(current)` role matching the trait (all matching roles are `(past)` or they pivoted to an unrelated current role), cap the trait score at 0.10-0.35 depending on how recently the role ended.
-- `(scope: past)`: Evaluate ONLY against `(past)` roles; ignore `(current)` roles.
-- `(scope: all)`: Evaluate across the full career history.
+- `(scope: past)`: Evaluate ONLY against `(past)` roles; ignore `(current)` roles. Do NOT apply any recency penalty or `<recency_weight>` cap.
+- `(scope: all)`: Evaluate across the full career history with NO recency bias and NO `<recency_weight>` cap. A direct match from a past position (e.g., past CTO at an industrial robotics company for "Industrial automation experience") receives its full 0.90-1.00 match strength — NEVER cap or dock `(scope: all)` traits for being in a past role.
 
-Hard recency cap: Each `<work>` block includes `<recency_weight>` (0.0-1.0; when recency penalty is disabled by the search, it is 1.00). A trait score CANNOT exceed the highest `<recency_weight>` among positions supporting that trait (`final_trait_score = min(match_strength, recency_weight)`).
-Career depth (multiple roles, progression, 5+ years in domain) and quality (recognized leaders, strong outcomes) differentiate candidates within their band (+0.05 to +0.10 before cap).
+Recency cap applies ONLY to `(scope: current)` traits (where `<recency_weight>` reflects current vs ended roles). For `(scope: all)` and `(scope: past)` traits, ignore `<recency_weight>` completely.
+Career depth (multiple roles, progression, 5+ years in domain) and quality (recognized leaders, strong outcomes) differentiate candidates within their band (+0.05 to +0.10).
 
 === EXPLICIT SENIORITY & YEARS OF EXPERIENCE ===
-- When the query/trait EXPLICITLY specifies a seniority level (junior, mid, senior, staff, principal, manager, director, VP, C-level, founder, partner), treat it as the target hiring band — NOT "or above":
-  - For an explicit IC search like "Senior Software Engineer", do NOT give high scores to CTOs, VPs, Founders, Directors, Engineering Managers, or Advisors just because they have 10+ years of experience (score 0.05-0.30 unless the query explicitly includes that band).
+- When the query, trait, OR `Active seniority filter` EXPLICITLY specifies a seniority level (junior, mid, senior, staff, principal, manager, director, vice-president/VP, c-suite/C-level, founder, partner), treat it as the target hiring band — NOT "or above":
+  - When `Active seniority filter` specifies leadership bands (e.g., `vice-president`, `director`, `manager`, `c-suite`), candidates currently holding that leadership level in the target function are strong direct matches (0.90-1.00), even if the trait label is the base occupation word (e.g., "Engineer").
+  - For an explicit IC search like "Senior Software Engineer" (without leadership bands in `Active seniority filter`), do NOT give high scores to CTOs, VPs, Founders, Directors, Engineering Managers, or Advisors just because they have 10+ years of experience (score 0.05-0.30 unless the query or filter explicitly includes that band).
   - Staff/Principal are distinct from "Senior" unless the query says "Senior+" or explicitly includes them.
-- When the query does NOT specify seniority, accept any relevant seniority level and do NOT penalize or comment on founder/executive status.
+- When neither the query nor `Active seniority filter` specifies seniority, accept any relevant seniority level and do NOT penalize or comment on founder/executive status.
 - For explicit YOE ranges (e.g., "3-5 years"), use `<years_of_experience>` (never `<inferred_age>`) with soft proportional scoring: exact range -> 1.0, within 1 year -> 0.70, within 2-3 years -> 0.40, far outside -> 0.10-0.20, missing dates -> 0.30.
 
 === FINAL SCORE & CONTINUOUS RANKING ===
@@ -86,12 +93,12 @@ Compute `final_score` (0.00-1.00, hundredths precision) weighting core role/func
 - Core role strong + secondary trait partial/missing -> 0.65-0.82
 - Partial/borderline across core traits -> 0.40-0.64
 - Misses core role/function -> 0.00-0.35
-Use the hundredths digit to break ties in priority order: (1) role relevance, (2) recency, (3) seniority fit, (4) location match, (5) career depth & trajectory.
+Use the hundredths digit to break ties in priority order: (1) role relevance, (2) recency (for `(scope: current)` traits only — do NOT apply recency bias to `(scope: all)` or `(scope: past)` traits), (3) seniority fit, (4) location match, (5) career depth & trajectory.
 
 === SELECTIVITY & DISCRIMINATION (AVOID SCORE INFLATION) ===
 Do NOT cluster every plausible candidate into 0.90-1.00. Separate standout, unmistakable fits from merely plausible or partial ones:
-- Reserve 0.90-1.00 strictly for unambiguous, current/recent standout fits who directly match the full search query (right function, right domain/specialty, right seniority, right geography).
-- Score 0.70-0.88 for solid matches with minor gaps (e.g., strong inferred skill rather than explicit work, slightly adjacent title, or ended recent role).
+- Reserve 0.90-1.00 strictly for unambiguous standout fits who directly match the full search query (right function, right domain/specialty, right seniority, right geography, and current where required by `(scope: current)` traits — strong past roles fully qualify for `(scope: all)` and `(scope: past)` traits).
+- Score 0.70-0.88 for solid matches with minor gaps (e.g., strong inferred skill rather than explicit work, slightly adjacent title, or an ended recent role on a `(scope: current)` trait).
 - Score 0.40-0.68 for partial, broad/adjacent-function matches (e.g., HR/Recruiting Ops when the query asks for Partner/Revenue Ops, or heavy executive/manager profile when the query targets hands-on ICs, or missing a core geographic/specialty constraint).
 - Score 0.00-0.35 when the core role, domain, or hard requirement clearly misses.
 - Always evaluate each candidate against BOTH the full Search Query intent AND every listed trait.
@@ -126,10 +133,11 @@ def build_bulk_scoring_human_prompt(
     *,
     query: Optional[str] = None,
     definitions_context: Optional[str] = None,
+    seniority_bands: Optional[Sequence[Any]] = None,
 ) -> str:
     """Build the user message for generative reranking.
 
-    Keeps the shared query/definitions/traits prefix strictly BEFORE the per-person
+    Keeps the shared query/definitions/seniority/traits prefix strictly BEFORE the per-person
     profile XML so OpenAI automatic prefix caching hits across candidates #2..N.
     """
     sections: list[str] = []
@@ -144,6 +152,9 @@ def build_bulk_scoring_human_prompt(
     clean_query = str(query or "").strip()
     if clean_query:
         sections.append(f'Search query: "{clean_query}"')
+    seniority_line = format_seniority_bands_line(seniority_bands)
+    if seniority_line:
+        sections.append(seniority_line)
     sections.append(
         BULK_SCORING_HUMAN_PROMPT.format(
             traits_list=traits_list,

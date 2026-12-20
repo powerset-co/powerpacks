@@ -141,6 +141,8 @@ class Realize(Node):
             emails: list[str] = []
             phones: list[str] = []
             sources: set[str] = set()
+            source_artifacts: list[str] = []
+            seen_artifacts: set[str] = set()
             interaction_counts: dict[str, int] = {}
             last_interaction: str = ""
             for member in ordered:
@@ -150,6 +152,10 @@ class Realize(Node):
                     if identifier.kind == IdentifierKind.PHONE and identifier.display_value not in phones:
                         phones.append(identifier.display_value)
                 sources.update(channels[member.candidate_id])
+                for artifact in member.source_artifacts:
+                    if artifact and artifact not in seen_artifacts:
+                        seen_artifacts.add(artifact)
+                        source_artifacts.append(artifact)
                 for channel, count in member.interaction_counts.items():
                     interaction_counts[channel] = interaction_counts.get(channel, 0) + count
                 last_interaction = max(last_interaction, member.last_interaction)
@@ -160,6 +166,7 @@ class Realize(Node):
             row["all_emails"] = json.dumps(emails, ensure_ascii=False)
             row["all_phones"] = json.dumps(phones, ensure_ascii=False)
             row["source_channels"] = ",".join(sorted(sources))
+            row["source_artifacts"] = json.dumps(source_artifacts, ensure_ascii=False) if source_artifacts else ""
             row["interaction_counts"] = json.dumps(interaction_counts, ensure_ascii=False)
             row["last_interaction"] = last_interaction
 

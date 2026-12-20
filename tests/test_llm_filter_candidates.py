@@ -185,6 +185,51 @@ class LlmFilterProfileHandoffTests(unittest.TestCase):
             self.assertEqual(output["candidate_count"], 1)
             self.assertEqual(output["missing_hydration_count"], 0)
 
+    def test_auto_uses_full_profiles_when_any_trait_is_non_current(self) -> None:
+        for temporal in ("all", "past"):
+            with self.subTest(temporal=temporal), tempfile.TemporaryDirectory() as td:
+                profiles_path = Path(td) / "profiles.jsonl"
+                profiles_path.write_text(json.dumps({
+                    "person_id": "p1",
+                    "name": "Ada",
+                    "positions": [],
+                    "education": [],
+                }) + "\n")
+                state = {
+                    "query": "engineers with industrial automation experience",
+                    "steps": [
+                        {
+                            "id": "expand_search_request",
+                            "output": {
+                                "role_search_filters": {
+                                    "is_current_role": True,
+                                    "seniority_bands": ["vice-president"],
+                                },
+                                "traits": [
+                                    {"value": "Engineer", "temporal": "current", "meaning": "role"},
+                                    {"value": "Industrial automation experience", "temporal": temporal, "meaning": "experience"},
+                                ],
+                            },
+                        },
+                        {
+                            "id": "execute_role_search",
+                            "output": {"candidate_ids": ["p1"]},
+                        },
+                        {
+                            "id": "hydrate_people",
+                            "output": {
+                                "profile_ids": ["p1"],
+                                "profiles_path": str(profiles_path),
+                                "llm_profiles_path": str(Path(td) / "missing-compact-profiles.jsonl"),
+                            },
+                        },
+                    ],
+                }
+                output = self.run_filter_dry_run(state, td)
+                self.assertEqual(output["profile_scope"], "all")
+                self.assertEqual(output["candidate_count"], 1)
+                self.assertEqual(output["missing_hydration_count"], 0)
+
     def test_filter_batches_run_concurrently(self) -> None:
         with tempfile.TemporaryDirectory() as td, _MockServer(latency_sec=0.08) as mock:
             profile_path = Path(td) / "llm_profiles.jsonl"
