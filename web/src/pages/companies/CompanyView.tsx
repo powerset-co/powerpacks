@@ -48,12 +48,13 @@ export function CompanyView({
   const [page, setPage] = useState(0)
   const [query, setQuery] = useState("")
   const [settledQuery, setSettledQuery] = useState("")
-  const [selected, setSelected] = useState<CompanyPerson | null>(null)
+  const [selection, setSelection] = useState<{
+    scope: CompanyScope
+    companyId: string
+    person: CompanyPerson
+  } | null>(null)
+  const selected = selection?.scope === scope && selection.companyId === company.id ? selection.person : null
   const accountsDirectory = useOperatorAccounts()
-
-  useEffect(() => {
-    setSelected(null)
-  }, [company.id, scope])
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -209,7 +210,7 @@ export function CompanyView({
                     <button
                       type="button"
                       className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-medium text-foreground after:absolute after:inset-0 hover:underline"
-                      onClick={() => setSelected(person)}
+                      onClick={() => setSelection({ scope, companyId: company.id, person })}
                     >
                       {person.name}
                     </button>
@@ -265,7 +266,7 @@ export function CompanyView({
         scope={scope}
         selected={selectedTarget}
         operators={selectedAttribution?.operators ?? []}
-        onClose={() => setSelected(null)}
+        onClose={() => setSelection(null)}
       />
     </>
   )

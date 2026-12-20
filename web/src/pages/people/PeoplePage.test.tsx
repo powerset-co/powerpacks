@@ -1128,7 +1128,9 @@ it("renders hydrated work experience, about, and education consistently in the l
 
   const { container } = renderPage("/people")
   await waitFor(() => expect(container.querySelectorAll(".row").length).toBeGreaterThan(0))
-  const jordan = must([...container.querySelectorAll<HTMLElement>(".row")].find((r) => r.textContent.includes("Jordan Bravo")))
+  const jordan = must(
+    [...container.querySelectorAll<HTMLElement>(".row")].find((r) => r.textContent.includes("Jordan Bravo")),
+  )
   fireEvent.click(jordan)
 
   const drawer = must(container.querySelector<HTMLElement>("[data-drawer]"))

@@ -38,13 +38,13 @@ function formatDate(raw?: string | null): string {
   const text = (raw ?? "").trim()
   if (!text) return ""
   const ym = /^(\d{4})-(\d{2})/.exec(text)
-  if (ym && ym[1] && ym[2]) {
+  if (ym?.[1] && ym[2]) {
     const month = Number(ym[2])
     if (month >= 1 && month <= 12) return `${MONTHS[month - 1]} ${ym[1]}`
     return ym[1]
   }
   const y = /^(\d{4})$/.exec(text)
-  if (y && y[1]) return y[1]
+  if (y?.[1]) return y[1]
   return text
 }
 
@@ -133,11 +133,7 @@ export interface HydratedProfileSectionsProps {
 }
 
 /** Consistent Work experience, About, and Education blocks shared across People and Companies drawers. */
-export function HydratedProfileSections({
-  positions,
-  summary,
-  education,
-}: HydratedProfileSectionsProps) {
+export function HydratedProfileSections({ positions, summary, education }: HydratedProfileSectionsProps) {
   const roles = (positions ?? []).filter((pos) => positionTitle(pos) || positionCompany(pos))
   const schools = (education ?? []).filter((edu) => (edu.school_name ?? edu.school ?? "").trim())
   const about = (summary ?? "").trim()
@@ -165,7 +161,12 @@ export function HydratedProfileSections({
                   key={`${title}-${company}-${pos.start_date ?? ""}-${idx}`}
                   className="grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5 border-b border-line py-2.5 first:pt-0 last:border-b-0 last:pb-0"
                 >
-                  <CompanyLogo company={company || title} src={logo || undefined} size={24} className="mt-0.5" />
+                  <CompanyLogo
+                    company={company || title}
+                    src={logo || undefined}
+                    size={24}
+                    className="mt-0.5"
+                  />
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="break-words text-[13px] font-semibold text-foreground">{title}</span>

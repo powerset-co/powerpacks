@@ -6,7 +6,9 @@ import { Pair } from "./Pair"
 function hasStructuredProfile(detail: PersonDetail): boolean {
   const hc = detail.hydrated_context
   if (!hc) return false
-  return Boolean((hc.positions?.length ?? 0) > 0 || (hc.summary ?? "").trim() || (hc.education?.length ?? 0) > 0)
+  return Boolean(
+    (hc.positions?.length ?? 0) > 0 || (hc.summary ?? "").trim() || (hc.education?.length ?? 0) > 0,
+  )
 }
 
 /**
@@ -14,7 +16,13 @@ function hasStructuredProfile(detail: PersonDetail): boolean {
  * Uses the exact same HydratedProfileSections component as Companies and Set People when
  * hydrated_context is present, falling back to plain imported LinkedIn lines otherwise.
  */
-export function ProfileSection({ detail, showLocation = true }: { detail: PersonDetail; showLocation?: boolean }) {
+export function ProfileSection({
+  detail,
+  showLocation = true,
+}: {
+  detail: PersonDetail
+  showLocation?: boolean
+}) {
   if (hasStructuredProfile(detail)) {
     const hc = detail.hydrated_context
     return (
@@ -29,7 +37,10 @@ export function ProfileSection({ detail, showLocation = true }: { detail: Person
   }
 
   const hasFallback = Boolean(
-    detail.summary || detail.experiences.length || detail.education.length || (showLocation && detail.location),
+    detail.summary ||
+    detail.experiences.length ||
+    detail.education.length ||
+    (showLocation && detail.location),
   )
   if (!hasFallback) return null
 

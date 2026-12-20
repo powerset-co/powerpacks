@@ -54,7 +54,7 @@ export function DirectoryPersonDrawer({ scope, selected, operators, onClose }: D
   return (
     <Drawer
       open={open}
-      label={shown?.name || "Person details"}
+      label={shown?.name ?? "Person details"}
       contentKey={swap.shownId}
       leaving={swap.leaving}
       onTransitionEnd={swap.onTransitionEnd}
@@ -93,7 +93,8 @@ function DrawerContent({
   const location = hc?.location ?? data?.location_raw ?? person.location ?? ""
   const summary = hc?.summary ?? data?.summary ?? ""
   const linkedin = hc?.linkedin_url ?? data?.public_profile_url ?? person.linkedin_url ?? ""
-  const avatar = hc?.profile_picture_url ?? data?.profile_picture_url ?? person.profile_picture_url ?? undefined
+  const avatar =
+    hc?.profile_picture_url ?? data?.profile_picture_url ?? person.profile_picture_url ?? undefined
   const positions = hc?.positions ?? []
   const education = hc?.education ?? []
   const hasProfileContent = positions.length > 0 || Boolean(summary.trim()) || education.length > 0
