@@ -79,12 +79,9 @@ export function buildOperatorAttribution(
     const linked = lookupOperatorAccounts(accountsDirectory, op.operator_id, op.operator_name)
     const channels = normalizeChannelList(op.channels)
     const emailsFromAttr = op.gmail_account_details.map((item) => item.email)
-    const emails =
-      emailsFromAttr.length > 0
-        ? dedupeStrings(emailsFromAttr)
-        : channels.includes("gmail")
-          ? dedupeStrings(linked?.gmail ?? [])
-          : []
+    // Only show per-contact Gmail accounts actually attributed to this person; never dump all of
+    // an operator's leaderboard Gmail mailboxes onto an unattributed contact.
+    const emails = dedupeStrings(emailsFromAttr)
     const whatsapp = channels.includes("whatsapp") ? dedupeStrings(linked?.whatsapp ?? []) : []
     const imessage = channels.includes("imessage") ? dedupeStrings(linked?.imessage ?? []) : []
     byId.set(op.operator_id, {
@@ -105,14 +102,7 @@ export function buildOperatorAttribution(
     const fallbackEmails = dedupeStrings(op.gmail_accounts ?? [])
     if (existing) {
       const mergedChannels = normalizeChannelList([...existing.channels, ...fallbackChannels])
-      const emails =
-        existing.emails.length > 0
-          ? existing.emails
-          : fallbackEmails.length > 0
-            ? fallbackEmails
-            : mergedChannels.includes("gmail")
-              ? dedupeStrings(linked?.gmail ?? [])
-              : []
+      const emails = existing.emails.length > 0 ? existing.emails : fallbackEmails
       byId.set(op.operator_id, {
         ...existing,
         channels: mergedChannels,
@@ -131,12 +121,7 @@ export function buildOperatorAttribution(
               : [],
       })
     } else {
-      const emails =
-        fallbackEmails.length > 0
-          ? fallbackEmails
-          : fallbackChannels.includes("gmail")
-            ? dedupeStrings(linked?.gmail ?? [])
-            : []
+      const emails = fallbackEmails
       byId.set(op.operator_id, {
         operator_id: op.operator_id,
         operator_name: op.operator_name,

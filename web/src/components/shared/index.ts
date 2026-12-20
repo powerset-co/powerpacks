@@ -9,6 +9,12 @@ export { DebugMenu } from "./DebugMenu"
 export { DetailsSection } from "./DetailsSection"
 export { ChatGptSignIn } from "./ChatGptSignIn"
 export { Drawer, DrawerClose, DrawerIconTip } from "./Drawer"
+export {
+  DirectoryPersonDrawer,
+  type DirectoryPersonDrawerProps,
+  type DirectoryPersonTarget,
+} from "./DirectoryPersonDrawer"
+export { HydratedProfileSections, type HydratedProfileSectionsProps } from "./HydratedProfileSections"
 export { EmptyState } from "./EmptyState"
 export { ErrorBoundary } from "./ErrorBoundary"
 export { FeedbackFooter } from "./FeedbackFooter"

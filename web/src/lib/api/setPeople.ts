@@ -1,4 +1,4 @@
-// Set-scoped People browsing and profile hydration via the local server's Powerset API proxy.
+// Set-scoped and local directory person browsing & profile hydration via the local server.
 
 import { body, failure } from "@/lib/api/http"
 
@@ -31,11 +31,21 @@ export interface SetPeopleResponse {
 
 export interface SetPersonPosition {
   title?: string | null
+  position_title?: string | null
   company_name?: string | null
   company?: string | null
+  company_id?: string | null
+  company_logo_url?: string | null
+  logo_url?: string | null
+  company_linkedin_url?: string | null
+  company_domain?: string | null
+  company_headcount?: number | null
+  company_stage?: string | null
+  company_funding_total?: number | null
   is_current?: boolean | null
   start_date?: string | null
   end_date?: string | null
+  location?: string | null
   description?: string | null
 }
 
@@ -44,8 +54,22 @@ export interface SetPersonEducation {
   school?: string | null
   degree?: string | null
   field_of_study?: string | null
+  start_year?: number | null
+  end_year?: number | null
   start_date?: string | null
   end_date?: string | null
+}
+
+export interface HydratedPersonContext {
+  person_id?: string | null
+  name?: string | null
+  headline?: string | null
+  location?: string | null
+  summary?: string | null
+  linkedin_url?: string | null
+  profile_picture_url?: string | null
+  positions?: SetPersonPosition[]
+  education?: SetPersonEducation[]
 }
 
 export interface SetPersonDetail {
@@ -57,15 +81,7 @@ export interface SetPersonDetail {
   public_profile_url?: string | null
   public_identifier?: string | null
   profile_picture_url?: string | null
-  hydrated_context?: {
-    name?: string | null
-    headline?: string | null
-    location?: string | null
-    summary?: string | null
-    linkedin_url?: string | null
-    positions?: SetPersonPosition[]
-    education?: SetPersonEducation[]
-  } | null
+  hydrated_context?: HydratedPersonContext | null
 }
 
 export async function fetchSetPeople(
@@ -86,8 +102,22 @@ export async function fetchSetPeople(
   return body<SetPeopleResponse>(response)
 }
 
-export async function fetchSetPersonDetail(personId: string, signal?: AbortSignal): Promise<SetPersonDetail> {
-  const params = new URLSearchParams({ person_id: personId })
+export interface PersonDetailOptions {
+  scope?: string
+  publicIdentifier?: string | null
+}
+
+export async function fetchSetPersonDetail(
+  personId: string,
+  signal?: AbortSignal,
+  options?: PersonDetailOptions,
+): Promise<SetPersonDetail> {
+  const params = new URLSearchParams()
+  if (personId.trim()) params.set("person_id", personId.trim())
+  const scope = options?.scope?.trim()
+  if (scope) params.set("scope", scope)
+  const slug = options?.publicIdentifier?.trim()
+  if (slug) params.set("public_identifier", slug)
   const response = await fetch(`/api/set-people/person?${params.toString()}`, { signal })
   if (!response.ok) throw await failure(response, "Couldn't load this person's profile.")
   return body<SetPersonDetail>(response)

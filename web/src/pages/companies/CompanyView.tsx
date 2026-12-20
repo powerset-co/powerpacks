@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import {
   buildOperatorAttribution,
   CompanyLogo,
+  DirectoryPersonDrawer,
   EmptyState,
   OperatorBadges,
   ProxiedLinkedinAvatar,
@@ -47,6 +48,12 @@ export function CompanyView({
   const [page, setPage] = useState(0)
   const [query, setQuery] = useState("")
   const [settledQuery, setSettledQuery] = useState("")
+  const [selection, setSelection] = useState<{
+    scope: CompanyScope
+    companyId: string
+    person: CompanyPerson
+  } | null>(null)
+  const selected = selection?.scope === scope && selection.companyId === company.id ? selection.person : null
   const accountsDirectory = useOperatorAccounts()
 
   useEffect(() => {
@@ -94,6 +101,29 @@ export function CompanyView({
   const pages = Math.max(1, Math.ceil(shown.people_count / PEOPLE_PAGE_SIZE))
   const start = page * PEOPLE_PAGE_SIZE
   const where = location(shown)
+
+  const selectedAttribution = selected
+    ? buildOperatorAttribution(
+        attributionQuery.data?.attribution[selected.id] ?? null,
+        (selected.network ?? []).map((item) => ({
+          operator_id: item.operator_id,
+          operator_name: item.operator_name,
+          source_channels: [],
+        })),
+        accountsDirectory,
+      )
+    : null
+
+  const selectedTarget = selected
+    ? {
+        person_id: selected.id,
+        name: selected.name,
+        title: selected.position_title,
+        linkedin_url: profile(selected) || null,
+        profile_picture_url: selected.profile_picture_url ?? null,
+        public_identifier: selected.public_identifier,
+      }
+    : null
 
   return (
     <>
@@ -150,6 +180,7 @@ export function CompanyView({
                 { label: "Current/Past" },
               ]}
               grid="grid-cols-[minmax(0,1.2fr)_minmax(0,1.35fr)_minmax(112px,0.75fr)_84px_56px_96px] max-[680px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_96px]"
+              rowClassName="relative hover:bg-secondary"
               items={people}
               getKey={(person) => `${person.id}:${person.position_title}`}
               cells={(person) => {
@@ -165,6 +196,7 @@ export function CompanyView({
                   accountsDirectory,
                 )
                 const pending = attributionQuery.isPending && personIds.length > 0
+                const linkedinUrl = profile(person)
                 return [
                   <span
                     key="name"
@@ -175,8 +207,18 @@ export function CompanyView({
                       src={person.profile_picture_url ?? undefined}
                       size={26}
                     />
-                    <span className="min-w-0 truncate">{person.name}</span>
-                    <LinkedInLink row={{ name: person.name, linkedin_url: profile(person) }} />
+                    <button
+                      type="button"
+                      className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-medium text-foreground after:absolute after:inset-0 hover:underline"
+                      onClick={() => setSelection({ scope, companyId: company.id, person })}
+                    >
+                      {person.name}
+                    </button>
+                    {linkedinUrl ? (
+                      <span className="relative z-10 shrink-0">
+                        <LinkedInLink row={{ name: person.name, linkedin_url: linkedinUrl }} />
+                      </span>
+                    ) : null}
                   </span>,
                   <span key="position" className="line-clamp-2 break-words text-muted-foreground">
                     {person.position_title || "—"}
@@ -219,6 +261,13 @@ export function CompanyView({
           onPage={setPage}
         />
       </section>
+
+      <DirectoryPersonDrawer
+        scope={scope}
+        selected={selectedTarget}
+        operators={selectedAttribution?.operators ?? []}
+        onClose={() => setSelection(null)}
+      />
     </>
   )
 }

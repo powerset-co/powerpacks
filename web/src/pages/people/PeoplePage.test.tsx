@@ -1082,3 +1082,62 @@ it("keeps human edits and leaves out message actions for a LinkedIn-only person"
   expect(messageActions(bar())).toEqual(["Build logbook"])
   expect(messageActions(head)).toEqual(["Refresh signals 1 selected"])
 })
+
+it("renders hydrated work experience, about, and education consistently in the local People drawer", async () => {
+  const hydratedDetail: PersonDetail = {
+    ...DETAIL,
+    hydrated_context: {
+      name: "Jordan Bravo",
+      headline: "VP Engineering at Example Health",
+      summary: "Built distributed systems and robotics orgs.",
+      positions: [
+        {
+          title: "VP Engineering",
+          company_name: "Example Health",
+          company_headcount: 900,
+          company_stage: "SERIES_D",
+          is_current: true,
+          start_date: "2026-03-01",
+        },
+        {
+          title: "CTO",
+          company_name: "Example Robotics",
+          is_current: false,
+          start_date: "2020-12-01",
+          end_date: "2023-06-01",
+        },
+      ],
+      education: [
+        {
+          school_name: "State University",
+          degree: "MS",
+          field_of_study: "Computer Science",
+          start_year: 2001,
+          end_year: 2002,
+        },
+      ],
+    },
+  }
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/person?")) return Promise.resolve(respond(hydratedDetail))
+      return serve(url, init)
+    }),
+  )
+
+  const { container } = renderPage("/people")
+  await waitFor(() => expect(container.querySelectorAll(".row").length).toBeGreaterThan(0))
+  const jordan = must(
+    [...container.querySelectorAll<HTMLElement>(".row")].find((r) => r.textContent.includes("Jordan Bravo")),
+  )
+  fireEvent.click(jordan)
+
+  const drawer = must(container.querySelector<HTMLElement>("[data-drawer]"))
+  expect(await within(drawer).findByText("Work experience")).toBeTruthy()
+  expect(within(drawer).getByText("VP Engineering")).toBeTruthy()
+  expect(within(drawer).getByText("Example Robotics")).toBeTruthy()
+  expect(within(drawer).getByText(/900 people · Series D/)).toBeTruthy()
+  expect(within(drawer).getByText("Built distributed systems and robotics orgs.")).toBeTruthy()
+  expect(within(drawer).getByText("State University")).toBeTruthy()
+})
