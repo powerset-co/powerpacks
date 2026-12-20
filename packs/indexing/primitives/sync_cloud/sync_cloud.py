@@ -115,7 +115,6 @@ def read_people(
         profile = PersonProfile.from_db_row(row)
         gmail_by_contact = (
             gmail_accounts.mailboxes_by_contact_email(
-                public_identifier=profile.public_identifier,
                 primary_email=row.get("primary_email"),
                 all_emails=row.get("all_emails"),
             )
@@ -137,21 +136,10 @@ def read_people(
                 primary_email=row.get("primary_email"),
                 all_emails=row.get("all_emails"),
                 source_artifacts=row.get("source_artifacts"),
-                fallback_interactions=local.interaction_counts.get("gmail", 0),
+                fallback_interactions=gmail_aggregate_total,
             )
             if gmail_accounts and "gmail" in local.channels
             else []
-        )
-        gmail_exclusive_mailbox = (
-            gmail_accounts.exclusive_mailbox_for_person(
-                public_identifier=profile.public_identifier,
-                primary_email=row.get("primary_email"),
-                all_emails=row.get("all_emails"),
-                source_artifacts=row.get("source_artifacts"),
-                fallback_interactions=local.interaction_counts.get("gmail", 0),
-            )
-            if gmail_accounts and "gmail" in local.channels
-            else None
         )
         sources = []
         for channel in local.channels:
@@ -178,10 +166,9 @@ def read_people(
                 "total_interactions": local.interaction_counts.get(channel, 0),
                 "last_interaction_at": local.last_interaction or None,
             }
-            # Only attribute a single unambiguous mailbox when pipeline provenance exhaustively
-            # proves exclusivity (never from a bounded bundle sample covering only a subset of messages).
-            if channel == "gmail" and gmail_exclusive_mailbox:
-                entry["source_account"] = gmail_exclusive_mailbox
+            # Only attribute a single unambiguous mailbox proven by canonical source_artifacts.
+            if channel == "gmail" and len(gmail_mailboxes) == 1:
+                entry["source_account"] = gmail_mailboxes[0][0]
             sources.append(entry)
         emails = ([{"primary_email": local.primary_email.lower(), "display_name": profile.full_name,
                     "total_messages": local.interaction_counts.get("gmail", 0)}]
