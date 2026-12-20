@@ -105,14 +105,15 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
     },
     [clearSelection, openId, closeOpen],
   )
-  const decisions = useDecisions(byId, onWritten, onDeleted)
+  const shownRow = drawer.shownId ? (byId.get(drawer.shownId) ?? openRow.data?.rows[0] ?? null) : null
+  const decisions = useDecisions(byId, onWritten, onDeleted, shownRow)
 
   // A decision leaves the drawer on the person it judged and the list where it was: the row
   // takes its new decision in place (or leaves a filtered tab) and nothing scrolls or advances.
   const { close: closeDrawer } = drawer
-  const { apply: label } = decisions
+  const { keep } = decisions
 
-  // The bar and the s / p keys act on the selection, else on the open person.
+  // The bar and the y / d keys act on the selection, else on the open person.
   const targets = selection.selected.size ? [...selection.selected] : openId ? [openId] : []
   // A delete question is about the people it named: a new selection or open person drops it.
   const targetKey = targets.join("\n")
@@ -127,7 +128,7 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
   const barLabel = selection.selected.size
     ? `${selection.selected.size.toLocaleString()} selected`
     : openId
-      ? (byId.get(openId)?.name ?? null)
+      ? (byId.get(openId)?.name ?? (shownRow?.parent_id === openId ? shownRow.name : null))
       : null
 
   // A new tab, filter or search starts over: nothing selected, no focus, back at the top.
@@ -202,7 +203,7 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
     setTab,
     selection,
     drawer,
-    label,
+    keep,
     askDelete: decisions.askDelete,
     confirmDelete: decisions.confirmDelete,
     armed: decisions.armed,
@@ -210,7 +211,6 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
     targets,
   })
 
-  const shownRow = drawer.shownId ? (byId.get(drawer.shownId) ?? openRow.data?.rows[0] ?? null) : null
   // The search line's right end; it changes with the selection, never with j/k.
   const actions = useMemo(() => {
     // Signals read messages: a selection refreshes its people with messages, and a selection of
@@ -300,15 +300,21 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
             onView={onView}
             onClose={drawer.close}
             onRetry={refresh}
+            onDelete={decisions.askDelete}
           />
           <BulkBar
             label={barLabel}
             selection={selection.selected.size > 0}
-            disabled={decisions.saving || targets.some((id) => byId.get(id)?.in_progress)}
+            disabled={
+              decisions.saving ||
+              targets.some(
+                (id) => (byId.get(id) ?? (shownRow?.parent_id === id ? shownRow : undefined))?.in_progress,
+              )
+            }
             building={logbook.building}
             logbook={barLogbook}
             onLogbook={() => (barLogbook === "view" ? onView(saved) : void logbook.build(messaged))}
-            onAction={(action) => void label(action, targets)}
+            onKeep={() => void keep(targets)}
             question={decisions.question}
             onDelete={() => decisions.askDelete(targets)}
             onConfirmDelete={decisions.confirmDelete}

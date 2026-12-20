@@ -28,7 +28,7 @@ from dataclasses import asdict, astuple, dataclass, fields
 from pathlib import Path
 from typing import Any
 
-from packs.indexing.lib.drop_people import INDEX_RELATIVE, drop_people
+from packs.indexing.lib.drop_people import INDEX_RELATIVE, drop_people_report
 from packs.shared.web.set_people import extract_linkedin_slug, local_person_detail
 from packs.ingestion.primitives.common.jsonio import parse_json_object
 from packs.ingestion.primitives.deep_context_v2.db import queries_review, queries_share
@@ -338,7 +338,12 @@ class SharePeople:
         """Hide each family from the page for good; `load` leaves deleted families out. Search leaves them out
         at once: they go from the local index, and a Powerset team install syncs that to the cloud."""
         queries_share.delete_parents(self.conn, parent_ids, now_iso())
-        if drop_people(self.data_root / INDEX_RELATIVE, queries_share.deleted_slugs(self.conn)):
+        _, cloud_dropped = drop_people_report(
+            self.data_root / INDEX_RELATIVE,
+            queries_share.deleted_slugs(self.conn),
+            person_ids=queries_share.deleted_person_ids(self.conn),
+        )
+        if cloud_dropped:
             threading.Thread(target=sync_to_cloud, args=(self.data_root.parent,), daemon=True).start()
 
     def _derive(self, parents: tuple[str, ...]) -> tuple[SharePerson, ...]:

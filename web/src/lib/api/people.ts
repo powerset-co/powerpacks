@@ -113,13 +113,18 @@ export async function deletePeople(ids: readonly string[]): Promise<number> {
   return (await body<{ deleted: number }>(response)).deleted
 }
 
-/** Writes the human's worth call for each parent; returns their rows as the server now holds them. */
-export async function writeWorth(ids: readonly string[], worth: Worth): Promise<WorthResult[]> {
+export interface WriteWorthResponse {
+  rows: WorthResult[]
+  deleted?: number
+}
+
+/** Writes the human's worth call for each parent; Skip ('no') soft-deletes them and returns `deleted`. */
+export async function writeWorth(ids: readonly string[], worth: Worth): Promise<WriteWorthResponse> {
   const response = await fetch(`${API}worth`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ids, worth }),
   })
   if (!response.ok) throw await failure(response, "Try again.")
-  return (await body<{ rows: WorthResult[] }>(response)).rows
+  return body<WriteWorthResponse>(response)
 }

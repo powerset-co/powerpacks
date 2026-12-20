@@ -13,8 +13,12 @@ export function resetPeopleServer(): void {
   deleted.clear()
 }
 
-/** A worth call the test sent, as the server would store it. */
+/** A worth call the test sent, as the server would store it (Skip soft-deletes like Delete). */
 export function writeWorthOnServer(ids: readonly string[], worth: string): void {
+  if (worth === "no") {
+    deleteOnServer(ids)
+    return
+  }
   for (const id of ids) written.set(id, worth)
 }
 

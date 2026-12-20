@@ -45,6 +45,8 @@ def open_store(path: Path, *, shared: bool = False) -> sqlite3.Connection:
         conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
         conn.commit()
         ensure_store_id(conn)
+        conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('human_skip_soft_delete_v1', '1')")
+        conn.commit()
         return conn
     row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
     version = int(row["value"]) if row is not None else 0
@@ -82,7 +84,45 @@ def open_store(path: Path, *, shared: bool = False) -> sqlite3.Connection:
         conn.close()
         raise StoreError(f"{path} has schema version {version}, this code is {SCHEMA_VERSION}; move the file aside")
     ensure_store_id(conn)
+    data_root = path.parent.parent if path.parent.name == STORE_RELATIVE_PATH.parent.name else path.parent
+    migrate_human_skips_to_deleted(conn, data_root=data_root)
     return conn
+
+
+def migrate_human_skips_to_deleted(conn: sqlite3.Connection, *, data_root: Path | None = None) -> int:
+    """One-time upgrade: families a human previously clicked Skip on become soft-deleted (deleted_parents),
+    leave the People table, and are dropped from the local DuckDB index to match Skip = Delete."""
+    done = conn.execute("SELECT value FROM meta WHERE key = 'human_skip_soft_delete_v1'").fetchone()
+    if done is not None and str(done["value"]) == "1":
+        return 0
+    rows = conn.execute(
+        "SELECT parent_id FROM current_worth "
+        "WHERE worth = 'no' AND decided_by = 'human' "
+        "AND parent_id NOT IN (SELECT parent_id FROM deleted_parents)"
+    ).fetchall()
+    parent_ids = [str(row["parent_id"]) for row in rows if row["parent_id"]]
+    now = now_iso()
+    if parent_ids:
+        with conn:
+            conn.executemany(
+                "INSERT OR IGNORE INTO deleted_parents (parent_id, deleted_at) VALUES (?, ?)",
+                [(pid, now) for pid in parent_ids],
+            )
+            conn.executemany("DELETE FROM families WHERE parent_id = ?", [(pid,) for pid in parent_ids])
+    if data_root is not None:
+        from packs.indexing.lib.drop_people import INDEX_RELATIVE, drop_people_report
+        from packs.ingestion.primitives.deep_context_v2.db import queries_share
+
+        index = data_root / INDEX_RELATIVE
+        if index.exists():
+            drop_people_report(
+                index,
+                queries_share.deleted_slugs(conn),
+                person_ids=queries_share.deleted_person_ids(conn),
+            )
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('human_skip_soft_delete_v1', '1')")
+    return len(parent_ids)
 
 
 def ensure_store_id(conn: sqlite3.Connection) -> str:

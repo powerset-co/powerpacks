@@ -458,6 +458,52 @@ class SyncCloudTest(unittest.TestCase):
             self.assertEqual(gmail_sources2[0]["total_interactions"], 100)
             self.assertNotIn("source_account", gmail_sources2[0])
 
+    def test_sync_excludes_deleted_and_human_skipped_slugs(self):
+        from packs.ingestion.primitives.deep_context_v2.db import queries, queries_dedupe
+        from packs.ingestion.primitives.deep_context_v2.db.store import open_store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = build_root(Path(tmp))
+            store_path = root / ".powerpacks" / STORE_RELATIVE_PATH
+            store_path.unlink()
+            conn = open_store(store_path)
+            now = "2026-12-20T00:00:00Z"
+            queries.upsert_candidates(
+                conn,
+                [
+                    ("candidate:linkedin:1", "Ada L", 0, json.dumps({"linkedin_url": "https://www.linkedin.com/in/ada-l"}), now),
+                    ("candidate:linkedin:2", "Bob K", 0, json.dumps({"linkedin_url": "https://www.linkedin.com/in/bob-k"}), now),
+                ],
+            )
+            queries_dedupe.append_parent_rows(
+                conn,
+                [
+                    ("candidate:linkedin:1", "li:1", "singleton", None, now),
+                    ("candidate:linkedin:2", "li:2", "singleton", None, now),
+                ],
+            )
+            # Ada is soft-deleted via deleted_parents; Bob has a legacy human Skip (even while still in families).
+            conn.execute("INSERT INTO deleted_parents (parent_id, deleted_at) VALUES ('li:1', ?)", (now,))
+            conn.execute(
+                "INSERT INTO worth (candidate_id, worth, decided_by, reason, input_fingerprint, created_at) "
+                "VALUES ('candidate:linkedin:2', 'no', 'human', 'human', NULL, ?)",
+                (now,),
+            )
+            conn.execute(
+                "INSERT INTO families (parent_id, public_identifier, linkedin_url, name, headline, title, company, "
+                "location, profile_picture_url, source_channels, interaction_counts, last_interaction) "
+                "VALUES ('li:2', 'bob-k', 'https://www.linkedin.com/in/bob-k', 'Bob K', '', '', '', '', '', 'linkedin', '{}', '')"
+            )
+            conn.commit()
+            conn.close()
+
+            cloud = FakeCloud()
+            cloud.stored = {P1: "old-hash-1", P2: "old-hash-2"}
+            result = sync_cloud.sync(root, cloud, log=lambda _: None)
+            self.assertEqual((result["people"], result["upsert"], result["remove"]), (0, 0, 2))
+            self.assertEqual(sorted(cloud.applied[0]["removed"]), sorted([P1, P2]))
+            self.assertEqual(cloud.stored, {})
+
 
 if __name__ == "__main__":
     unittest.main()

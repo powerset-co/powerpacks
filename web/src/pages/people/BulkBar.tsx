@@ -1,7 +1,6 @@
 import { ActionBar, ActionBarRule, Kbd } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { LOGBOOK } from "@/lib/people/copy"
-import type { WorthAction } from "@/lib/people/facets"
 
 const BAR_BUTTON = "min-h-[30px]"
 
@@ -17,7 +16,7 @@ interface BulkBarProps {
   building: boolean
   logbook: LogbookAction | null
   onLogbook: () => void
-  onAction: (action: WorthAction) => void
+  onKeep: () => void
   // The delete question while one is armed ("Delete 3 people?"): the bar asks it in place.
   question: string | null
   onDelete: () => void
@@ -26,14 +25,14 @@ interface BulkBarProps {
   onClear: () => void
 }
 
-// Keep / Skip for the selection or the open person, on the shared action bar.
+// Keep / Delete for the selection or the open person, on the shared action bar.
 export function BulkBar({
   label,
   selection,
   disabled,
   building,
   logbook,
-  onAction,
+  onKeep,
   question,
   onDelete,
   onConfirmDelete,
@@ -41,7 +40,7 @@ export function BulkBar({
   onLogbook,
   onClear,
 }: BulkBarProps) {
-  if (question !== null && label !== null) {
+  if (question !== null) {
     return (
       <ActionBar label={question} name="Confirm delete" className="confirming">
         <span key="confirm" className="action-bar-group rise-in">
@@ -64,17 +63,8 @@ export function BulkBar({
   }
   return (
     <ActionBar label={label} name={selection ? "Selection" : "Open person"}>
-      <Button
-        variant="ok"
-        shape="pill"
-        className={BAR_BUTTON}
-        disabled={disabled}
-        onClick={() => onAction("yes")}
-      >
+      <Button variant="ok" shape="pill" className={BAR_BUTTON} disabled={disabled} onClick={onKeep}>
         Keep <Kbd className="ml-0.5">Y</Kbd>
-      </Button>
-      <Button shape="pill" className={BAR_BUTTON} disabled={disabled} onClick={() => onAction("no")}>
-        Skip <Kbd className="ml-0.5">N</Kbd>
       </Button>
       <ActionBarRule />
       {logbook === "view" ? (

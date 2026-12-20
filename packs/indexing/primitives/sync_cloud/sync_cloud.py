@@ -100,17 +100,60 @@ def read_warmth(store: Path) -> dict[str, float]:
     return {slug: round(float(warmth), 3) for slug, warmth in rows}
 
 
+def read_hidden_slugs(store: Path) -> set[str]:
+    """LinkedIn slugs soft-deleted or human-skipped in deep-context-v2.sqlite that no live family still holds."""
+    if not store.exists():
+        return set()
+    from packs.ingestion.schemas.people_schema import extract_public_identifier
+
+    with sqlite3.connect(f"file:{store}?mode=ro", uri=True) as conn:
+        objects = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
+        if "current_profile" not in objects:
+            return set()
+        hidden_selects: list[str] = []
+        if "deleted_parents" in objects:
+            hidden_selects.append("SELECT parent_id FROM deleted_parents")
+        if "current_worth" in objects:
+            hidden_selects.append("SELECT parent_id FROM current_worth WHERE worth = 'no' AND decided_by = 'human'")
+        if not hidden_selects:
+            return set()
+        hidden_sql = " UNION ".join(hidden_selects)
+        hidden = {
+            extract_public_identifier(str(row[0])).lower()
+            for row in conn.execute(
+                f"SELECT profile_key FROM current_profile WHERE profile_key IS NOT NULL "
+                f"AND parent_id IN ({hidden_sql})"
+            )
+            if row[0]
+        }
+        shown: set[str] = set()
+        if "families" in objects:
+            shown = {
+                str(row[0]).lower()
+                for row in conn.execute(
+                    f"SELECT lower(public_identifier) FROM families "
+                    f"WHERE COALESCE(public_identifier, '') != '' AND parent_id NOT IN ({hidden_sql})"
+                )
+                if row[0]
+            }
+    return hidden - shown - {""}
+
+
 def read_people(
     con: Any,
     warmth: dict[str, float],
     gmail_accounts: GmailAccountIndex | None = None,
+    hidden_slugs: set[str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """person_id -> what the cloud keeps about them apart from search documents."""
     rows = con.execute("SELECT * FROM local_person_profiles WHERE coalesce(public_identifier, '') != ''")
     columns = [c[0] for c in rows.description]
+    excluded = {slug.lower() for slug in (hidden_slugs or set()) if slug}
     people = {}
     for values in rows.fetchall():
         row = dict(zip(columns, values))
+        if excluded and str(row.get("public_identifier") or "").strip().lower() in excluded:
+            continue
         local = LocalPerson.from_csv_row({k: _cell(v) for k, v in row.items()} | {"id": str(row["person_id"])})
         profile = PersonProfile.from_db_row(row)
         gmail_by_contact = (
@@ -329,10 +372,12 @@ def sync(root: Path, api: Api, *, dry_run: bool = False, log: Callable[[str], No
     started = time.monotonic()
     con = duckdb.connect(str(root / INDEX_RELATIVE), read_only=True)
     try:
+        store_db = root / ".powerpacks" / STORE_RELATIVE_PATH
         people = read_people(
             con,
-            read_warmth(root / ".powerpacks" / STORE_RELATIVE_PATH),
+            read_warmth(store_db),
             gmail_accounts=load_gmail_contact_accounts(root / ".powerpacks"),
+            hidden_slugs=read_hidden_slugs(store_db),
         )
         hashes = fingerprints(con, people)
         read_seconds = time.monotonic() - started

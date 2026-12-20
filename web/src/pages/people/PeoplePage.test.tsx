@@ -151,10 +151,13 @@ function respond(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
 }
 
-/** A worth response echoing what was posted: each id with the human's call. */
+/** A worth response echoing what was posted: Skip soft-deletes like Delete, Keep returns updated rows. */
 function worthResponse(init?: RequestInit): Response {
   const { ids, worth } = sentWorth(init)
   writeWorthOnServer(ids, worth)
+  if (worth === "no") {
+    return respond({ rows: [], deleted: ids.length })
+  }
   return respond({
     rows: ids.map((parent_id) => ({
       parent_id,
@@ -368,7 +371,8 @@ describe("PeoplePage", () => {
     await selectAll(container)
     const bar = must(container.querySelector<HTMLElement>("[data-action-bar]"))
     expect(within(bar).getByRole<HTMLButtonElement>("button", { name: "Keep Y" }).disabled).toBe(true)
-    expect(within(bar).getByRole<HTMLButtonElement>("button", { name: "Skip N" }).disabled).toBe(true)
+    expect(within(bar).queryByRole("button", { name: /Skip/i })).toBeNull()
+    expect(within(bar).getByRole<HTMLButtonElement>("button", { name: "Delete D" }).disabled).toBe(true)
     fireEvent.keyDown(document, { key: "y" })
     fireEvent.keyDown(document, { key: "n" })
     expect(fetch.mock.calls.some(([url]) => url.endsWith("/worth"))).toBe(false)
@@ -404,6 +408,41 @@ describe("PeoplePage", () => {
     await waitFor(() => expect(screen.getByText("Deleted 3 people from this computer.")).toBeTruthy())
     expect(sent).toEqual([{ ids: ["p2", "p1", "p3"] }])
     expect(container.querySelectorAll(".row")).toHaveLength(0)
+  })
+
+  it("offers Delete instead of Skip on the bar and in the drawer Decision select", async () => {
+    const sent: unknown[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url.endsWith("/delete")) sent.push(JSON.parse(typeof init?.body === "string" ? init.body : "{}"))
+        return serve(url, init)
+      }),
+    )
+    const { container } = renderPage()
+    await waitFor(() => expect(container.querySelectorAll(".row")).toHaveLength(4))
+    const drawer = must(container.querySelector<HTMLElement>("[data-drawer]"))
+    // Open first row: bar has Keep and Delete, no Skip button; pressing N does nothing.
+    const firstRow = must(container.querySelector<HTMLElement>(".row"))
+    const firstId = must(firstRow.getAttribute("data-id"))
+    fireEvent.click(firstRow)
+    expect(drawer.getAttribute("data-open")).toBe("true")
+    const bar = must(container.querySelector<HTMLElement>("[data-action-bar]"))
+    expect(within(bar).queryByRole("button", { name: /Skip/i })).toBeNull()
+    fireEvent.keyDown(document.body, { key: "n" })
+    expect(container.querySelectorAll(".row")).toHaveLength(4)
+
+    // Pick Delete in the drawer Decision select: arms the delete bar and deletes on confirm.
+    await screen.findByRole("combobox", { name: "Edit decision" })
+    open("Edit decision")
+    expect(options()).toEqual(["Keep", "Delete"])
+    fireEvent.click(screen.getByRole("option", { name: "Delete" }))
+    expect(bar.classList.contains("confirming")).toBe(true)
+    fireEvent.click(within(bar).getByRole("button", { name: "Delete ↵" }))
+    await waitFor(() => expect(screen.getByText("Deleted 1 person from this computer.")).toBeTruthy())
+    await waitFor(() => expect(container.querySelectorAll(".row")).toHaveLength(3))
+    expect(drawer.getAttribute("data-open")).toBe("false")
+    expect(sent).toEqual([{ ids: [firstId] }])
   })
 
   it("opens the drawer on a row click and closes it on the next", async () => {
@@ -442,6 +481,11 @@ describe("PeoplePage", () => {
     expect(drawer().getAttribute("data-open")).toBe("true")
     expect(within(drawer()).getAllByText("Keep").length).toBeGreaterThan(0)
     expect(scrollTo).not.toHaveBeenCalled()
+
+    // Even after leaving the Skip tab's loaded list, choosing Delete in the drawer shows the named confirmation bar.
+    pick("Edit decision", "Delete")
+    await waitFor(() => expect(bar().classList.contains("confirming")).toBe(true))
+    expect(within(bar()).getByText(`Delete ${second}?`)).toBeTruthy()
   })
 })
 

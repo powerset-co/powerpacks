@@ -148,14 +148,25 @@ def decide_tags(conn: sqlite3.Connection, people: SharePeople, changes: TagChang
     queries_share.write_tags(conn, tag_rows)
 
 
-def decide_worth(conn: sqlite3.Connection, people: SharePeople, ids: tuple[str, ...], worth: str) -> None:
-    """Record the human's worth for every member, without changing tags or labels."""
+def decide_worth(conn: sqlite3.Connection, people: SharePeople, ids: tuple[str, ...], worth: str) -> tuple[str, ...]:
+    """Record the human's worth for every member; Skip ('no') soft-deletes the family just like Delete.
+
+    Retries on an already-deleted family still invoke `people.delete` so an earlier DuckDB drop failure
+    can recover cleanly, without writing duplicate worth ledger rows.
+    """
     members = _members(conn)
+    deleted = queries_share.deleted_parents(conn)
+    existing = tuple(parent_id for parent_id in ids if members.get(parent_id))
+    fresh = tuple(parent_id for parent_id in existing if parent_id not in deleted)
     now = now_iso()
-    with conn:
-        for parent_id in ids:
-            for candidate_id in members.get(parent_id, ()):
-                queries_review.insert_worth(conn, candidate_id, worth, "human", now)
+    if fresh:
+        with conn:
+            for parent_id in fresh:
+                for candidate_id in members[parent_id]:
+                    queries_review.insert_worth(conn, candidate_id, worth, "human", now)
+    if worth == "no" and existing:
+        people.delete(existing)
+    return fresh
 
 
 def parse_name_request(body: bytes) -> tuple[str, str]:
@@ -286,7 +297,10 @@ class ShareRoutes:
             elif parsed.path == f"{API_PREFIX}name":
                 decide_name(self.conn, parent_id, name)
             elif parsed.path == f"{API_PREFIX}worth":
-                decide_worth(self.conn, self.people, ids, worth)
+                decided = decide_worth(self.conn, self.people, ids, worth)
+                if worth == "no":
+                    self._send_json(handler, {"rows": [], "deleted": len(decided)})
+                    return True
             else:
                 decide_tags(self.conn, self.people, changes)
         except ValueError as exc:
