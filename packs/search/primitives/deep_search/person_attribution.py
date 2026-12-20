@@ -21,18 +21,13 @@ from packs.shared import powerset_api
 
 def _read_local_warmth(db_path: Path) -> dict[str, float]:
     """Read per-family warmth scores from deep-context-v2.sqlite next to the local index."""
+    from packs.indexing.primitives.sync_cloud.sync_cloud import read_warmth
+
     store = db_path.parent.parent / "deep-context" / "deep-context-v2.sqlite"
-    if not store.is_file():
-        return {}
     try:
-        with sqlite3.connect(f"file:{store}?mode=ro", uri=True) as conn:
-            rows = conn.execute(
-                "SELECT lower(public_identifier), warmth FROM families "
-                "WHERE public_identifier != '' AND warmth IS NOT NULL"
-            ).fetchall()
+        return read_warmth(store)
     except sqlite3.Error:
         return {}
-    return {str(slug): round(float(warmth), 3) for slug, warmth in rows if slug}
 
 
 def local_network_attribution(db_path: Path, person_ids: list[str]) -> dict[str, Any]:

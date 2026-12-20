@@ -184,6 +184,69 @@ class AttachCompanyLogosTest(unittest.TestCase):
                 {"school_name", "degree", "field_of_study", "start_year", "end_year"},
             )
 
+    def test_attach_company_metadata_decodes_integer_funding_stage_codes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "local-search.duckdb"
+            with duckdb.connect(str(db_path)) as conn:
+                conn.execute("CREATE TABLE local_companies (id VARCHAR, stage VARCHAR, funding_stage INTEGER)")
+                conn.execute(
+                    "INSERT INTO local_companies VALUES ('c-a', '', 3), ('c-b', NULL, 4), ('c-u', '', 0)"
+                )
+            with duckdb.connect(str(db_path), read_only=True) as ro_conn:
+                rows = [
+                    {"company_id": "c-a", "company_stage": ""},
+                    {"company_id": "c-b", "company_stage": None},
+                    {"company_id": "c-u", "company_stage": None},
+                ]
+                attach_company_metadata(ro_conn, rows)
+            self.assertEqual(rows[0]["company_stage"], "SERIES_A")
+            self.assertEqual(rows[1]["company_stage"], "SERIES_B")
+            self.assertIsNone(rows[2]["company_stage"])
+
+    def test_incremental_company_only_update_refreshes_backfilled_positions_without_clobbering_explicit(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "build_local_duckdb_shim",
+            Path(__file__).resolve().parents[1] / "scripts" / "build-local-duckdb-shim.py",
+        )
+        assert spec and spec.loader
+        shim = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(shim)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            run_dir = Path(tmpdir)
+            records = run_dir / "records"
+            records.mkdir(parents=True, exist_ok=True)
+            pos_path = records / "people.records.parquet"
+            co_path = records / "companies.records.parquet"
+            with duckdb.connect(str(run_dir / "local-search.duckdb")) as con:
+                con.execute(
+                    """
+                    CREATE TABLE _src_pos AS
+                    SELECT 'pos-1' AS id, 'p1' AS person_id, 'c1' AS company_id, 0::BIGINT AS company_headcount
+                    UNION ALL
+                    SELECT 'pos-2' AS id, 'p2' AS person_id, 'c1' AS company_id, 99::BIGINT AS company_headcount
+                    """
+                )
+                con.execute(f"COPY _src_pos TO '{pos_path}' (FORMAT PARQUET)")
+                con.execute("DROP TABLE _src_pos")
+                con.execute("CREATE TABLE local_companies (id VARCHAR, company_name VARCHAR, headcount BIGINT)")
+                con.execute("INSERT INTO local_companies VALUES ('c1', 'Example Co', 10)")
+                con.execute("CREATE TABLE local_people_positions AS SELECT * FROM read_parquet(?)", [str(pos_path)])
+
+                shim.postprocess_cross_tables(con)
+                first = dict(con.execute("SELECT id, company_headcount FROM local_people_positions").fetchall())
+                self.assertEqual(first, {"pos-1": 10, "pos-2": 99})
+
+                # Company-only update changes headcount 10 -> 20 while position parquet is unchanged.
+                con.execute("UPDATE local_companies SET headcount = 20 WHERE id = 'c1'")
+                reloaded = shim.reload_positions_for_companies(con, pos_path, ["c1"], "op-1")
+                self.assertEqual(reloaded, 2)
+                shim.postprocess_cross_tables(con)
+                second = dict(con.execute("SELECT id, company_headcount FROM local_people_positions").fetchall())
+                self.assertEqual(second, {"pos-1": 20, "pos-2": 99})
+
 
 class CompanyLogoContractTest(unittest.TestCase):
     def test_remote_logo_query_columns_are_in_the_companies_contract(self):

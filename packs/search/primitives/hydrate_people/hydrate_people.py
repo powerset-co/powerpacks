@@ -655,6 +655,26 @@ def _is_missing_company_field(value: Any, kind: str) -> bool:
     return not _str_list(value)
 
 
+def _decode_funding_stage(value: Any) -> str | None:
+    """Decode canonical funding-stage labels or integer codes; omit unknown/zero values."""
+    if value in (None, "") or isinstance(value, bool):
+        return None
+    from packs.indexing.primitives.build_processing_pipeline.build_processing_pipeline import _funding_stage_label
+
+    if isinstance(value, (int, float)):
+        label = _funding_stage_label(int(value))
+        return None if not label or label == "VENTURE_UNKNOWN" else label
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.isdigit():
+        label = _funding_stage_label(int(text))
+        return None if not label or label == "VENTURE_UNKNOWN" else label
+    if text.upper() == "VENTURE_UNKNOWN":
+        return None
+    return text
+
+
 def attach_company_metadata(conn: Any, position_rows: list[dict[str, Any]]) -> None:
     """Backfill missing company metadata on positions from local_companies (joined on company_id).
 
@@ -705,8 +725,13 @@ def attach_company_metadata(conn: Any, position_rows: list[dict[str, Any]]) -> N
             if not _is_missing_company_field(row.get(pos_field), kind):
                 continue
             raw_val = company.get(co_col)
-            if pos_field == "company_stage" and _opt_str(raw_val) is None and include_funding_stage:
-                raw_val = company.get("funding_stage")
+            if pos_field == "company_stage":
+                parsed_stage = _decode_funding_stage(raw_val)
+                if parsed_stage is None and include_funding_stage:
+                    parsed_stage = _decode_funding_stage(company.get("funding_stage"))
+                if parsed_stage is not None:
+                    row[pos_field] = parsed_stage
+                continue
             if kind == "str":
                 parsed = _opt_str(raw_val)
                 if parsed is not None:
@@ -724,7 +749,7 @@ def attach_company_metadata(conn: Any, position_rows: list[dict[str, Any]]) -> N
                 if parsed_list:
                     row[pos_field] = parsed_list
         if include_funding_stage and "stage" not in available and _is_missing_company_field(row.get("company_stage"), "str"):
-            parsed_stage = _opt_str(company.get("funding_stage"))
+            parsed_stage = _decode_funding_stage(company.get("funding_stage"))
             if parsed_stage is not None:
                 row["company_stage"] = parsed_stage
 
