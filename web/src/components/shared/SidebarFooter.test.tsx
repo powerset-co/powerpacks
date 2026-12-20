@@ -9,7 +9,9 @@ import { writeStored } from "@/lib/storage"
 import { SidebarFooter } from "./SidebarFooter"
 
 const auth = vi.hoisted(() => ({ fetchAccount: vi.fn(), signIn: vi.fn(), sendAppFeedback: vi.fn() }))
+const accountsApi = vi.hoisted(() => ({ fetchAccounts: vi.fn() }))
 vi.mock("@/lib/api/account", () => ({ ...auth, ACCOUNT_KEY: ["account"] }))
+vi.mock("@/lib/api/accounts", () => accountsApi)
 vi.mock("@/lib/api/feedback", () => ({ signIn: auth.signIn, sendAppFeedback: auth.sendAppFeedback }))
 const desktop = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }))
 vi.mock("@/lib/desktop", () => ({ isDesktop: () => true, invoke: desktop.invoke, listen: desktop.listen }))
@@ -53,6 +55,7 @@ beforeEach(() => {
   desktop.invoke.mockResolvedValue({ current: "3.27.0", latest: "3.27.0", available: false })
   setup.done = false
   install.fetchInstall.mockResolvedValue(FINISHED)
+  accountsApi.fetchAccounts.mockResolvedValue({ accounts: [], jobs: {}, scheduled: null })
 })
 afterEach(() => {
   cleanup()
@@ -350,10 +353,142 @@ it("leaves a refresh to Scheduled tasks: no import notice when it stops", async 
     ...FINISHED,
     status: "failed",
     step: "deep_context",
+    plan: ["sources", "gmail_sync", "gmail_import", "deep_context", "ready"],
     retry_command: "bin/onboard --source gmail --refresh",
   })
   mount()
   await waitFor(() => expect(install.fetchInstall).toHaveBeenCalled())
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(screen.queryByText("Import stopped")).toBeNull()
+  expect(screen.queryByText("Add more sources")).toBeNull()
+})
+
+it("never flashes Add more sources during a refresh at sources.selected (status completed) when steps are wiped", async () => {
+  setup.done = true
+  auth.fetchAccount.mockResolvedValue(SIGNED_IN)
+  install.fetchInstall.mockResolvedValue({
+    ...FINISHED,
+    status: "completed",
+    step: "sources",
+    event: "sources.selected",
+    steps: { sources: { status: "completed" } },
+    plan: ["sources", "linkedin", "ready"],
+    retry_command: "bin/onboard --source linkedin --refresh",
+  })
+  mount()
+  await waitFor(() => expect(install.fetchInstall).toHaveBeenCalled())
+  await waitFor(() => expect(accountsApi.fetchAccounts).toHaveBeenCalled())
+  expect(screen.queryByText("Add more sources")).toBeNull()
+})
+
+it("hides Add more sources when any message source is linked (including not-yet-imported iMessage or WhatsApp), but shows for LinkedIn-only with unconnected iMessage", async () => {
+  setup.done = true
+  dismissImport()
+  auth.fetchAccount.mockResolvedValue(SIGNED_IN)
+
+  // Linked-but-not-imported iMessage (Full Disk Access granted, _import_health(None) -> health "off")
+  accountsApi.fetchAccounts.mockResolvedValue({
+    accounts: [
+      {
+        source: "imessage",
+        name: "iMessage",
+        health: "off",
+        note: "Not imported yet",
+        messages: 42,
+        contacts: 0,
+        latest_message_at: "2026-10-30T00:00:00Z",
+        last_sync_at: null,
+      },
+    ],
+    jobs: {},
+    scheduled: null,
+  })
+  mount()
+  await waitFor(() => expect(accountsApi.fetchAccounts).toHaveBeenCalled())
+  expect(screen.queryByText("Add more sources")).toBeNull()
+
+  // Linked-but-not-imported WhatsApp (wacli.db present, _import_health(None) -> health "off", 0 contacts)
+  cleanup()
+  accountsApi.fetchAccounts.mockResolvedValue({
+    accounts: [
+      {
+        source: "whatsapp",
+        name: "WhatsApp",
+        health: "off",
+        note: "Not imported yet",
+        messages: 0,
+        contacts: 0,
+        latest_message_at: null,
+        last_sync_at: null,
+      },
+    ],
+    jobs: {},
+    scheduled: null,
+  })
+  mount()
+  await waitFor(() => expect(accountsApi.fetchAccounts).toHaveBeenCalled())
+  expect(screen.queryByText("Add more sources")).toBeNull()
+
+  // Linked Gmail
+  cleanup()
+  accountsApi.fetchAccounts.mockResolvedValue({
+    accounts: [
+      {
+        source: "gmail",
+        name: "casey@example.com",
+        health: "ok",
+        note: "Up to date",
+        messages: 500,
+        contacts: 80,
+        latest_message_at: "2026-10-30T00:00:00Z",
+        last_sync_at: "2026-10-30T00:00:00Z",
+      },
+    ],
+    jobs: {},
+    scheduled: null,
+  })
+  mount()
+  await waitFor(() => expect(accountsApi.fetchAccounts).toHaveBeenCalled())
+  expect(screen.queryByText("Add more sources")).toBeNull()
+
+  // LinkedIn-only with unconnected Gmail and unconnected iMessage (no Full Disk Access)
+  cleanup()
+  accountsApi.fetchAccounts.mockResolvedValue({
+    accounts: [
+      {
+        source: "gmail",
+        name: "Gmail",
+        health: "off",
+        note: "Not connected",
+        messages: 0,
+        contacts: 0,
+        latest_message_at: null,
+        last_sync_at: null,
+      },
+      {
+        source: "whatsapp",
+        name: "WhatsApp",
+        health: "off",
+        note: "Not connected",
+        messages: 0,
+        contacts: 0,
+        latest_message_at: null,
+        last_sync_at: null,
+      },
+      {
+        source: "imessage",
+        name: "iMessage",
+        health: "error",
+        note: "Needs Full Disk Access.",
+        messages: 0,
+        contacts: 0,
+        latest_message_at: null,
+        last_sync_at: null,
+      },
+    ],
+    jobs: {},
+    scheduled: null,
+  })
+  mount()
+  expect(await screen.findByText("Add more sources")).toBeTruthy()
 })

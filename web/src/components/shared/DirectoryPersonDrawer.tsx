@@ -1,17 +1,23 @@
 import { useQuery } from "@tanstack/react-query"
-import { useEffect, useMemo } from "react"
+import { ArrowUpRight } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
+import { Link, useInRouterContext } from "react-router-dom"
 
 import { useDrawerSwap } from "@/hooks/useDrawerSwap"
 import { errorText } from "@/lib/api/http"
-import { fetchSetPersonDetail, type SetPersonDetail } from "@/lib/api/setPeople"
+import { fetchSetPersonDetail, hasLocalRelationshipContent, type SetPersonDetail } from "@/lib/api/setPeople"
 import type { OperatorAttributionItem } from "@/lib/operatorAttribution"
+import { cn } from "@/lib/utils"
 import { LinkedInLink } from "@/pages/searches/run/LinkedInLink"
 
 import { Drawer, DrawerClose } from "./Drawer"
 import { HydratedProfileSections } from "./HydratedProfileSections"
+import { LocalRelationshipSections } from "./LocalRelationshipSections"
 import { OperatorSourceList } from "./OperatorAttribution"
 import { ProxiedLinkedinAvatar } from "./ProxiedLinkedinAvatar"
 import { WarmthBar } from "./WarmthBar"
+
+type DrawerTab = "profile" | "relationship"
 
 export interface DirectoryPersonTarget {
   person_id: string
@@ -59,7 +65,15 @@ export function DirectoryPersonDrawer({ scope, selected, operators, onClose }: D
       leaving={swap.leaving}
       onTransitionEnd={swap.onTransitionEnd}
     >
-      {shown ? <DrawerContent scope={scope} person={shown} operators={shownOps} onClose={onClose} /> : null}
+      {shown ? (
+        <DrawerContent
+          key={`${scope}:${shown.person_id}:${shown.public_identifier ?? ""}`}
+          scope={scope}
+          person={shown}
+          operators={shownOps}
+          onClose={onClose}
+        />
+      ) : null}
     </Drawer>
   )
 }
@@ -87,7 +101,10 @@ function DrawerContent({
   })
 
   const data: SetPersonDetail | undefined = detail.data
+  const inRouter = useInRouterContext()
+  const [tab, setTab] = useState<DrawerTab>("profile")
   const hc = data?.hydrated_context ?? null
+  const localContext = scope === "local" ? (data?.local_context ?? null) : null
   const name = hc?.name ?? data?.full_name ?? person.name
   const headline = hc?.headline ?? data?.headline ?? person.title ?? ""
   const location = hc?.location ?? data?.location_raw ?? person.location ?? ""
@@ -98,6 +115,12 @@ function DrawerContent({
   const positions = hc?.positions ?? []
   const education = hc?.education ?? []
   const hasProfileContent = positions.length > 0 || Boolean(summary.trim()) || education.length > 0
+  const hasLocalContent = hasLocalRelationshipContent(localContext)
+  const timelineCount = localContext?.events?.length ?? 0
+  const activeTab: DrawerTab = hasLocalContent ? tab : "profile"
+  const localPeopleHref = localContext?.parent_id
+    ? `/people?person=${encodeURIComponent(localContext.parent_id)}`
+    : ""
 
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-5 overflow-hidden">
@@ -115,46 +138,128 @@ function DrawerContent({
             {location ? (
               <p className="m-0 mt-0.5 break-words text-xs text-muted-foreground">{location}</p>
             ) : null}
+            {localPeopleHref ? (
+              <div className="mt-1.5">
+                {inRouter ? (
+                  <Link
+                    to={localPeopleHref}
+                    onClick={onClose}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-primary no-underline hover:underline"
+                  >
+                    <span>Open full People dossier</span>
+                    <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                  </Link>
+                ) : (
+                  <a
+                    href={localPeopleHref}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-primary no-underline hover:underline"
+                  >
+                    <span>Open full People dossier</span>
+                    <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+            ) : null}
           </div>
         </div>
         <DrawerClose onClose={onClose} />
       </div>
 
-      {operators.length > 0 ? (
-        <section className="flex flex-col gap-2">
-          <h3 className="m-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Connected via
-          </h3>
-          <div className="flex flex-col gap-2">
-            {operators.map((op) => (
-              <div
-                key={op.operator_id}
-                className="flex flex-col gap-2 rounded-md border border-line bg-surface-1 p-3"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-xs font-semibold text-foreground">{op.operator_name}</span>
-                  {op.warmth !== null ? (
-                    <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums text-foreground">
-                      <WarmthBar value={op.warmth} />
-                      <span>{op.warmth.toFixed(1)}</span>
-                    </span>
-                  ) : null}
-                </div>
-                <OperatorSourceList operator={op} />
-              </div>
-            ))}
-          </div>
-        </section>
+      {hasLocalContent ? (
+        <div
+          role="tablist"
+          aria-label="Person drawer views"
+          className="grid grid-cols-2 gap-1 rounded-md border border-line bg-surface-1 p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="drawer-tab-profile"
+            aria-selected={activeTab === "profile"}
+            aria-controls="drawer-panel-profile"
+            onClick={() => setTab("profile")}
+            className={cn(
+              "cursor-pointer whitespace-nowrap rounded-[var(--radius-s)] border px-3 py-1.5 text-center text-xs transition-colors duration-fast",
+              activeTab === "profile"
+                ? "border-line bg-surface-2 font-medium text-foreground"
+                : "border-transparent bg-transparent text-muted-foreground hover:bg-surface-2/60 hover:text-foreground",
+            )}
+          >
+            Profile
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="drawer-tab-relationship"
+            aria-selected={activeTab === "relationship"}
+            aria-controls="drawer-panel-relationship"
+            onClick={() => setTab("relationship")}
+            className={cn(
+              "inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius-s)] border px-3 py-1.5 text-xs transition-colors duration-fast",
+              activeTab === "relationship"
+                ? "border-line bg-surface-2 font-medium text-foreground"
+                : "border-transparent bg-transparent text-muted-foreground hover:bg-surface-2/60 hover:text-foreground",
+            )}
+          >
+            <span>Relationship &amp; timeline</span>
+            {timelineCount > 0 ? (
+              <span className="rounded-full bg-background/80 px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums text-muted-foreground">
+                {timelineCount}
+              </span>
+            ) : null}
+          </button>
+        </div>
       ) : null}
 
       {detail.isPending ? (
         <p className="m-0 text-[13px] text-muted-foreground">Loading full profile…</p>
       ) : detail.error ? (
         <p className="m-0 text-[13px] text-bad">{errorText(detail.error)}</p>
-      ) : hasProfileContent ? (
-        <HydratedProfileSections positions={positions} summary={summary} education={education} />
+      ) : activeTab === "relationship" && localContext ? (
+        <div role="tabpanel" id="drawer-panel-relationship" aria-labelledby="drawer-tab-relationship">
+          <LocalRelationshipSections key={localContext.parent_id} context={localContext} />
+        </div>
       ) : (
-        <p className="m-0 text-[13px] text-muted-foreground">No hydrated work history available yet.</p>
+        <div
+          role={hasLocalContent ? "tabpanel" : undefined}
+          id={hasLocalContent ? "drawer-panel-profile" : undefined}
+          aria-labelledby={hasLocalContent ? "drawer-tab-profile" : undefined}
+          className="flex min-w-0 flex-col gap-5"
+        >
+          {operators.length > 0 ? (
+            <section className="flex flex-col gap-2">
+              <h3 className="m-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Connected via
+              </h3>
+              <div className="flex flex-col gap-2">
+                {operators.map((op) => (
+                  <div
+                    key={op.operator_id}
+                    className="flex flex-col gap-2 rounded-md border border-line bg-surface-1 p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-semibold text-foreground">
+                        {op.operator_name}
+                      </span>
+                      {op.warmth !== null ? (
+                        <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums text-foreground">
+                          <WarmthBar value={op.warmth} />
+                          <span>{op.warmth.toFixed(1)}</span>
+                        </span>
+                      ) : null}
+                    </div>
+                    <OperatorSourceList operator={op} />
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
+          {hasProfileContent ? (
+            <HydratedProfileSections positions={positions} summary={summary} education={education} />
+          ) : (
+            <p className="m-0 text-[13px] text-muted-foreground">No hydrated work history available yet.</p>
+          )}
+        </div>
       )}
     </div>
   )
