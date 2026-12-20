@@ -72,6 +72,48 @@ export interface HydratedPersonContext {
   education?: SetPersonEducation[]
 }
 
+export interface LocalRelationshipEvent {
+  date: string
+  summary: string
+}
+
+export interface LocalRelationshipContext {
+  parent_id: string
+  linkedin_only?: boolean
+  relationship_kind?: string
+  relationship_kind_source?: string
+  relationship_to_owner?: string
+  warmth?: number | null
+  tags?: string[]
+  note?: string
+  events?: LocalRelationshipEvent[]
+  shared_context?: string[]
+  topics?: string[]
+  employers?: string[]
+  school?: string
+  location?: string
+  aliases?: string[]
+  emails?: string[]
+  phones?: string[]
+}
+
+export function hasLocalRelationshipContent(context?: LocalRelationshipContext | null): boolean {
+  if (!context) return false
+  const kind = (context.relationship_kind ?? "").trim()
+  return Boolean(
+    (context.relationship_to_owner ?? "").trim() ||
+    (kind && kind !== "unknown") ||
+    typeof context.warmth === "number" ||
+    (context.events?.length ?? 0) > 0 ||
+    (context.shared_context?.length ?? 0) > 0 ||
+    (context.topics?.length ?? 0) > 0 ||
+    (context.tags?.length ?? 0) > 0 ||
+    (context.note ?? "").trim() ||
+    (context.emails?.length ?? 0) > 0 ||
+    (context.phones?.length ?? 0) > 0,
+  )
+}
+
 export interface SetPersonDetail {
   id: string
   full_name?: string | null
@@ -82,6 +124,7 @@ export interface SetPersonDetail {
   public_identifier?: string | null
   profile_picture_url?: string | null
   hydrated_context?: HydratedPersonContext | null
+  local_context?: LocalRelationshipContext | null
 }
 
 export async function fetchSetPeople(

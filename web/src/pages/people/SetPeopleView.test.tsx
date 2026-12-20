@@ -167,4 +167,79 @@ it("searches all people in a set and opens a profile drawer with current and pas
   expect(screen.getByText("UIUC")).toBeTruthy()
   expect(screen.getByText("Current")).toBeTruthy()
   expect(screen.getByText("Past")).toBeTruthy()
+  // Stranger not in local network does not show local-only relationship or dossier link.
+  expect(screen.queryByText("Your relationship")).toBeNull()
+  expect(screen.queryByRole("link", { name: /Open full People dossier/ })).toBeNull()
+})
+
+it("keeps SetPeopleView cloud-only even if a payload includes local_context", async () => {
+  const fetchMock = vi.fn((url: string) => {
+    if (url === "/api/team/leaderboard") {
+      return Promise.resolve(json({ sources: [], entries: [], summary: {}, generated_at: "" }))
+    }
+    if (url === "/api/companies/attribution") {
+      return Promise.resolve(json({ attribution: {} }))
+    }
+    if (url.startsWith("/api/set-people/person")) {
+      return Promise.resolve(
+        json({
+          id: "p-local-known",
+          full_name: "Casey Example",
+          headline: "VP Engineering at Example Robotics",
+          hydrated_context: {
+            name: "Casey Example",
+            positions: [{ title: "VP Engineering", company_name: "Example Robotics", is_current: true }],
+            education: [],
+          },
+          local_context: {
+            parent_id: "li:99",
+            relationship_kind: "close_friend",
+            relationship_to_owner: "College roommate and startup advisor.",
+            warmth: 3.6,
+            tags: ["investor"],
+            note: "Intro via robotics meetup",
+            events: [{ date: "2026-10-05", summary: "Dinner in San Francisco discussing seed round." }],
+            shared_context: ["State University: computer science classmates"],
+            topics: ["seed investing", "robotics"],
+            emails: ["casey@example.com"],
+            phones: [],
+          },
+        }),
+      )
+    }
+    return Promise.resolve(
+      json({
+        totalCount: 1,
+        resultsReturned: 1,
+        hasMore: false,
+        leads: [
+          {
+            person_id: "p-local-known",
+            name: "Casey Example",
+            title: "VP Engineering at Example Robotics",
+            company: "Example Robotics",
+            location: "San Francisco, CA",
+            linkedin_url: "https://www.linkedin.com/in/casey-example/",
+            profile_picture_url: null,
+            interaction_level: null,
+            operators: [],
+          },
+        ],
+      }),
+    )
+  })
+  vi.stubGlobal("fetch", fetchMock)
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <SetPeopleView setId="set-powerset" scopePicker={null} />
+    </QueryClientProvider>,
+  )
+
+  fireEvent.click(await screen.findByRole("button", { name: "Casey Example" }))
+  expect(await screen.findByText("Example Robotics")).toBeTruthy()
+  expect(screen.queryByRole("tab", { name: /Relationship & timeline/ })).toBeNull()
+  expect(screen.queryByText("Your relationship")).toBeNull()
+  expect(screen.queryByText("College roommate and startup advisor.")).toBeNull()
+  expect(screen.queryByRole("link", { name: /Open full People dossier/ })).toBeNull()
 })

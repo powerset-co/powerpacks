@@ -15,6 +15,7 @@ export {
   type DirectoryPersonTarget,
 } from "./DirectoryPersonDrawer"
 export { HydratedProfileSections, type HydratedProfileSectionsProps } from "./HydratedProfileSections"
+export { LocalRelationshipSections } from "./LocalRelationshipSections"
 export { EmptyState } from "./EmptyState"
 export { ErrorBoundary } from "./ErrorBoundary"
 export { FeedbackFooter } from "./FeedbackFooter"

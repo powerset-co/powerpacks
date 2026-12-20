@@ -3,6 +3,7 @@ import { useCallback, useRef, useState, type ReactNode, type SVGProps } from "re
 import { useNavigate } from "react-router-dom"
 
 import { ACCOUNT_KEY, fetchAccount } from "@/lib/api/account"
+import { fetchAccounts } from "@/lib/api/accounts"
 import { fetchInstall, installAction } from "@/lib/api/install"
 import { useSetupDone } from "@/hooks/useSetupDone"
 import { isDesktop } from "@/lib/desktop"
@@ -12,7 +13,8 @@ import { connectRelay } from "@/lib/api/relay"
 import { isRecord } from "@/lib/utils"
 import { errorText } from "@/lib/api/http"
 import { useFeatures } from "@/lib/features"
-import { linkedinSetup } from "@/pages/onboarding/run"
+import { importsMessages, linkedinSetup } from "@/pages/onboarding/run"
+import type { AccountsPayload } from "@/types/accounts"
 import type { InstallStatus } from "@/types/install"
 import {
   dismissedVersion,
@@ -189,9 +191,25 @@ function ImportPane({ rail, data, dismiss }: { rail: boolean; data: InstallStatu
 // Remembered on this machine once dismissed; a message import ends it for good.
 const SOURCES_PROMPT_KEY = "sources-prompt-dismissed"
 const MESSAGE_IMPORTS = ["gmail_import", "imessage_import", "whatsapp_import"]
+const MESSAGE_SOURCES = new Set(["gmail", "imessage", "whatsapp"])
+
+function hasMessageSource(accounts: AccountsPayload | undefined): boolean {
+  return (
+    accounts?.accounts.some(
+      (entry) =>
+        MESSAGE_SOURCES.has(entry.source) &&
+        (entry.last_sync_at !== null ||
+          entry.contacts > 0 ||
+          entry.messages > 0 ||
+          (entry.source === "imessage"
+            ? entry.health !== "error"
+            : entry.health !== "off" || entry.note === "Not imported yet")),
+    ) ?? false
+  )
+}
 
 /** Add sources: once setup is done with LinkedIn alone, a prompt for Gmail, Messages and WhatsApp,
- *  opening Accounts. Dismissable; gone once a message import has run. */
+ *  opening Accounts. Dismissable; gone once a message import has run or a message source is linked. */
 function SourcesPane({ rail }: { rail: boolean }) {
   const navigate = useNavigate()
   const done = useSetupDone()
@@ -201,11 +219,33 @@ function SourcesPane({ rail }: { rail: boolean }) {
     enabled: isDesktop() && done,
     retry: false,
   })
+  const accounts = useQuery({
+    queryKey: ["accounts", "sidebar"],
+    queryFn: ({ signal }) => fetchAccounts(signal),
+    enabled: isDesktop() && done,
+    retry: false,
+  })
   const [dismissed, setDismissed] = useState(
     () => readStored("local", SOURCES_PROMPT_KEY, (raw) => (raw === true ? true : null)) ?? false,
   )
-  const imported = MESSAGE_IMPORTS.some((step) => install.data?.steps[step]?.status === "completed")
-  if (!done || dismissed || install.data === undefined || imported) return null
+  const data = install.data
+  // A refresh wipes per-step statuses at sources.selected (whose state is "completed") before
+  // re-importing, so suppress refresh runs explicitly and also check the plan and live accounts.
+  const imported =
+    data !== undefined &&
+    (refreshRun(data) ||
+      data.status === "running" ||
+      importsMessages(data) ||
+      MESSAGE_IMPORTS.some((step) => data.steps[step]?.status === "completed"))
+  if (
+    !done ||
+    dismissed ||
+    data === undefined ||
+    accounts.isPending ||
+    imported ||
+    hasMessageSource(accounts.data)
+  )
+    return null
   const open = () => void navigate("/accounts")
   const dismiss = () => {
     writeStored("local", SOURCES_PROMPT_KEY, true)
@@ -240,7 +280,7 @@ function SourcesPane({ rail }: { rail: boolean }) {
           type="button"
           aria-label="Dismiss this prompt"
           onClick={dismiss}
-          className="-mt-1 -mr-1 grid size-6 cursor-pointer place-items-center rounded-[var(--radius-s)] border-0 bg-transparent p-0 text-[15px] leading-none text-faint transition-colors duration-fast ease-out hover:bg-secondary hover:text-foreground"
+          className="-mt-1 -mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-[var(--radius-s)] border-0 bg-transparent p-0 text-[15px] leading-none text-faint transition-colors duration-fast ease-out hover:bg-secondary hover:text-foreground"
         >
           {CLOSE_MARK}
         </button>
