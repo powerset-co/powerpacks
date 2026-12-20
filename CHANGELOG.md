@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.83.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.82.0...powerpacks-v3.83.0) (2026-12-20)
+
+
+### Features
+
+* **search-core,gmail:** unify seniority/recency scoring and canonical Gmail attribution ([#1351](https://github.com/powerset-co/powerpacks/issues/1351)) ([0e7b12f](https://github.com/powerset-co/powerpacks/commit/0e7b12f80edba1d07de9e2af3dc9626ffce265cc))
+
 ## [3.82.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.81.0...powerpacks-v3.82.0) (2026-12-20)
 
 
