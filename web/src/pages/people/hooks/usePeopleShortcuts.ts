@@ -1,7 +1,6 @@
 import type { RefObject } from "react"
 
 import type { useSelection } from "@/hooks/useSelection"
-import type { WorthAction } from "@/lib/people/facets"
 import { TABS, type Tab } from "@/lib/people/view"
 import type { Person } from "@/types/people"
 
@@ -21,7 +20,7 @@ interface ShortcutTargets {
   setTab: (tab: Tab) => void
   selection: ReturnType<typeof useSelection>
   drawer: ReturnType<typeof useDrawer>
-  label: (action: WorthAction, targets: readonly string[]) => Promise<boolean>
+  keep: (targets: readonly string[]) => Promise<boolean>
   // The delete question and its answer (useDecisions).
   askDelete: (targets: readonly string[]) => void
   confirmDelete: () => void
@@ -42,7 +41,7 @@ export function usePeopleShortcuts({
   setTab,
   selection,
   drawer,
-  label,
+  keep,
   askDelete,
   confirmDelete,
   armed,
@@ -50,9 +49,6 @@ export function usePeopleShortcuts({
   targets,
 }: ShortcutTargets) {
   const focused = matching[focus]
-  const act = (action: WorthAction) => {
-    if (targets.length) void label(action, targets)
-  }
 
   useKeyboard(active, {
     focusSearch: () => {
@@ -72,8 +68,9 @@ export function usePeopleShortcuts({
       return true
     },
     selectAll: selection.toggleAll,
-    worthYes: () => act("yes"),
-    worthNo: () => act("no"),
+    worthYes: () => {
+      if (targets.length) void keep(targets)
+    },
     askDelete: () => {
       if (targets.length) askDelete(targets)
     },

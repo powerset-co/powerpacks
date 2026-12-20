@@ -52,8 +52,17 @@ describe("requests", () => {
       Promise.resolve(new Response(JSON.stringify({ rows }))),
     )
     vi.stubGlobal("fetch", fetchMock)
-    expect(await writeWorth(["p1"], "yes")).toEqual(rows)
+    expect(await writeWorth(["p1"], "yes")).toEqual({ rows })
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/people/worth")
     expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ ids: ["p1"], worth: "yes" }))
+  })
+
+  it("returns soft-delete count when skipping a person", async () => {
+    const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
+      Promise.resolve(new Response(JSON.stringify({ rows: [], deleted: 2 }))),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+    expect(await writeWorth(["p1", "p2"], "no")).toEqual({ rows: [], deleted: 2 })
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ ids: ["p1", "p2"], worth: "no" }))
   })
 })

@@ -5,16 +5,10 @@ import type { ToastMessage } from "@/components/shared"
 import { errorText } from "@/lib/api/http"
 import { deletePeople, writeWorth } from "@/lib/api/people"
 import { plural } from "@/lib/copy"
-import type { WorthAction } from "@/lib/people/facets"
 import { EMPTY } from "@/lib/sets"
 import type { Person, WorthResult } from "@/types/people"
 
 import { patchPeople, refetchPeople } from "./usePeopleList"
-
-const DONE: Record<WorthAction, (count: number) => string> = {
-  yes: (count) => `Kept ${plural(count, "person")}.`,
-  no: (count) => `Skipped ${plural(count, "person")}.`,
-}
 
 /** The rows a worth write answered, patched in place on every loaded slice. */
 export function patchWorth(client: QueryClient, results: readonly WorthResult[]): void {
@@ -33,15 +27,15 @@ export function patchWorth(client: QueryClient, results: readonly WorthResult[])
 }
 
 /**
- * The human's worth call for a set of people in one write, and the delete behind a confirm. Rows are marked pending while it
+ * The human's Keep call for a set of people in one write, and the delete behind a confirm. Rows are marked pending while it
  * runs, patched from the server's answer, then the list is read again (a filtered tab, the order
- * and the counts follow the write). There is no undo: a call cannot go back to the machine's, so
- * the other button is the correction. `byId` holds the loaded rows; a selection can name more.
+ * and the counts follow the write). `byId` holds the loaded rows; a selection can name more.
  */
 export function useDecisions(
   byId: ReadonlyMap<string, Person>,
   onWritten: (ids: readonly string[]) => void,
   onDeleted: (ids: readonly string[]) => void,
+  shownRow?: Person | null,
 ) {
   const queryClient = useQueryClient()
   const [pending, setPending] = useState<ReadonlySet<string>>(EMPTY)
@@ -50,19 +44,24 @@ export function useDecisions(
   // The people a Delete press named; the bar asks, Enter deletes them, Escape forgets them.
   const [armed, setArmed] = useState<readonly string[]>([])
 
-  /** Writes the call for `ids`; true when the server took it, false when skipped or failed. */
-  const apply = useCallback(
-    async (action: WorthAction, ids: readonly string[]): Promise<boolean> => {
+  const lookup = useCallback(
+    (id: string): Person | undefined => byId.get(id) ?? (shownRow?.parent_id === id ? shownRow : undefined),
+    [byId, shownRow],
+  )
+
+  /** Marks `ids` as kept; true when the server took it, false when skipped or failed. */
+  const keep = useCallback(
+    async (ids: readonly string[]): Promise<boolean> => {
       const targets = [...ids]
-      if (saving.current || !targets.length || targets.some((id) => byId.get(id)?.in_progress)) return false
+      if (saving.current || !targets.length || targets.some((id) => lookup(id)?.in_progress)) return false
       saving.current = true
       setPending(new Set(targets))
       try {
-        const results = await writeWorth(targets, action)
-        patchWorth(queryClient, results)
+        const result = await writeWorth(targets, "yes")
+        patchWorth(queryClient, result.rows)
         void refetchPeople(queryClient)
         onWritten(targets)
-        setToast({ message: DONE[action](results.length) })
+        setToast({ message: `Kept ${plural(result.rows.length, "person")}.` })
         return true
       } catch (error) {
         setToast({ message: `Couldn't save changes. ${errorText(error)}`, error: true })
@@ -72,7 +71,7 @@ export function useDecisions(
         setPending(EMPTY)
       }
     },
-    [byId, queryClient, onWritten],
+    [lookup, queryClient, onWritten],
   )
 
   /** Deletes `ids` from the store for good and drops their rows. */
@@ -112,8 +111,9 @@ export function useDecisions(
   const cancelDelete = useCallback(() => setArmed([]), [])
 
   // What the bar asks while a delete is armed: "Delete Ada Park?", "Delete 3 people?".
+  const singleName = armed.length === 1 ? (lookup(armed[0] ?? "")?.name ?? "this person") : ""
   const question = armed.length
-    ? `Delete ${armed.length === 1 ? (byId.get(armed[0] ?? "")?.name ?? "") : plural(armed.length, "person")}?`
+    ? `Delete ${armed.length === 1 ? singleName : plural(armed.length, "person")}?`
     : null
 
   const dismissToast = useCallback(() => setToast(null), [])
@@ -121,7 +121,7 @@ export function useDecisions(
   return {
     pending,
     saving: pending.size > 0,
-    apply,
+    keep,
     askDelete,
     confirmDelete,
     cancelDelete,

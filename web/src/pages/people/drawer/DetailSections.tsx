@@ -15,17 +15,24 @@ interface DetailSectionsProps {
   detail: PersonDetail
   section: SectionState
   onRefresh: () => void
+  onDelete: (ids: readonly string[]) => void
 }
 
 // The drawer's sections in page order: the call (folded), then what we know, then how it reads.
 // A section with nothing to say is left out. A LinkedIn-only person has no messages, so nothing
 // to decide or read: their profile alone.
-export function DetailSections({ row, detail, section, onRefresh }: DetailSectionsProps) {
+export function DetailSections({ row, detail, section, onRefresh, onDelete }: DetailSectionsProps) {
   if (row.linkedin_only) return <ProfileSection detail={detail} />
   return (
     <>
       <ProfileSection detail={detail} showLocation={false} />
-      <DecisionSection row={row} detail={detail} onRefresh={onRefresh} {...section("decision")} />
+      <DecisionSection
+        row={row}
+        detail={detail}
+        onRefresh={onRefresh}
+        onDelete={onDelete}
+        {...section("decision")}
+      />
       <FactsSection detail={detail} {...section("facts")} />
       {detail.events.length ? (
         <DetailsSection

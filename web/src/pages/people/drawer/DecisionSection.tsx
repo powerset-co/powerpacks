@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { DetailsSection, Select } from "@/components/shared"
 import { writeWorth } from "@/lib/api/people"
 import { label } from "@/lib/people/copy"
-import type { Person, PersonDetail, Worth } from "@/types/people"
+import type { Person, PersonDetail } from "@/types/people"
 
 import type { SectionProps } from "./sections"
 import { patchWorth } from "../hooks/useDecisions"
@@ -11,7 +11,7 @@ import { refetchPeople } from "../hooks/usePeopleList"
 
 const CALLS = [
   { value: "yes", label: label("worth", "yes") },
-  { value: "no", label: label("worth", "no") },
+  { value: "delete", label: "Delete" },
 ]
 
 // The worth call as a selector beside the heading, so it changes without opening the section; under it
@@ -20,13 +20,19 @@ export function DecisionSection({
   row,
   detail,
   onRefresh,
+  onDelete,
   ...section
-}: SectionProps & { row: Person; detail: PersonDetail | null; onRefresh: () => void }) {
+}: SectionProps & {
+  row: Person
+  detail: PersonDetail | null
+  onRefresh: () => void
+  onDelete: (ids: readonly string[]) => void
+}) {
   const client = useQueryClient()
   const save = useMutation({
-    mutationFn: (worth: Worth) => writeWorth([row.parent_id], worth),
-    onSuccess: (results) => {
-      patchWorth(client, results)
+    mutationFn: () => writeWorth([row.parent_id], "yes"),
+    onSuccess: (result) => {
+      patchWorth(client, result.rows)
       void refetchPeople(client)
       onRefresh()
     },
@@ -34,7 +40,8 @@ export function DecisionSection({
   const why = [row.worth_source === "human" ? "Your call" : "", detail?.worth_reason ?? ""]
     .filter(Boolean)
     .join(": ")
-  const human = row.worth === "yes" || row.worth === "no" ? row.worth : ""
+  // Only "yes" is a held value: a machine "no" shows as placeholder until kept or deleted.
+  const selected = row.worth === "yes" ? "yes" : ""
   return (
     <DetailsSection
       sectionKey="decision"
@@ -42,9 +49,15 @@ export function DecisionSection({
       badge={
         <Select
           aria-label="Edit decision"
-          value={human}
+          value={selected}
           placeholder={label("worth", row.worth || "unjudged")}
-          onChange={(worth) => save.mutate(worth === "yes" ? "yes" : "no")}
+          onChange={(choice) => {
+            if (choice === "delete") {
+              onDelete([row.parent_id])
+              return
+            }
+            save.mutate()
+          }}
           disabled={save.isPending || row.in_progress}
           options={CALLS}
           className="h-7"

@@ -169,6 +169,21 @@ def deleted_slugs(conn: sqlite3.Connection) -> set[str]:
     return deleted - shown - {""}
 
 
+def deleted_person_ids(conn: sqlite3.Connection) -> set[str]:
+    """The local-index person_ids of deleted families that have no LinkedIn slug."""
+    from packs.indexing.lib.identity import stable_person_id_from_key
+
+    return {
+        stable_person_id_from_key(f"id:{row['parent_id']}")
+        for row in conn.execute(
+            "SELECT d.parent_id FROM deleted_parents d "
+            "LEFT JOIN current_profile cp ON cp.parent_id = d.parent_id "
+            "WHERE d.parent_id NOT IN (SELECT parent_id FROM families) "
+            "AND (cp.profile_key IS NULL OR cp.profile_key LIKE 'synthetic:%')"
+        )
+    }
+
+
 def families(conn: sqlite3.Connection, parents: tuple[str, ...] = ()) -> dict[str, sqlite3.Row]:
     """parent_id -> its families row as realize wrote it; `parents` narrows to those families."""
     return {row["parent_id"]: row for row in conn.execute(

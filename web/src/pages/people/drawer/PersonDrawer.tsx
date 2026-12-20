@@ -26,11 +26,12 @@ interface PersonDrawerProps {
   onView: (slugs: string[]) => void
   onClose: () => void
   onRetry: () => void
+  onDelete: (ids: readonly string[]) => void
 }
 
 // The person in the shared drawer. Which sections are open carries across people.
 export function PersonDrawer(props: PersonDrawerProps) {
-  const { open, section, saving, building, onLogbook, onView, onClose, onRetry } = props
+  const { open, section, saving, building, onLogbook, onView, onClose, onRetry, onDelete } = props
   const next = useMemo(() => ({ row: props.row, detail: props.detail }), [props.row, props.detail])
   const swap = useDrawerSwap(props.row?.parent_id ?? null, next, open)
   const { row, detail } = swap.content
@@ -71,7 +72,15 @@ export function PersonDrawer(props: PersonDrawerProps) {
           )}
           {detail.status === "loading" ? <DetailLoading /> : null}
           {detail.status === "failed" ? <DetailFailed onRetry={onRetry} /> : null}
-          {ready ? <DetailSections row={row} detail={ready} section={section} onRefresh={onRetry} /> : null}
+          {ready ? (
+            <DetailSections
+              row={row}
+              detail={ready}
+              section={section}
+              onRefresh={onRetry}
+              onDelete={onDelete}
+            />
+          ) : null}
         </>
       ) : null}
     </Drawer>
