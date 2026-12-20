@@ -20,7 +20,7 @@ import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -37,7 +37,15 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from packs.shared import powerset_api  # noqa: E402
-from powerpacks_contracts import normalize_hydrated_context  # noqa: E402
+from powerpacks_contracts import (  # noqa: E402
+    _opt_int,
+    _opt_pos_number,
+    _opt_str,
+    _str_list,
+    normalize_hydrated_context,
+    normalize_hydrated_education,
+    normalize_hydrated_position,
+)
 
 
 DEFAULT_ENV_FILE = Path(os.getenv("POWERPACKS_ENV_FILE", ".env"))
@@ -75,6 +83,8 @@ LOCAL_PROFILE_HYDRATE_COLUMNS = [
     "x_twitter_followers",
     "linkedin_followers",
     "linkedin_connections",
+    "ig_handle",
+    "instagram_handle",
     "ig_followers",
     "inferred_birth_year",
     "work_experiences",
@@ -119,6 +129,8 @@ LOCAL_POSITION_HYDRATE_COLUMNS = [
     "x_twitter_followers",
     "linkedin_followers",
     "linkedin_connections",
+    "ig_handle",
+    "instagram_handle",
     "ig_followers",
     "inferred_birth_year",
 ]
@@ -414,56 +426,24 @@ def compact_location(row: dict[str, Any]) -> str | None:
 
 
 def local_position(row: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "id": row.get("position_id") or row.get("id"),
+    title = row.get("position_title") or row.get("raw_title")
+    dense_text = row.get("dense_text") or " ".join(
+        str(part)
+        for part in [title, row.get("company_name"), row.get("description")]
+        if part
+    ) or None
+    return normalize_hydrated_position({
+        **row,
         "position_id": row.get("position_id") or row.get("id"),
-        "title": row.get("position_title") or row.get("raw_title"),
-        "position_title": row.get("position_title") or row.get("raw_title"),
-        "description": row.get("description"),
-        "dense_text": row.get("dense_text") or " ".join(
-            str(part)
-            for part in [row.get("position_title") or row.get("raw_title"), row.get("company_name"), row.get("description")]
-            if part
-        ) or None,
-        "company": row.get("company_name"),
-        "company_name": row.get("company_name"),
-        "company_id": row.get("company_id"),
-        "company_domain": row.get("company_domain"),
-        "company_linkedin_url": row.get("company_linkedin_url"),
-        "company_logo_url": row.get("company_logo_url"),
-        "company_description": row.get("company_description"),
-        "company_sector_types": row.get("company_sector_types") or [],
-        "company_entity_types": row.get("company_entity_types") or [],
-        "company_headcount": row.get("company_headcount"),
-        "company_funding_total": row.get("company_funding_total"),
-        "company_stage": row.get("company_stage"),
-        "investor_names": row.get("investor_names") or [],
-        "city": row.get("city"),
-        "state": row.get("state"),
-        "country": row.get("country"),
-        "location": compact_location(row),
-        "is_current": row.get("is_current"),
-        "start_date": epoch_date(row.get("start_date_epoch")),
-        "end_date": epoch_date(row.get("end_date_epoch")),
-        "tenure_years": row.get("tenure_years"),
-        "seniority_band": row.get("seniority_band"),
-        "role_track": row.get("role_track"),
-        "role_ids": row.get("role_ids") or [],
-    }
+        "position_title": title,
+        "dense_text": dense_text,
+        "start_date": row.get("start_date") or epoch_date(row.get("start_date_epoch")),
+        "end_date": row.get("end_date") or epoch_date(row.get("end_date_epoch")),
+    })
 
 
 def local_education(row: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "id": row.get("education_id") or row.get("id"),
-        "school_name": row.get("school_name"),
-        "degree": row.get("degree"),
-        "degree_normalized": row.get("degree_normalized"),
-        "field_of_study": row.get("field_of_study"),
-        "start_year": row.get("start_year") or None,
-        "end_year": row.get("end_year") or None,
-        "graduation_year": row.get("graduation_year") or None,
-        "canonical_education_id": row.get("canonical_education_id"),
-    }
+    return normalize_hydrated_education(row)
 
 
 def first_present(rows: list[dict[str, Any]], field: str) -> Any:
@@ -548,16 +528,57 @@ def build_local_person_rows(
 
         positions = [local_position(row) for row in position_source]
         if not positions:
-            positions = _list_value(profile_context.get("positions")) or _list_value(profile.get("work_experiences"))
+            fallback_positions = _list_value(profile_context.get("positions")) or _list_value(profile.get("work_experiences"))
+            positions = [normalize_hydrated_position(item) for item in fallback_positions if isinstance(item, dict)]
         education = [local_education(row) for row in education_source]
         if not education:
-            education = _list_value(profile_context.get("education")) or _list_value(profile.get("education"))
+            fallback_education = _list_value(profile_context.get("education")) or _list_value(profile.get("education"))
+            education = [normalize_hydrated_education(item) for item in fallback_education if isinstance(item, dict)]
         current = next((row for row in position_source if row.get("is_current")), position_source[0] if position_source else {})
         title = profile.get("current_title") or current.get("position_title") or current.get("raw_title")
         company = profile.get("current_company") or current.get("company_name")
-        headline = profile.get("headline") or " at ".join(str(part) for part in [title, company] if part) or title
-        location = profile.get("location_raw") or profile_context.get("location") or (compact_location(current) if current else None)
+        headline = _opt_str(profile.get("headline")) or _opt_str(" at ".join(str(part) for part in [title, company] if part)) or _opt_str(title)
+        summary_text = _opt_str(profile.get("summary")) or _opt_str(summary.get("summary")) or _opt_str(profile_context.get("summary"))
+        location = _opt_str(profile.get("location_raw")) or _opt_str(profile_context.get("location")) or (compact_location(current) if current else None)
+        linkedin_url = _opt_str(profile.get("linkedin_url")) or _opt_str(profile.get("public_profile_url")) or _opt_str(profile_context.get("linkedin_url"))
+        profile_picture_url = _opt_str(profile.get("profile_picture_url")) or _opt_str(profile_context.get("profile_picture_url"))
         years = first_present(position_source, "total_years_experience") or profile_context.get("years_of_experience")
+        inferred_birth_year = (
+            _opt_int(profile.get("inferred_birth_year"))
+            or _opt_int(first_present(position_source, "inferred_birth_year"))
+            or _opt_int(profile_context.get("inferred_birth_year"))
+        )
+        inferred_age = date.today().year - inferred_birth_year if inferred_birth_year else profile_context.get("inferred_age")
+        x_twitter_handle = (
+            _opt_str(profile.get("x_twitter_handle"))
+            or _opt_str(profile.get("twitter_handle"))
+            or _opt_str(profile_context.get("x_twitter_handle"))
+        )
+        x_twitter_followers = (
+            _opt_int(profile.get("x_twitter_followers"))
+            or _opt_int(first_present(position_source, "x_twitter_followers"))
+            or _opt_int(profile_context.get("x_twitter_followers"))
+        )
+        linkedin_followers = (
+            _opt_int(profile.get("linkedin_followers"))
+            or _opt_int(first_present(position_source, "linkedin_followers"))
+            or _opt_int(profile_context.get("linkedin_followers"))
+        )
+        linkedin_connections = (
+            _opt_int(profile.get("linkedin_connections"))
+            or _opt_int(first_present(position_source, "linkedin_connections"))
+            or _opt_int(profile_context.get("linkedin_connections"))
+        )
+        instagram_handle = (
+            _opt_str(profile.get("instagram_handle"))
+            or _opt_str(profile.get("ig_handle"))
+            or _opt_str(profile_context.get("instagram_handle"))
+        )
+        instagram_followers = (
+            _opt_int(profile.get("ig_followers"))
+            or _opt_int(first_present(position_source, "ig_followers"))
+            or _opt_int(profile_context.get("instagram_followers"))
+        )
         total_interactions = interaction_counts.get(pid)
         if total_interactions is None:
             total_interactions = profile.get("total_interactions")
@@ -568,13 +589,21 @@ def build_local_person_rows(
             "person_id": pid,
             "name": profile.get("full_name") or profile_context.get("name") or "",
             "headline": headline,
-            "summary": profile.get("summary") or summary.get("summary") or profile_context.get("summary"),
+            "summary": summary_text,
             "location": location,
-            "linkedin_url": profile.get("linkedin_url") or profile.get("public_profile_url") or profile_context.get("linkedin_url"),
-            "profile_picture_url": profile.get("profile_picture_url") or profile_context.get("profile_picture_url"),
+            "linkedin_url": linkedin_url,
+            "profile_picture_url": profile_picture_url,
             "positions": positions,
             "education": education,
             "tech_skills": summary.get("tech_skills") or profile_context.get("tech_skills") or [],
+            "linkedin_followers": linkedin_followers,
+            "linkedin_connections": linkedin_connections,
+            "x_twitter_handle": x_twitter_handle,
+            "x_twitter_followers": x_twitter_followers,
+            "instagram_handle": instagram_handle,
+            "instagram_followers": instagram_followers,
+            "inferred_birth_year": inferred_birth_year,
+            "inferred_age": inferred_age,
             "years_of_experience": years,
             "total_interactions": total_interactions,
         }
@@ -582,48 +611,150 @@ def build_local_person_rows(
             "id": pid,
             "full_name": profile.get("full_name") or profile_context.get("name") or "",
             "headline": headline,
-            "summary": profile.get("summary") or summary.get("summary") or profile_context.get("summary"),
+            "summary": summary_text,
             "location_raw": location,
             "city": profile.get("city") or current.get("city") if current else profile.get("city"),
             "state": profile.get("state") or current.get("state") if current else profile.get("state"),
             "country": profile.get("country") or current.get("country") if current else profile.get("country"),
-            "public_profile_url": profile.get("public_profile_url") or profile.get("linkedin_url") or profile_context.get("linkedin_url"),
-            "profile_picture_url": profile.get("profile_picture_url") or profile_context.get("profile_picture_url"),
+            "public_profile_url": _opt_str(profile.get("public_profile_url")) or linkedin_url,
+            "profile_picture_url": profile_picture_url,
             "hydrated_context": context,
-            "x_twitter_handle": profile.get("x_twitter_handle") or profile.get("twitter_handle"),
-            "x_twitter_followers": profile.get("x_twitter_followers") or first_present(position_source, "x_twitter_followers"),
-            "linkedin_followers": profile.get("linkedin_followers") or first_present(position_source, "linkedin_followers"),
-            "linkedin_connections": profile.get("linkedin_connections") or first_present(position_source, "linkedin_connections"),
-            "ig_followers": profile.get("ig_followers") or first_present(position_source, "ig_followers"),
-            "inferred_birth_year": profile.get("inferred_birth_year") or first_present(position_source, "inferred_birth_year"),
+            "x_twitter_handle": x_twitter_handle,
+            "x_twitter_followers": x_twitter_followers,
+            "linkedin_followers": linkedin_followers,
+            "linkedin_connections": linkedin_connections,
+            "ig_handle": instagram_handle,
+            "ig_followers": instagram_followers,
+            "inferred_birth_year": inferred_birth_year,
             "total_interactions": total_interactions,
         })
     return rows
 
 
-def attach_company_logos(conn: Any, position_rows: list[dict[str, Any]]) -> None:
-    """Copy each position's company logo from local_companies (joined on company_id), so the
-    results page can badge a person's avatar with where they work now."""
-    if {"id", "logo_url"} - set(table_columns(conn, "local_companies")):
+_COMPANY_METADATA_MAP: tuple[tuple[str, str, str], ...] = (
+    ("company_logo_url", "logo_url", "str"),
+    ("company_name", "company_name", "str"),
+    ("company_domain", "website_domain", "str"),
+    ("company_linkedin_url", "linkedin_url", "str"),
+    ("company_description", "description", "str"),
+    ("company_headcount", "headcount", "int"),
+    ("company_stage", "stage", "str"),
+    ("company_funding_total", "funding_total", "num"),
+    ("company_sector_types", "sector_types", "list"),
+    ("company_entity_types", "entity_types", "list"),
+)
+
+
+def _is_missing_company_field(value: Any, kind: str) -> bool:
+    if kind == "str":
+        return _opt_str(value) is None
+    if kind == "int":
+        return _opt_int(value) is None
+    if kind == "num":
+        return _opt_pos_number(value) is None
+    return not _str_list(value)
+
+
+def _decode_funding_stage(value: Any) -> str | None:
+    """Decode canonical funding-stage labels or integer codes; omit unknown/zero values."""
+    if value in (None, "") or isinstance(value, bool):
+        return None
+    from packs.indexing.primitives.build_processing_pipeline.build_processing_pipeline import _funding_stage_label
+
+    if isinstance(value, (int, float)):
+        label = _funding_stage_label(int(value))
+        return None if not label or label == "VENTURE_UNKNOWN" else label
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.isdigit():
+        label = _funding_stage_label(int(text))
+        return None if not label or label == "VENTURE_UNKNOWN" else label
+    if text.upper() == "VENTURE_UNKNOWN":
+        return None
+    return text
+
+
+def attach_company_metadata(conn: Any, position_rows: list[dict[str, Any]]) -> None:
+    """Backfill missing company metadata on positions from local_companies (joined on company_id).
+
+    Uses an inline UNNEST filter rather than a temp table so it runs safely on read_only=True
+    DuckDB connections and worker cursors.
+    """
+    available = set(table_columns(conn, "local_companies"))
+    if "id" not in available:
+        return
+    selected = [
+        (pos_field, co_col, kind)
+        for pos_field, co_col, kind in _COMPANY_METADATA_MAP
+        if co_col in available
+    ]
+    include_funding_stage = "funding_stage" in available and "company_stage" in {item[0] for item in selected} or (
+        "funding_stage" in available and "stage" not in available
+    )
+    if not selected and not include_funding_stage:
         return
     ids = sorted({str(row["company_id"]) for row in position_rows if row.get("company_id")})
     if not ids:
         return
-    conn.execute("drop table if exists temp._hydrate_company_ids")
-    conn.execute("create temporary table _hydrate_company_ids(id varchar)")
-    conn.executemany("insert into _hydrate_company_ids values (?)", [(cid,) for cid in ids])
-    logos = {
-        str(company_id): str(logo)
-        for company_id, logo in conn.execute(
-            "select cast(c.id as varchar), c.logo_url from local_companies c "
-            "join _hydrate_company_ids r on cast(c.id as varchar) = r.id "
-            "where coalesce(c.logo_url, '') <> ''"
-        ).fetchall()
-    }
+    query_cols: list[str] = ["cast(c.id as varchar)"]
+    col_names: list[str] = []
+    for _, co_col, _ in selected:
+        if co_col not in col_names:
+            col_names.append(co_col)
+            query_cols.append(f"c.{quote_ident(co_col)}")
+    if include_funding_stage and "funding_stage" not in col_names:
+        col_names.append("funding_stage")
+        query_cols.append(f"c.{quote_ident('funding_stage')}")
+    records: dict[str, dict[str, Any]] = {}
+    for values in conn.execute(
+        f"select {', '.join(query_cols)} from local_companies c "
+        "where cast(c.id as varchar) in (select unnest(?))",
+        [ids],
+    ).fetchall():
+        cid = str(values[0])
+        records[cid] = {
+            col_names[idx]: normalize_local_value(values[idx + 1])
+            for idx in range(len(col_names))
+        }
     for row in position_rows:
-        logo = logos.get(str(row.get("company_id") or ""))
-        if logo and not row.get("company_logo_url"):
-            row["company_logo_url"] = logo
+        company = records.get(str(row.get("company_id") or ""))
+        if not company:
+            continue
+        for pos_field, co_col, kind in selected:
+            if not _is_missing_company_field(row.get(pos_field), kind):
+                continue
+            raw_val = company.get(co_col)
+            if pos_field == "company_stage":
+                parsed_stage = _decode_funding_stage(raw_val)
+                if parsed_stage is None and include_funding_stage:
+                    parsed_stage = _decode_funding_stage(company.get("funding_stage"))
+                if parsed_stage is not None:
+                    row[pos_field] = parsed_stage
+                continue
+            if kind == "str":
+                parsed = _opt_str(raw_val)
+                if parsed is not None:
+                    row[pos_field] = parsed
+            elif kind == "int":
+                parsed_int = _opt_int(raw_val)
+                if parsed_int is not None:
+                    row[pos_field] = parsed_int
+            elif kind == "num":
+                parsed_num = _opt_pos_number(raw_val)
+                if parsed_num is not None:
+                    row[pos_field] = parsed_num
+            else:
+                parsed_list = _str_list(raw_val)
+                if parsed_list:
+                    row[pos_field] = parsed_list
+        if include_funding_stage and "stage" not in available and _is_missing_company_field(row.get("company_stage"), "str"):
+            parsed_stage = _decode_funding_stage(company.get("funding_stage"))
+            if parsed_stage is not None:
+                row["company_stage"] = parsed_stage
+
+
+attach_company_logos = attach_company_metadata
 
 
 def load_env_file(path: Path | None) -> None:
@@ -688,7 +819,7 @@ def assemble_local_person_rows(conn: Any, person_ids: list[str]) -> list[dict[st
     profile_table = _profile_table(conn)
     profile_rows = local_rows(conn, profile_table, select_columns=LOCAL_PROFILE_HYDRATE_COLUMNS) if profile_table else []
     position_rows = local_rows(conn, "local_people_positions", select_columns=LOCAL_POSITION_HYDRATE_COLUMNS)
-    attach_company_logos(conn, position_rows)
+    attach_company_metadata(conn, position_rows)
     summary_rows = local_rows(conn, "local_summaries", select_columns=LOCAL_SUMMARY_HYDRATE_COLUMNS)
     education_rows = local_rows(conn, "local_people_education", select_columns=LOCAL_EDUCATION_HYDRATE_COLUMNS)
     return build_local_person_rows(person_ids, profile_rows, position_rows, summary_rows, education_rows)
@@ -704,32 +835,54 @@ def stored_profile(row: dict[str, Any]) -> dict[str, Any]:
     return context
 
 
+def _positions_needing_company_metadata(contexts_by_person: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    needing: list[dict[str, Any]] = []
+    for context in contexts_by_person.values():
+        positions = context.get("positions")
+        if not isinstance(positions, list):
+            continue
+        for pos in positions:
+            if not isinstance(pos, dict) or not pos.get("company_id"):
+                continue
+            if any(_is_missing_company_field(pos.get(pos_field), kind) for pos_field, _, kind in _COMPANY_METADATA_MAP):
+                needing.append(pos)
+    return needing
+
+
 def fetch_local_person_batch(db_path: str, person_ids: list[str], *, conn: Any = None) -> list[dict[str, Any]]:
     """Each person's stored profile, one row read per person."""
     import duckdb  # type: ignore
 
+    def _read_batch(active_conn: Any) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, dict[str, Any]]]:
+        prepare_requested_ids(active_conn, person_ids)
+        profile_table = _profile_table(active_conn)
+        loaded_profiles = local_rows(active_conn, profile_table, select_columns=LOCAL_PROFILE_HYDRATE_COLUMNS) if profile_table else []
+        loaded_counts = local_interaction_counts(active_conn, person_ids)
+        parsed_contexts: dict[str, dict[str, Any]] = {}
+        for profile in loaded_profiles:
+            key = str(profile.get("person_id") or profile.get("base_id") or profile.get("id"))
+            parsed_contexts[key] = _dict_value(profile.get("hydrated_context"))
+        positions_to_enrich = _positions_needing_company_metadata(parsed_contexts)
+        if positions_to_enrich:
+            attach_company_metadata(active_conn, positions_to_enrich)
+        return loaded_profiles, loaded_counts, parsed_contexts
+
     if conn is not None:
         cursor = conn.cursor()
         try:
-            prepare_requested_ids(cursor, person_ids)
-            profile_table = _profile_table(cursor)
-            profiles = local_rows(cursor, profile_table, select_columns=LOCAL_PROFILE_HYDRATE_COLUMNS) if profile_table else []
-            interaction_counts = local_interaction_counts(cursor, person_ids)
+            profiles, interaction_counts, contexts_by_person = _read_batch(cursor)
         finally:
             cursor.close()
     else:
         with duckdb.connect(str(db_path), read_only=True) as local_conn:
-            prepare_requested_ids(local_conn, person_ids)
-            profile_table = _profile_table(local_conn)
-            profiles = local_rows(local_conn, profile_table, select_columns=LOCAL_PROFILE_HYDRATE_COLUMNS) if profile_table else []
-            interaction_counts = local_interaction_counts(local_conn, person_ids)
+            profiles, interaction_counts, contexts_by_person = _read_batch(local_conn)
     by_person = {str(profile.get("person_id") or profile.get("base_id") or profile.get("id")): profile for profile in profiles}
     rows = []
     for pid in person_ids:
         profile = by_person.get(pid)
         if profile is None:
             continue
-        context = _dict_value(profile.get("hydrated_context"))
+        context = contexts_by_person.get(pid, {})
         total_interactions = interaction_counts.get(pid)
         if total_interactions is None:
             total_interactions = profile.get("total_interactions")
@@ -749,6 +902,7 @@ def fetch_local_person_batch(db_path: str, person_ids: list[str], *, conn: Any =
             "x_twitter_followers": profile.get("x_twitter_followers"),
             "linkedin_followers": profile.get("linkedin_followers"),
             "linkedin_connections": profile.get("linkedin_connections"),
+            "ig_handle": profile.get("ig_handle") or profile.get("instagram_handle"),
             "ig_followers": profile.get("ig_followers"),
             "inferred_birth_year": profile.get("inferred_birth_year") or context.get("inferred_birth_year"),
             "total_interactions": total_interactions,
@@ -916,8 +1070,16 @@ def cmd_hydrate(args: argparse.Namespace) -> None:
         interaction_counts = {pid: int(row.get("total_interactions") or 0) for pid, row in source_attribution.items()}
         source = {"type": "powerset_api", "backend": "powerset_api", "env_file": str(env_file) if env_file else None}
     else:
-        interaction_counts = {}
         source_attribution = {}
+        try:
+            from packs.search.primitives.deep_search.person_attribution import local_network_attribution
+            source_attribution = local_network_attribution(Path(args.local_db), requested)
+        except Exception as error:
+            attribution_error = f"{type(error).__name__}: {error}"
+        interaction_counts = {
+            pid: int(row.get("total_interactions") or 0)
+            for pid, row in source_attribution.items()
+        }
         source = {
             "type": "local_duckdb",
             "backend": "duckdb",

@@ -902,8 +902,8 @@ def materialize_person_profiles_from_csv(source: Path, run_dir: Path, operator_i
                 "twitter_handle": person.get("twitter_handle") or twitter.get("username") or "",
                 "x_twitter_handle": person.get("x_twitter_handle") or person.get("twitter_handle") or twitter.get("username") or "",
                 "x_twitter_followers": _first_int(row.get("x_twitter_followers"), twitter.get("followers"), twitter.get("followers_count")),
-                "linkedin_followers": _first_int(row.get("linkedin_followers"), rapid.get("followers"), rapid.get("followerCount")),
-                "linkedin_connections": _first_int(row.get("linkedin_connections"), rapid.get("connections"), rapid.get("connectionCount")),
+                "linkedin_followers": _first_int(row.get("linkedin_followers"), rapid.get("follower_count"), rapid.get("followerCount"), rapid.get("followers")),
+                "linkedin_connections": _first_int(row.get("linkedin_connections"), rapid.get("connection_count"), rapid.get("connectionCount"), rapid.get("connections")),
                 "ig_followers": _int_or_none(row.get("ig_followers")),
                 "inferred_birth_year": _int_or_none(row.get("inferred_birth_year")),
                 "work_experiences": work,
@@ -937,7 +937,15 @@ def load_parquet_table(con: Any, table: str, path: Path, *, track_hashes: bool =
     return int(con.execute(f"SELECT count(*) FROM {qident(table)}").fetchone()[0])
 
 
-def load_parquet_table_incremental(con: Any, table: str, path: Path, run_dir: Path, operator_id: str) -> tuple[int, dict[str, Any]]:
+def load_parquet_table_incremental(
+    con: Any,
+    table: str,
+    path: Path,
+    run_dir: Path,
+    operator_id: str,
+    *,
+    changed_ids_out: set[str] | None = None,
+) -> tuple[int, dict[str, Any]]:
     if not table_exists(con, table):
         count = load_parquet_table(con, table, path)
         return count, {"mode": "create", "inserted_rows": count, "updated_rows": 0, "deleted_rows": 0, "unchanged_rows": 0, "fallback_full_rebuild": True, "reason": "missing_table"}
@@ -972,6 +980,8 @@ def load_parquet_table_incremental(con: Any, table: str, path: Path, run_dir: Pa
 
     ids_to_write = inserted_ids | changed_ids
     ids_to_delete = deleted_ids | changed_ids
+    if changed_ids_out is not None:
+        changed_ids_out.update(inserted_ids | changed_ids | deleted_ids)
     stage_name = f"_stage_{table}"
     ids_name = f"_ids_{table}"
     changed_path = run_dir / ".duckdb-incremental" / f"{table}.changed.parquet"
@@ -1181,10 +1191,18 @@ def load_duckdb(run_dir: Path, operator_id: str, *, force: bool = False, increme
             postprocess_table(con, "local_person_profiles", operator_id)
         if derive_positions_csv:
             materialize_positions_from_csv(derive_positions_csv, run_dir, operator_id, force=True)
+        changed_company_ids: set[str] = set()
         for table, rel in LOCAL_TABLES.items():
             path = run_dir / rel
             if incremental:
-                counts[table], table_diffs[table] = load_parquet_table_incremental(con, table, path, run_dir, operator_id)
+                counts[table], table_diffs[table] = load_parquet_table_incremental(
+                    con,
+                    table,
+                    path,
+                    run_dir,
+                    operator_id,
+                    changed_ids_out=changed_company_ids if table == "local_companies" else None,
+                )
             else:
                 counts[table] = load_parquet_table(con, table, path, track_hashes=False)
             postprocess_table(con, table, operator_id)
@@ -1193,6 +1211,17 @@ def load_duckdb(run_dir: Path, operator_id: str, *, force: bool = False, increme
             if path.exists():
                 counts[table] = load_parquet_table(con, table, path, track_hashes=incremental)
                 postprocess_table(con, table, operator_id)
+        if (
+            incremental
+            and changed_company_ids
+            and table_diffs.get("local_people_positions", {}).get("mode") in ("incremental", "noop")
+        ):
+            reload_positions_for_companies(
+                con,
+                run_dir / LOCAL_TABLES["local_people_positions"],
+                sorted(changed_company_ids),
+                operator_id,
+            )
         postprocess_cross_tables(con)
         counts["local_person_profile_position_overlap"] = profile_position_id_overlap(con)
         counts["local_people_positions_person_columns_dropped"] = int(drop_position_person_duplicates(con))
@@ -1253,6 +1282,70 @@ def store_hydrated_profiles(con: Any) -> int:
     return len(ids)
 
 
+def reload_positions_for_companies(
+    con: Any,
+    positions_path: Path,
+    company_ids: list[str],
+    operator_id: str,
+) -> int:
+    """Reload positions linked to updated companies from their source parquet before re-running
+    company backfills, so previously backfilled company fields never stay stale after company-only
+    incremental updates while preserving explicit position-level source values."""
+    if not company_ids or not has_records(positions_path) or not table_exists(con, "local_people_positions"):
+        return 0
+    if "company_id" not in table_columns(con, "local_people_positions"):
+        return 0
+    stage_name = "_refresh_company_positions"
+    in_tx = False
+    stage_created = False
+    try:
+        con.execute(
+            f"CREATE TEMP TABLE {qident(stage_name)} AS "
+            "SELECT * FROM read_parquet(?) "
+            "WHERE company_id IS NOT NULL AND CAST(company_id AS VARCHAR) IN (SELECT unnest(?))",
+            [str(positions_path), company_ids],
+        )
+        stage_created = True
+        postprocess_table(con, stage_name, operator_id)
+        target_types = table_column_types(con, "local_people_positions")
+        stage_cols = table_columns(con, stage_name)
+        insert_cols = list(target_types)
+        select_exprs = [
+            f"CAST({qident(column)} AS {target_types[column]})"
+            if column in stage_cols
+            else f"CAST(NULL AS {target_types[column]})"
+            for column in insert_cols
+        ]
+        con.execute("BEGIN TRANSACTION")
+        in_tx = True
+        con.execute(
+            "DELETE FROM local_people_positions "
+            "WHERE company_id IS NOT NULL AND CAST(company_id AS VARCHAR) IN (SELECT unnest(?))",
+            [company_ids],
+        )
+        con.execute(
+            f"INSERT INTO local_people_positions ({', '.join(qident(column) for column in insert_cols)}) "
+            f"SELECT {', '.join(select_exprs)} FROM {qident(stage_name)}"
+        )
+        reloaded = int(con.execute(f"SELECT count(*) FROM {qident(stage_name)}").fetchone()[0])
+        con.execute("COMMIT")
+        in_tx = False
+        return reloaded
+    except Exception:
+        if in_tx:
+            try:
+                con.execute("ROLLBACK")
+            except Exception:
+                pass
+        raise
+    finally:
+        if stage_created:
+            try:
+                con.execute(f"DROP TABLE IF EXISTS {qident(stage_name)}")
+            except Exception:
+                pass
+
+
 def postprocess_cross_tables(con: Any) -> None:
     tables = {row[0] for row in con.execute("select table_name from information_schema.tables where table_schema = 'main'").fetchall()}
     if {"local_people_positions", "local_companies"} <= tables:
@@ -1271,6 +1364,59 @@ def postprocess_cross_tables(con: Any) -> None:
                   AND (p.company_name IS NULL OR CAST(p.company_name AS VARCHAR) <> CAST(c.company_name AS VARCHAR))
                 """
             )
+        if "company_id" in people_cols and "id" in company_cols:
+            for pos_col, co_col in (
+                ("company_domain", "website_domain"),
+                ("company_linkedin_url", "linkedin_url"),
+                ("company_description", "description"),
+                ("company_stage", "stage"),
+            ):
+                if pos_col in people_cols and co_col in company_cols:
+                    con.execute(
+                        f"""
+                        UPDATE local_people_positions AS p
+                        SET {qident(pos_col)} = c.{qident(co_col)}
+                        FROM local_companies AS c
+                        WHERE p.company_id IS NOT NULL
+                          AND CAST(p.company_id AS VARCHAR) = CAST(c.id AS VARCHAR)
+                          AND c.{qident(co_col)} IS NOT NULL
+                          AND CAST(c.{qident(co_col)} AS VARCHAR) <> ''
+                          AND (p.{qident(pos_col)} IS NULL OR CAST(p.{qident(pos_col)} AS VARCHAR) = '')
+                        """
+                    )
+            for pos_col, co_col in (
+                ("company_headcount", "headcount"),
+                ("company_funding_total", "funding_total"),
+            ):
+                if pos_col in people_cols and co_col in company_cols:
+                    con.execute(
+                        f"""
+                        UPDATE local_people_positions AS p
+                        SET {qident(pos_col)} = c.{qident(co_col)}
+                        FROM local_companies AS c
+                        WHERE p.company_id IS NOT NULL
+                          AND CAST(p.company_id AS VARCHAR) = CAST(c.id AS VARCHAR)
+                          AND c.{qident(co_col)} IS NOT NULL
+                          AND c.{qident(co_col)} > 0
+                          AND (p.{qident(pos_col)} IS NULL OR p.{qident(pos_col)} <= 0)
+                        """
+                    )
+            for pos_col, co_col in (
+                ("company_sector_types", "sector_types"),
+                ("company_entity_types", "entity_types"),
+            ):
+                if pos_col in people_cols and co_col in company_cols:
+                    con.execute(
+                        f"""
+                        UPDATE local_people_positions AS p
+                        SET {qident(pos_col)} = c.{qident(co_col)}
+                        FROM local_companies AS c
+                        WHERE p.company_id IS NOT NULL
+                          AND CAST(p.company_id AS VARCHAR) = CAST(c.id AS VARCHAR)
+                          AND len(coalesce(c.{qident(co_col)}, [])) > 0
+                          AND len(coalesce(p.{qident(pos_col)}, [])) = 0
+                        """
+                    )
     # Age filters run against the role-row copies of inferred_birth_year
     # (ROLE_ROW_PREFERRED_PROFILE_FIELDS in local_duckdb_store). The person
     # profile projection must expose the same value, otherwise an enforced age

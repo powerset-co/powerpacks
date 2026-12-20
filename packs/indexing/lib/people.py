@@ -124,11 +124,13 @@ def _social_counts(person: dict[str, Any]) -> dict[str, int]:
         "linkedin_followers": _int_or_zero(
             person.get("linkedin_followers")
             or rapid.get("follower_count")
+            or rapid.get("followerCount")
             or rapid.get("followers")
         ),
         "linkedin_connections": _int_or_zero(
             person.get("linkedin_connections")
             or rapid.get("connection_count")
+            or rapid.get("connectionCount")
             or rapid.get("connections")
         ),
         "ig_followers": _int_or_zero(

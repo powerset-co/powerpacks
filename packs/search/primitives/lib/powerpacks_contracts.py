@@ -283,49 +283,167 @@ def compute_years_of_experience(positions: list[dict[str, Any]]) -> float | None
     return round(days / 365.25, 1)
 
 
+def _opt_str(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text if text else None
+
+
+def _opt_int(value: Any) -> int | None:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        parsed = int(float(value))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _opt_pos_number(value: Any) -> int | float | None:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed <= 0:
+        return None
+    return int(parsed) if parsed.is_integer() else parsed
+
+
+def _str_list(value: Any) -> list[str]:
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+            value = parsed if isinstance(parsed, list) else []
+        except json.JSONDecodeError:
+            return []
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [str(item) for item in value if item is not None and str(item) != ""]
+
+
+def normalize_hydrated_position(raw: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a position dict to the canonical hydrated-profile schema."""
+    is_current = raw.get("is_current")
+    position: dict[str, Any] = {
+        "position_title": _opt_str(raw.get("position_title") or raw.get("title") or raw.get("raw_title")),
+        "description": _opt_str(raw.get("description")),
+        "dense_text": _opt_str(raw.get("dense_text")),
+        "seniority_band": _opt_str(raw.get("seniority_band")),
+        "role_track": _opt_str(raw.get("role_track")),
+        "role_ids": _str_list(raw.get("role_ids")),
+        "company_name": _opt_str(raw.get("company_name") or raw.get("company")),
+        "company_id": _opt_str(raw.get("company_id")),
+        "company_domain": _opt_str(raw.get("company_domain") or raw.get("website_domain")),
+        "company_linkedin_url": _opt_str(raw.get("company_linkedin_url")),
+        "company_logo_url": _opt_str(raw.get("company_logo_url") or raw.get("logo_url")),
+        "company_description": _opt_str(raw.get("company_description")),
+        "company_sector_types": _str_list(raw.get("company_sector_types")),
+        "company_entity_types": _str_list(raw.get("company_entity_types")),
+        "company_headcount": _opt_int(raw.get("company_headcount")),
+        "company_funding_total": _opt_pos_number(raw.get("company_funding_total")),
+        "company_stage": _opt_str(raw.get("company_stage")),
+        "investor_names": _str_list(raw.get("investor_names")),
+        "start_date": _opt_str(raw.get("start_date")),
+        "end_date": _opt_str(raw.get("end_date")),
+        "is_current": bool(is_current) if is_current is not None else None,
+    }
+    pos_id = _opt_str(raw.get("position_id") or raw.get("id"))
+    if pos_id:
+        position["position_id"] = pos_id
+    if "position_index" in raw and raw["position_index"] is not None:
+        position["position_index"] = raw["position_index"]
+    return position
+
+
+def normalize_hydrated_education(raw: dict[str, Any]) -> dict[str, Any]:
+    """Normalize an education dict to the canonical hydrated-profile schema."""
+    return {
+        "school_name": _opt_str(raw.get("school_name")),
+        "degree": _opt_str(raw.get("degree") or raw.get("degree_normalized")),
+        "field_of_study": _opt_str(raw.get("field_of_study")),
+        "start_year": _opt_int(raw.get("start_year")),
+        "end_year": _opt_int(raw.get("end_year") or raw.get("graduation_year")),
+    }
+
+
+_LEGACY_POSITION_KEYS = frozenset({"id", "title", "company", "city", "state", "country", "location", "tenure_years"})
+
+
+def _normalize_context_position(raw: dict[str, Any]) -> dict[str, Any]:
+    # Preserve sparse cloud light rows (identified by position_index) without bloating them
+    # with empty full-profile keys, unless they carry legacy non-canonical keys.
+    if (
+        "position_index" in raw
+        and raw["position_index"] is not None
+        and _LEGACY_POSITION_KEYS.isdisjoint(raw)
+    ):
+        return dict(raw)
+    return normalize_hydrated_position(raw)
+
+
 def normalize_hydrated_context(row: dict[str, Any]) -> dict[str, Any]:
     context = row.get("hydrated_context") or {}
     if not isinstance(context, dict):
         context = {}
 
-    positions = context.get("positions") or []
-    if not isinstance(positions, list):
-        positions = []
-    education = context.get("education") or []
-    if not isinstance(education, list):
-        education = []
+    raw_positions = context.get("positions") or []
+    if not isinstance(raw_positions, list):
+        raw_positions = []
+    positions = [_normalize_context_position(p) for p in raw_positions if isinstance(p, dict)]
 
-    inferred_birth_year = row.get("inferred_birth_year") or context.get("inferred_birth_year")
-    try:
-        inferred_birth_year = int(inferred_birth_year) if inferred_birth_year else None
-    except (TypeError, ValueError):
-        inferred_birth_year = None
+    raw_education = context.get("education") or []
+    if not isinstance(raw_education, list):
+        raw_education = []
+    education = [normalize_hydrated_education(e) for e in raw_education if isinstance(e, dict)]
+
+    inferred_birth_year = _opt_int(row.get("inferred_birth_year")) or _opt_int(context.get("inferred_birth_year"))
     inferred_age = date.today().year - inferred_birth_year if inferred_birth_year else context.get("inferred_age")
 
     city_state_country = ", ".join(str(row.get(k)) for k in ["city", "state", "country"] if row.get(k))
-    location = context.get("location") or row.get("location_raw") or city_state_country or None
+    location = _opt_str(context.get("location")) or _opt_str(row.get("location_raw")) or _opt_str(city_state_country)
+
+    total_interactions = row.get("total_interactions")
+    if total_interactions is None:
+        total_interactions = context.get("total_interactions")
 
     return {
         "person_id": str(row.get("id") or context.get("person_id") or ""),
         "name": context.get("name") or row.get("full_name") or "",
         "location": location,
-        "headline": context.get("headline") or row.get("headline"),
-        "summary": row.get("summary") or context.get("summary"),
+        "headline": _opt_str(context.get("headline")) or _opt_str(row.get("headline")),
+        "summary": _opt_str(row.get("summary")) or _opt_str(context.get("summary")),
         "positions": positions,
         "education": education,
         "tech_skills": context.get("tech_skills") or [],
-        "linkedin_url": context.get("linkedin_url") or row.get("public_profile_url"),
-        "profile_picture_url": context.get("profile_picture_url") or row.get("profile_picture_url"),
-        "linkedin_followers": row.get("linkedin_followers"),
-        "linkedin_connections": row.get("linkedin_connections"),
-        "x_twitter_handle": row.get("x_twitter_handle"),
-        "x_twitter_followers": row.get("x_twitter_followers"),
-        "instagram_handle": row.get("ig_handle"),
-        "instagram_followers": row.get("ig_followers"),
+        "linkedin_url": _opt_str(context.get("linkedin_url")) or _opt_str(row.get("public_profile_url")),
+        "profile_picture_url": _opt_str(context.get("profile_picture_url")) or _opt_str(row.get("profile_picture_url")),
+        "linkedin_followers": _opt_int(row.get("linkedin_followers")) or _opt_int(context.get("linkedin_followers")),
+        "linkedin_connections": _opt_int(row.get("linkedin_connections")) or _opt_int(context.get("linkedin_connections")),
+        "x_twitter_handle": (
+            _opt_str(row.get("x_twitter_handle"))
+            or _opt_str(row.get("twitter_handle"))
+            or _opt_str(context.get("x_twitter_handle"))
+        ),
+        "x_twitter_followers": _opt_int(row.get("x_twitter_followers")) or _opt_int(context.get("x_twitter_followers")),
+        "instagram_handle": (
+            _opt_str(row.get("instagram_handle"))
+            or _opt_str(row.get("ig_handle"))
+            or _opt_str(context.get("instagram_handle"))
+        ),
+        "instagram_followers": (
+            _opt_int(row.get("instagram_followers"))
+            or _opt_int(row.get("ig_followers"))
+            or _opt_int(context.get("instagram_followers"))
+        ),
         "inferred_birth_year": inferred_birth_year,
         "inferred_age": inferred_age,
         "years_of_experience": context.get("years_of_experience") or compute_years_of_experience(positions),
-        "total_interactions": row.get("total_interactions"),
+        "total_interactions": total_interactions,
         "base_score": context.get("base_score", 0.0),
         "matched_position_indexes": context.get("matched_position_indexes") or [],
         "trait_scores": context.get("trait_scores") or {},
