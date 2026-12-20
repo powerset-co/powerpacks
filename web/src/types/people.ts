@@ -1,5 +1,7 @@
 // The People API's shapes, field for field with packs/ingestion/primitives/share/web/model.py.
 
+import type { HydratedPersonContext } from "@/lib/api/setPeople"
+
 // The derived buckets the client computes and filters on (lib/people/facets.ts).
 export const LAST = ["< 1 year", "1–2 years", "> 2 years", "Never"] as const
 export type LastBucket = (typeof LAST)[number]
@@ -179,6 +181,8 @@ export interface PersonDetail {
   summary: string
   experiences: string[]
   education: string[]
+  /** Structured hydrated profile from local-search.duckdb when available. */
+  hydrated_context?: HydratedPersonContext | null
 }
 
 /** POST /api/people/worth result row: one parent after the human's worth call. */

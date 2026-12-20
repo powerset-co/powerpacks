@@ -91,4 +91,43 @@ describe("OperatorAttribution (Option C)", () => {
     expect(screen.queryByText(/99 emails/i)).toBeNull()
     expect(screen.queryByText(/42 messages/i)).toBeNull()
   })
+
+  it("does not dump unrelated leaderboard Gmail mailboxes when per-contact gmail_account_details is empty", () => {
+    const attribution: PersonAttribution = {
+      person_id: "p-contact",
+      sources: [{ channel: "gmail", total_interactions: 0, operator_count: 1 }],
+      operators: [
+        {
+          operator_id: "op-sample",
+          operator_name: "Casey Sample",
+          channels: ["gmail"],
+          gmail_interactions: 0,
+          message_interactions: null,
+          gmail_account_details: [],
+          warmth: 0.69,
+        },
+      ],
+      total_interactions: 0,
+      warmth: 0.69,
+    }
+    const directory = {
+      byId: new Map([
+        [
+          "op-sample",
+          {
+            gmail: [
+              "casey@personal.example",
+              "casey@work.example",
+              "casey@advisory.example",
+              "casey@fund.example",
+            ],
+          },
+        ],
+      ]),
+      byName: new Map(),
+    }
+
+    const { operators } = buildOperatorAttribution(attribution, null, directory)
+    expect(operators[0]?.emails).toEqual([])
+  })
 })

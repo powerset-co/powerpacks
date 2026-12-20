@@ -81,6 +81,121 @@ class TemporalAndPeopleSearchTests(unittest.TestCase):
                 set_people.person_detail(root, "p1")
                 mock_get.assert_called_once_with(root, "/v2/contacts/person/p1")
 
+    def test_local_person_detail_reads_duckdb_by_id_or_slug_and_enriches_company_metadata(self) -> None:
+        import json
+        import duckdb
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = root / ".powerpacks" / "search-index" / "local-search.duckdb"
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            with duckdb.connect(str(db_path)) as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE local_companies (
+                        id VARCHAR,
+                        company_name VARCHAR,
+                        logo_url VARCHAR,
+                        headcount BIGINT,
+                        funding_total DOUBLE,
+                        funding_stage INTEGER,
+                        website_domain VARCHAR,
+                        linkedin_url VARCHAR
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    INSERT INTO local_companies VALUES
+                    ('c-acme', 'Example Health', 'https://cdn.example/health.png', 900, 125000000.0, 6, 'health.example', 'https://linkedin.com/company/example-health'),
+                    ('c-bot', 'Example Robotics', 'https://cdn.example/robotics.png', 250, 0.0, 0, '', '')
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE local_person_profiles (
+                        person_id VARCHAR,
+                        full_name VARCHAR,
+                        headline VARCHAR,
+                        summary VARCHAR,
+                        location_raw VARCHAR,
+                        public_identifier VARCHAR,
+                        linkedin_url VARCHAR,
+                        profile_picture_url VARCHAR,
+                        hydrated_context VARCHAR
+                    )
+                    """
+                )
+                hc = {
+                    "person_id": "p-morgan",
+                    "name": "Morgan Example",
+                    "headline": "VP of Engineering at Example Health",
+                    "location": "Springfield, CA",
+                    "summary": "Engineering leader.",
+                    "positions": [
+                        {
+                            "title": "CTO",
+                            "company_name": "Example Robotics",
+                            "company_id": "c-bot",
+                            "is_current": False,
+                            "start_date": "2020-12-01",
+                            "end_date": "2023-06-01",
+                        },
+                        {
+                            "position_title": "VP of Engineering",
+                            "company_name": "Example Health",
+                            "company_id": "c-acme",
+                            "is_current": True,
+                            "start_date": "2026-03-01",
+                            "company_headcount": 0,
+                        },
+                    ],
+                    "education": [
+                        {
+                            "school_name": "State University",
+                            "degree": "MS",
+                            "field_of_study": "Computer Science",
+                            "start_year": 2001,
+                            "end_year": 2002,
+                        }
+                    ],
+                }
+                conn.execute(
+                    "INSERT INTO local_person_profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        "p-morgan",
+                        "Morgan Example",
+                        "VP of Engineering at Example Health",
+                        "Engineering leader.",
+                        "Springfield, CA",
+                        "morgan-example",
+                        "https://www.linkedin.com/in/morgan-example/",
+                        None,
+                        json.dumps(hc),
+                    ],
+                )
+
+            by_id = set_people.person_detail(root, "p-morgan", scope="local")
+            positions = by_id["hydrated_context"]["positions"]
+            # Current role sorts first and receives decoded company metadata from local_companies.
+            self.assertEqual(positions[0]["title"], "VP of Engineering")
+            self.assertEqual(positions[0]["company_logo_url"], "https://cdn.example/health.png")
+            self.assertEqual(positions[0]["company_headcount"], 900)
+            self.assertEqual(positions[0]["company_funding_total"], 125000000.0)
+            self.assertEqual(positions[0]["company_stage"], "SERIES_D")
+            self.assertEqual(positions[0]["company_domain"], "health.example")
+            # Funding stage 0 (VENTURE_UNKNOWN) does not leak as "0".
+            self.assertIsNone(positions[1]["company_stage"])
+            self.assertIsNone(positions[1]["company_funding_total"])
+
+            by_slug = set_people.person_detail(root, "", scope="local", public_identifier="MORGAN-EXAMPLE")
+            self.assertEqual(by_slug["id"], "p-morgan")
+            self.assertEqual(by_slug["hydrated_context"]["education"][0]["school_name"], "State University")
+            self.assertEqual(set_people.extract_linkedin_slug("jordan-%c3%a9xample"), "jordan-éxample")
+
+            with self.assertRaises(KeyError):
+                set_people.person_detail(root, "missing-person", scope="local")
+
 
 if __name__ == "__main__":
     unittest.main()

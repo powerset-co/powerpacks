@@ -116,6 +116,48 @@ function setup(
       return Promise.resolve(json({ sources: [], entries: [], summary: {}, generated_at: "" }))
     }
     if (url === "/api/companies/attribution") return attributionResponse()
+    if (url.startsWith("/api/set-people/person")) {
+      return Promise.resolve(
+        json({
+          id: "p1",
+          full_name: "Ada Lovelace",
+          headline: "Principal Engineer at Stripe",
+          location_raw: "London, UK",
+          hydrated_context: {
+            name: "Ada Lovelace",
+            headline: "Principal Engineer at Stripe",
+            location: "London, UK",
+            summary: "Writes analytical algorithms.",
+            positions: [
+              {
+                title: "Principal Engineer",
+                company_name: "Stripe",
+                company_headcount: 8000,
+                company_stage: "LATE_STAGE",
+                is_current: true,
+                start_date: "2023-01-01",
+              },
+              {
+                title: "Founding Mathematician",
+                company_name: "Analytical Engine Co",
+                is_current: false,
+                start_date: "2019-06-01",
+                end_date: "2022-12-01",
+              },
+            ],
+            education: [
+              {
+                school_name: "University of London",
+                degree: "BS",
+                field_of_study: "Mathematics",
+                start_year: 2015,
+                end_year: 2019,
+              },
+            ],
+          },
+        }),
+      )
+    }
     const raw = sent(init)
     const parsed = typeof raw === "object" && raw !== null ? raw : {}
     if ("include_people" in parsed && parsed.include_people === true) {
@@ -308,4 +350,52 @@ it("keeps the people table readable with dashes when attribution fails", async (
     const rows = within(people).getAllByRole("row").slice(1)
     expect(rows.map((row) => within(row).getAllByRole("cell")[2]?.textContent)).toEqual(["—", "—"])
   })
+})
+
+it("opens the shared hydrated person drawer when clicking a person in local or cloud company view", async () => {
+  const { fetch } = setup(() => Promise.resolve(json({ attribution: { p1: ADA_ATTRIBUTION } })))
+  const results = await screen.findByRole("region", { name: "Companies" })
+  fireEvent.click(within(results).getByRole("button", { name: "Stripe" }))
+  const people = await screen.findByRole("region", { name: "People" })
+
+  const adaButton = await within(people).findByRole("button", { name: "Ada Lovelace" })
+  fireEvent.click(adaButton)
+
+  const drawer = await screen.findByRole("complementary", { name: "Ada Lovelace" })
+  expect(await within(drawer).findByText("Founding Mathematician")).toBeTruthy()
+  expect(within(drawer).getByText("Analytical Engine Co")).toBeTruthy()
+  expect(within(drawer).getByText(/8,000 people · Late Stage/)).toBeTruthy()
+  expect(within(drawer).getByText("Writes analytical algorithms.")).toBeTruthy()
+  expect(within(drawer).getByText("University of London")).toBeTruthy()
+  expect(within(drawer).getByText("Jordan Bravo")).toBeTruthy()
+  expect(
+    fetch.mock.calls.some(
+      ([url]) =>
+        typeof url === "string" &&
+        url.includes("/api/set-people/person") &&
+        url.includes("person_id=p1") &&
+        url.includes("scope=local"),
+    ),
+  ).toBe(true)
+
+  // Switch to the cloud set scope and verify clicking Ada opens the same drawer with cloud scope.
+  fireEvent.click(within(drawer).getByRole("button", { name: "Close details" }))
+  fireEvent.click(screen.getByRole("button", { name: "← Back to results" }))
+  pick("Search in", /Team/)
+  const cloudResults = await screen.findByRole("region", { name: "Companies" })
+  fireEvent.click(within(cloudResults).getByRole("button", { name: "Stripe" }))
+  const cloudPeople = await screen.findByRole("region", { name: "People" })
+  fireEvent.click(await within(cloudPeople).findByRole("button", { name: "Ada Lovelace" }))
+
+  const cloudDrawer = await screen.findByRole("complementary", { name: "Ada Lovelace" })
+  expect(await within(cloudDrawer).findByText("Founding Mathematician")).toBeTruthy()
+  expect(
+    fetch.mock.calls.some(
+      ([url]) =>
+        typeof url === "string" &&
+        url.includes("/api/set-people/person") &&
+        url.includes("person_id=p1") &&
+        url.includes("scope=t-1"),
+    ),
+  ).toBe(true)
 })

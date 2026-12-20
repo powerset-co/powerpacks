@@ -24,6 +24,7 @@ export function DetailSections({ row, detail, section, onRefresh }: DetailSectio
   if (row.linkedin_only) return <ProfileSection detail={detail} />
   return (
     <>
+      <ProfileSection detail={detail} showLocation={false} />
       <DecisionSection row={row} detail={detail} onRefresh={onRefresh} {...section("decision")} />
       <FactsSection detail={detail} {...section("facts")} />
       {detail.events.length ? (

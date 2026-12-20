@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 import threading
 from dataclasses import asdict, astuple, dataclass, fields
@@ -27,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from packs.indexing.lib.drop_people import INDEX_RELATIVE, drop_people
+from packs.shared.web.set_people import extract_linkedin_slug, local_person_detail
 from packs.ingestion.primitives.common.jsonio import parse_json_object
 from packs.ingestion.primitives.deep_context_v2.db import queries_review, queries_share
 from packs.ingestion.primitives.deep_context_v2.db.queries_share import Labels, Tags
@@ -145,6 +147,7 @@ class PersonDetail:
     summary: str
     experiences: tuple[str, ...]
     education: tuple[str, ...]
+    hydrated_context: dict[str, Any] | None = None
 
 
 def _events(facts: dict[str, Any]) -> tuple[FactEvent, ...]:
@@ -467,6 +470,7 @@ class SharePeople:
         held = queries_share.current_tags(self.conn, (parent_id,)).get(parent_id)
         worth = self.conn.execute("SELECT reason FROM current_worth WHERE parent_id = ?", (parent_id,)).fetchone()
         imported = self._imported_profile(parent_id, row["linkedin_url"])
+        hydrated_context = self._local_hydrated_context(row["public_identifier"], row["linkedin_url"])
         name = row["name"]
         known_as = (str(facts.get("canonical_name") or ""), *(member.display_name for member in members),
                     *(str(alias) for alias in facts.get("aliases") or []))
@@ -502,7 +506,23 @@ class SharePeople:
             summary=imported.get("summary", ""),
             experiences=imported.get("experiences", ()),
             education=imported.get("education", ()),
+            hydrated_context=hydrated_context,
         )
+
+    def _local_hydrated_context(self, public_identifier: str, linkedin_url: str) -> dict[str, Any] | None:
+        """Read full structured work/education/company metadata from local-search.duckdb when present."""
+        slug = extract_linkedin_slug(public_identifier or linkedin_url)
+        if not slug:
+            return None
+        db_path = self.data_root / INDEX_RELATIVE
+        if not db_path.is_file():
+            return None
+        try:
+            detail = local_person_detail(db_path, public_identifier=slug)
+        except Exception:
+            logging.getLogger(__name__).warning("Failed reading local hydrated profile for %s", slug, exc_info=True)
+            return None
+        return detail.get("hydrated_context") if isinstance(detail, dict) else None
 
     def _imported_profile(self, parent_id: str, url: str) -> dict[str, Any]:
         """The family's imported LinkedIn profile as the review card draws it (review/decisions.py

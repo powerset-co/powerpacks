@@ -408,15 +408,27 @@ def persistent_handler(root: Path) -> type[BaseHTTPRequestHandler]:
                 return
             if parsed.path == "/api/set-people/person":
                 _load_project_packages(root)
-                person_id = urllib.parse.parse_qs(parsed.query).get("person_id", [""])[0]
+                qs = urllib.parse.parse_qs(parsed.query)
+                person_id = qs.get("person_id", [""])[0]
+                scope = qs.get("scope", [""])[0]
+                public_identifier = qs.get("public_identifier", [""])[0]
                 try:
-                    self._json(set_people.person_detail(root, person_id))
+                    self._json(
+                        set_people.person_detail(
+                            root,
+                            person_id,
+                            scope=scope,
+                            public_identifier=public_identifier,
+                        )
+                    )
                 except ValueError as error:
                     self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+                except (FileNotFoundError, KeyError) as error:
+                    self._json({"error": str(error)}, HTTPStatus.NOT_FOUND)
                 except urllib.error.HTTPError as error:
                     self._json({"error": _api_error(error)}, HTTPStatus(error.code))
                 except Exception as error:
-                    logging.getLogger(__name__).exception("Reading set person %s failed", person_id)
+                    logging.getLogger(__name__).exception("Reading set person %s failed", person_id or public_identifier)
                     self._json({"error": str(error)}, HTTPStatus.BAD_GATEWAY)
                 return
             if parsed.path == "/api/artifact/preview":

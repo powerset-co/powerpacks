@@ -83,6 +83,7 @@ it("searches all people in a set and opens a profile drawer with current and pas
               {
                 title: "VP of Engineering",
                 company_name: "Headway",
+                company_stage: "SERIES_D",
                 is_current: true,
                 start_date: "2026-03-01",
               },
@@ -92,6 +93,15 @@ it("searches all people in a set and opens a profile drawer with current and pas
                 is_current: false,
                 start_date: "2020-12-01",
                 end_date: "2023-06-01",
+              },
+            ],
+            education: [
+              {
+                school_name: "UIUC",
+                degree: "MS",
+                field_of_study: "Computer Science",
+                start_year: 2001,
+                end_year: 2002,
               },
             ],
           },
@@ -150,7 +160,11 @@ it("searches all people in a set and opens a profile drawer with current and pas
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes("search=rag"))).toBe(true))
 
   fireEvent.click(screen.getByRole("button", { name: "Raghavendra Prabhu" }))
-  expect(await screen.findByText(/CTO \/ Head of Engineering · Covariant/)).toBeTruthy()
+  expect(await screen.findByText("CTO / Head of Engineering")).toBeTruthy()
+  expect(screen.getByText("Covariant")).toBeTruthy()
+  expect(screen.getByText(/Series D/)).toBeTruthy()
+  expect(screen.getByText("Dec 2020 – Jun 2023")).toBeTruthy()
+  expect(screen.getByText("UIUC")).toBeTruthy()
   expect(screen.getByText("Current")).toBeTruthy()
   expect(screen.getByText("Past")).toBeTruthy()
 })
