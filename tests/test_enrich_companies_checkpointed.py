@@ -881,6 +881,219 @@ class EnrichCompaniesCheckpointedTests(unittest.TestCase):
             )
             self.assertEqual(uncached_rec_est["calls"], 1)
 
+    def test_strip_disqualified_vbs_enforces_public_exited_and_institutional_rules(self) -> None:
+        # Public / acquired / exited companies NEVER retain venture_backed_startup
+        self.assertEqual(
+            stage.normalize_classification_output({
+                "entity_types": ["venture_backed_startup"],
+                "sector_types": ["saas", "saas"],
+                "ownership_status": "PUBLIC",
+            })["entity_types"],
+            [],
+        )
+        self.assertEqual(
+            stage.normalize_classification_output({
+                "entity_types": ["venture_backed_startup", "bank"],
+                "ownership_status": "ACQUIRED_OR_MERGED",
+            })["entity_types"],
+            ["bank"],
+        )
+        self.assertEqual(
+            stage.normalize_classification_output({
+                "entity_types": ["venture_backed_startup"],
+                "funding_stage": "EXITED",
+            })["entity_types"],
+            [],
+        )
+        # Mutually exclusive institutional types strip venture_backed_startup
+        for excl in ("nonprofit", "government_public_sector", "vc_firm", "pe_firm", "foundation_endowment", "sovereign_wealth_fund", "family_office"):
+            out = stage.normalize_classification_output({"entity_types": [excl, "venture_backed_startup"]})
+            self.assertEqual(out["entity_types"], [excl], excl)
+        # Private neobank / insurtech / club startups legitimately keep venture_backed_startup
+        out_neobank = stage.normalize_classification_output({
+            "entity_types": ["venture_backed_startup", "bank"],
+            "ownership_status": "PRIVATE",
+            "funding_stage": "SERIES_C",
+        })
+        self.assertEqual(out_neobank["entity_types"], ["venture_backed_startup", "bank"])
+
+    def test_curated_canon_overrides_stale_artifact_tags_and_guards_domain_conflicts(self) -> None:
+        from packs.indexing.lib import company_curated_canon as canon_lib
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            canon_file = root / "curated_canon.jsonl"
+            self._write_jsonl(canon_file, [{
+                "canonical_name": "MegaCloud",
+                "slugs": ["megacloud"],
+                "domains": ["megacloud.example"],
+                "ownership_status": "PUBLIC",
+                "entity_types": [],
+                "sector_types": ["infra_devtools", "physical_compute"],
+                "source": "test_canon",
+            }])
+            input_path = root / "input.jsonl"
+            artifact_path = root / "artifact.jsonl"
+            output_path = root / "out.jsonl"
+            self._write_jsonl(input_path, [
+                # Matched by company_public_identifier (no linkedin_url on input row!)
+                {"company_urn": "urn:li:company:101", "company_name": "MegaCloud", "company_public_identifier": "megacloud"},
+                # Same slug but conflicting domain -> must NOT override
+                {"company_urn": "urn:li:company:102", "company_name": "OtherCo", "company_public_identifier": "megacloud", "website_domain": "otherco.example"},
+            ])
+            self._write_jsonl(artifact_path, [
+                {
+                    "company_urn": "seed-101",
+                    "company_name": "MegaCloud",
+                    "linkedin_url": "https://www.linkedin.com/company/megacloud",
+                    "website_domain": "megacloud.example",
+                    "entity_types": ["venture_backed_startup"],
+                    "sector_types": ["saas", "fintech", "iot", "infra_devtools"],
+                    "word_text": "venture backed startup saas fintech iot",
+                    "semantic_text": "MegaCloud operates global cloud infrastructure.",
+                    "doc2query": ["megacloud cloud"],
+                    "confidence_score": 0.9,
+                },
+                {
+                    "company_urn": "seed-102",
+                    "company_name": "OtherCo",
+                    "linkedin_url": "https://www.linkedin.com/company/megacloud",
+                    "website_domain": "otherco.example",
+                    "entity_types": ["venture_backed_startup"],
+                    "sector_types": ["fintech"],
+                    "word_text": "venture backed startup fintech",
+                    "semantic_text": "OtherCo builds fintech tools.",
+                    "doc2query": ["otherco"],
+                    "confidence_score": 0.9,
+                },
+            ])
+            canon_lib.clear_cache()
+            with mock.patch.object(canon_lib, "CANON_PATH", canon_file):
+                canon_lib.clear_cache()
+                manifest = stage.run(Namespace(
+                    input=str(input_path),
+                    output=str(output_path),
+                    output_dir=str(root / "cp"),
+                    checkpoint_every=100,
+                    provider="artifact",
+                    artifact_path=str(artifact_path),
+                    artifact_missing_policy="error",
+                    dry_run=False,
+                    estimate=False,
+                    allow_paid=False,
+                    model=None,
+                    api_key=None,
+                    base_url=None,
+                    force=False,
+                    stop_after_chunks=None,
+                ))
+            canon_lib.clear_cache()
+            self.assertEqual(manifest["status"], "completed")
+            rows = {r["company_urn"]: r for line in output_path.read_text().splitlines() for r in [json.loads(line)]}
+            self.assertEqual(rows["urn:li:company:101"]["entity_types"], [])
+            self.assertEqual(rows["urn:li:company:101"]["sector_types"], ["infra_devtools", "physical_compute"])
+            self.assertEqual(rows["urn:li:company:101"]["ownership_status"], "PUBLIC")
+            self.assertEqual(rows["urn:li:company:101"]["word_text"], "infra devtools physical compute")
+            # Conflicting domain preserved its own tags
+            self.assertEqual(rows["urn:li:company:102"]["entity_types"], ["venture_backed_startup"])
+            self.assertEqual(rows["urn:li:company:102"]["sector_types"], ["fintech"])
+
+    def test_curated_canon_rejects_homonyms_preserves_source_slug_and_cleans_word_text(self) -> None:
+        from packs.indexing.lib import company_curated_canon as canon_lib
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            canon_file = root / "curated_canon.jsonl"
+            self._write_jsonl(canon_file, [
+                {
+                    "canonical_name": "Flex",
+                    "slugs": ["flex-fintech"],
+                    "domains": ["flexfintech.example"],
+                    "ownership_status": "PRIVATE",
+                    "entity_types": ["venture_backed_startup"],
+                    "sector_types": ["fintech"],
+                },
+                {
+                    "canonical_name": "Flex",
+                    "slugs": ["flex-mfg"],
+                    "domains": ["flexmfg.example"],
+                    "ownership_status": "PUBLIC",
+                    "entity_types": [],
+                    "sector_types": ["hardware"],
+                },
+            ])
+            canon_lib.clear_cache()
+            # 1. Name-only lookup on homonym "Flex" must return None (never pick arbitrarily!)
+            self.assertIsNone(canon_lib.lookup_curated_canon({"company_name": "Flex"}, canon_path=canon_file))
+            # Slugged lookup still resolves deterministically
+            self.assertEqual(
+                canon_lib.lookup_curated_canon({"company_name": "Flex", "linkedin_url": "https://linkedin.com/company/flex-mfg"}, canon_path=canon_file)["sector_types"],
+                ["hardware"],
+            )
+            # 2. Source row's company_linkedin_url takes precedence over artifact's conflicting linkedin_url
+            with mock.patch.object(canon_lib, "CANON_PATH", canon_file):
+                canon_lib.clear_cache()
+                overlaid = stage.apply_curated_canon(
+                    {
+                        "company_urn": "urn:li:company:201",
+                        "company_name": "Flex",
+                        "linkedin_url": "https://linkedin.com/company/flex-fintech",
+                        "entity_types": ["venture_backed_startup"],
+                        "sector_types": ["fintech"],
+                        "word_text": "venture backed startup fintech",
+                    },
+                    source_row={
+                        "company_name": "Flex",
+                        "company_linkedin_url": "https://linkedin.com/company/flex-mfg",
+                    },
+                )
+            canon_lib.clear_cache()
+            self.assertEqual(overlaid["entity_types"], [])
+            self.assertEqual(overlaid["sector_types"], ["hardware"])
+            self.assertEqual(overlaid["word_text"], "hardware")
+
+            # 3. Stripping VBS on public / EXITED non-canon rows also cleans stale word_text!
+            pub_out = stage.normalize_classification_output({
+                "entity_types": ["venture_backed_startup"],
+                "sector_types": ["saas", "fintech"],
+                "ownership_status": "PUBLIC",
+                "word_text": "venture backed startup saas fintech",
+            })
+            self.assertEqual(pub_out["entity_types"], [])
+            self.assertEqual(pub_out["word_text"], "saas fintech")
+
+            exited_out = stage.normalize_classification_output({
+                "entity_types": ["venture_backed_startup"],
+                "sector_types": [],
+                "funding_stage": "EXITED",
+                "word_text": "venture backed startup",
+            })
+            self.assertEqual(exited_out["entity_types"], [])
+            self.assertEqual(exited_out["word_text"], "")
+
+            # 4. Merge path preserves intentional empty word_text clearing for PUBLIC and EXITED
+            for extra in ({"ownership_status": "PUBLIC"}, {"funding_stage": "EXITED"}):
+                merged_pub = stage.merge_enrichment(
+                    {
+                        "company_urn": "urn:li:company:202",
+                        "company_name": "MatureCorp",
+                        "entity_types": ["venture_backed_startup"],
+                        "sector_types": [],
+                        "word_text": "venture backed startup",
+                        **extra,
+                    },
+                    {
+                        "entity_types": ["venture_backed_startup"],
+                        "sector_types": [],
+                        "confidence_score": 0.9,
+                        "doc2query": ["mature corp"],
+                        "semantic_text": "MatureCorp enterprise services.",
+                        "word_text": "venture backed startup",
+                    },
+                )
+                self.assertEqual(merged_pub["entity_types"], [], extra)
+                self.assertEqual(merged_pub["word_text"], "", extra)
+
 
 if __name__ == "__main__":
     unittest.main()
