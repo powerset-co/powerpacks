@@ -32,7 +32,8 @@ import { Button } from "../ui/button"
 import { AppFeedback } from "./AppFeedback"
 import { Avatar } from "./Avatar"
 import { CheckIcon, CLOSE_MARK } from "./icons/actions"
-import { CirclePlus } from "lucide-react"
+import { CirclePlus, TrendingUp } from "lucide-react"
+import { isHillclimbAuthorized } from "@/lib/api/hillclimb"
 import { SettingsIcon, SetupIcon } from "./icons/nav"
 import { ProgressBar } from "./ProgressBar"
 import { RelayDot } from "./RelayDot"
@@ -488,6 +489,17 @@ function Profile({ rail }: { rail: boolean }) {
       >
         Settings
       </MenuItem>
+      {isHillclimbAuthorized(data) && (
+        <MenuItem
+          onClick={() => {
+            close()
+            void navigate("/hillclimb")
+          }}
+        >
+          <TrendingUp className="mr-2 size-3.5 shrink-0 text-muted-foreground" />
+          Hill climb
+        </MenuItem>
+      )}
       <MenuItem
         onClick={() => {
           close()

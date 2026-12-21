@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import ipaddress
 import json
 import logging
 import os
@@ -66,7 +67,7 @@ from typing import Any
 
 from packs.powerset.primitives.install.controller import InstallController, permission_app
 from packs.powerset.primitives.install.status import InstallStatus
-from packs.shared.web import account, artifacts, features, feedback, providers, search_scope, set_people
+from packs.shared.web import account, artifacts, features, feedback, hillclimb, providers, search_scope, set_people
 from packs.shared.web.app import AppRoutes
 
 PRIMITIVE = "reconcile_review_web"  # the health identity every Powerpacks page has answered with
@@ -353,6 +354,38 @@ def persistent_handler(root: Path) -> type[BaseHTTPRequestHandler]:
                 return
             if parsed.path == "/api/account":
                 self._json(account.read(root))
+                return
+            if parsed.path == "/api/powerset/hillclimb-token":
+                peer_ip = (self.client_address[0] if self.client_address else "").strip()
+                try:
+                    peer_is_loopback = ipaddress.ip_address(peer_ip).is_loopback
+                except ValueError:
+                    peer_is_loopback = False
+                if not peer_is_loopback:
+                    self._json({"error": "loopback peer required"}, HTTPStatus.FORBIDDEN)
+                    return
+                origin = (self.headers.get("Origin") or "").strip()
+                host = (self.headers.get("Host") or "").strip()
+                scheme = "https" if getattr(self.connection, "cipher", None) else "http"
+                hostname = (urllib.parse.urlsplit(f"//{host}").hostname or "").lower()
+                sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+                if hostname not in {"127.0.0.1", "localhost", "::1"}:
+                    self._json({"error": "loopback host required"}, HTTPStatus.FORBIDDEN)
+                    return
+                if origin and origin != f"{scheme}://{host}":
+                    self._json({"error": "cross-origin request rejected"}, HTTPStatus.FORBIDDEN)
+                    return
+                if sec_fetch_site and sec_fetch_site not in {"same-origin", "none"}:
+                    self._json({"error": "cross-site request rejected"}, HTTPStatus.FORBIDDEN)
+                    return
+                try:
+                    self._json(hillclimb.embed_token(root))
+                except PermissionError as error:
+                    self._json({"error": str(error)}, HTTPStatus.FORBIDDEN)
+                except SystemExit:
+                    self._json({"error": "Sign in to Powerset again"}, HTTPStatus.UNAUTHORIZED)
+                except OSError as error:
+                    self._json({"error": str(error)}, HTTPStatus.BAD_GATEWAY)
                 return
             if parsed.path == "/api/settings/providers":
                 self._json(providers.read(root))

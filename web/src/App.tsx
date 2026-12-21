@@ -21,6 +21,7 @@ import { SearchesPage } from "@/pages/searches/SearchesPage"
 import { SetsPage } from "@/pages/sets/SetsPage"
 import { AccountsPage } from "@/pages/settings/AccountsPage"
 import { SettingsPage } from "@/pages/settings/SettingsPage"
+import { HillclimbPage } from "@/pages/hillclimb/HillclimbPage"
 import { RefreshPage } from "@/pages/tasks/RefreshPage"
 
 // The side nav, then the page: the page owns its own scrolling and any panel of its own.
@@ -97,6 +98,7 @@ export function App() {
             <Route path="/team" element={<TeamPage />} />
             <Route path="/tasks" element={<RefreshPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/hillclimb" element={<HillclimbPage />} />
             {desktop ? <Route path="/debug/broken" element={<BrokenPage />} /> : null}
             <Route path="*" element={<Navigate to={HOME.href} replace />} />
           </Route>

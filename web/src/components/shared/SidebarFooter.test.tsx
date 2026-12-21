@@ -31,6 +31,7 @@ function mount(rail = false) {
       <MemoryRouter initialEntries={["/agent"]}>
         <Routes>
           <Route path="/settings" element={<p>Settings page</p>} />
+          <Route path="/hillclimb" element={<p>Hill climb page</p>} />
           <Route path="*" element={null} />
         </Routes>
         <SidebarFooter rail={rail} />
@@ -491,4 +492,30 @@ it("hides Add more sources when any message source is linked (including not-yet-
   })
   mount()
   expect(await screen.findByText("Add more sources")).toBeTruthy()
+})
+
+it("shows Hill climb in the profile dropdown ONLY for arthur@powerset.co and navigates to /hillclimb", async () => {
+  auth.fetchAccount.mockResolvedValue({
+    signed_in: true,
+    email: "teammate@powerset.co",
+    name: "Teammate",
+    picture: null,
+  })
+  mount()
+  fireEvent.click(await screen.findByRole("button", { name: "Account" }))
+  expect(screen.queryByRole("menuitem", { name: "Hill climb" })).toBeNull()
+
+  cleanup()
+  auth.fetchAccount.mockResolvedValue({
+    signed_in: true,
+    email: "Arthur@Powerset.co",
+    name: "Arthur",
+    picture: null,
+  })
+  mount()
+  fireEvent.click(await screen.findByRole("button", { name: "Account" }))
+  const item = await screen.findByRole("menuitem", { name: "Hill climb" })
+  fireEvent.click(item)
+  expect(await screen.findByText("Hill climb page")).toBeTruthy()
+  expect(screen.queryByRole("menu")).toBeNull()
 })

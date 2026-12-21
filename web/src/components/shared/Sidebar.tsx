@@ -23,7 +23,7 @@ import {
   TeamIcon,
 } from "./icons/nav"
 import { BookIcon, HiveIcon } from "./icons/actions"
-import { Building2, CircleUserRound, Trophy } from "lucide-react"
+import { Building2, CircleUserRound, TrendingUp, Trophy } from "lucide-react"
 import { PowersetMark } from "./PowersetMark"
 import { useStoredSize } from "@/hooks/useStoredSize"
 
@@ -44,6 +44,7 @@ const ICONS: Record<PageKey, ComponentType<SVGProps<SVGSVGElement>>> = {
   team: TeamIcon,
   tasks: TasksIcon,
   settings: SettingsIcon,
+  hillclimb: TrendingUp,
   accounts: CircleUserRound,
 }
 

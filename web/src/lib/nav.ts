@@ -14,6 +14,7 @@ export type PageKey =
   | "team"
   | "tasks"
   | "settings"
+  | "hillclimb"
 
 export interface Page {
   key: PageKey
@@ -49,8 +50,9 @@ export const PAGES: readonly Page[] = isDesktop()
 /** The page a routed path belongs to: its href or a path under it; any other path is HOME,
  *  which the router's catch-all redirects to. */
 export function pageAt(pathname: string): Page {
-  // Out of the side nav for now; the debug menu opens it.
+  // Out of the side nav for now; the debug menu / profile menu opens these.
   if (pathname === "/settings") return { key: "settings", label: "Settings", href: "/settings" }
+  if (pathname === "/hillclimb") return { key: "hillclimb", label: "Hill climb", href: "/hillclimb" }
   if (pathname === AGENT.href || pathname.startsWith(`${AGENT.href}/`)) return AGENT
   return PAGES.find(({ href }) => pathname === href || pathname.startsWith(`${href}/`)) ?? HOME
 }
