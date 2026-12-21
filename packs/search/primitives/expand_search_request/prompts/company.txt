@@ -213,16 +213,8 @@ Extract company type qualifiers:
   - "CTOs at public companies" → company_types: ["public"]
   - "people at unicorn companies" → company_types: ["unicorn"]
 
-**CUSTOMER TYPES:**
-Extract customer/business model type:
-- customer_types: Customer type for filtering
-  - **"Business (B2B)"**: Companies selling to businesses
-  - **"Consumer (B2C)"**: Companies selling to consumers
-  - **"Government (B2G)"**: Companies selling to government
-  - **"Both"**: Both B2B and B2C
-- Examples:
-  - "engineers at B2B companies" → customer_types: ["Business (B2B)"]
-  - "CTOs at consumer tech companies" → customer_types: ["Consumer (B2C)"]
+**CUSTOMER TYPES (DISABLED):**
+- Always return `customer_types: []` — do NOT extract B2B/B2C/B2G customer_types filters. Keep terms like "B2B", "enterprise", "consumer", or "B2C" in `company_semantic_queries` instead so sparse customer_type fields never hard-exclude matching companies.
 
 **FUNDING - INVESTORS:**
 Extract investor/VC names:

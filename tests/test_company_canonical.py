@@ -154,12 +154,89 @@ class CompanyCanonicalUnificationTests(unittest.TestCase):
         self.assertEqual(len(companies), 5)
 
     def test_accented_location_mapping_keys_match_ascii_and_accented(self) -> None:
-        from packs.search.core.location import normalize_location_fields
+        from packs.search.core.location import (
+            city_state_country_aliases,
+            expand_city_variants,
+            metro_suburb_fallbacks,
+            normalize_location_fields,
+        )
 
         zurich_ascii = normalize_location_fields(city="Zurich", state="Zurich", country="Switzerland")
         zurich_acc = normalize_location_fields(city="Zürich", state="Zürich", country="Switzerland")
         self.assertEqual(zurich_ascii["metro_areas"], zurich_acc["metro_areas"])
         self.assertTrue(zurich_ascii["metro_areas"])
+
+        # Hong Kong SAR -> Hong Kong + APAC + city-state country aliases
+        hk = normalize_location_fields(city="", state="", country="Hong Kong SAR")
+        self.assertEqual(hk["country"], "Hong Kong")
+        self.assertEqual(hk["macro_region"], "APAC")
+        self.assertIn("Hong Kong SAR", city_state_country_aliases("Hong Kong"))
+
+        # Dirty duplicated ", <state>" city suffix stripped on ingest AND matched via city variants
+        madrid = normalize_location_fields(city="Madrid, Community of Madrid", state="Community of Madrid", country="Spain")
+        self.assertEqual(madrid["city"], "Madrid")
+        self.assertIn("Madrid Metropolitan Area", madrid["metro_areas"])
+        self.assertIn("Madrid, Community of Madrid", expand_city_variants("Madrid"))
+
+        # Greater Boston suburbs (Sudbury, MA) & Metro Manila cities (Pasig, NCR)
+        sudbury = normalize_location_fields(city="Sudbury", state="Massachusetts", country="United States")
+        self.assertIn("Boston Metropolitan Area", sudbury["metro_areas"])
+        pasig = normalize_location_fields(city="Pasig", state="National Capital Region", country="Philippines")
+        self.assertIn("Manila Metropolitan Area", pasig["metro_areas"])
+        self.assertTrue(metro_suburb_fallbacks("Boston Metropolitan Area"))
+        self.assertTrue(metro_suburb_fallbacks("Manila Metropolitan Area"))
+        self.assertEqual(metro_suburb_fallbacks("San Francisco Bay Area"), [])
+
+        # Regression checks: bare homonym suburbs stay exact-city (never falsely collapse to Boston),
+        # Luxembourg is NOT expanded to country-wide, and Manila/Boston metro filters validate cleanly
+        # even under location_filter_mode="all".
+        from packs.search.core.location import unambiguous_metro_areas_for_city
+        from packs.search.primitives.deep_search.location_scope import prefer_metro_area_filters
+        import sys
+        from pathlib import Path
+        shared_dir = str(Path(__file__).resolve().parents[1] / "packs/search/primitives/shared")
+        lib_dir = str(Path(__file__).resolve().parents[1] / "packs/search/primitives/lib")
+        for d in (shared_dir, lib_dir):
+            if d not in sys.path:
+                sys.path.insert(0, d)
+        import search_common
+
+        for bare in ("Salem", "Lexington", "Concord", "Newton"):
+            self.assertEqual(unambiguous_metro_areas_for_city(bare), [])
+            self.assertEqual(prefer_metro_area_filters({"cities": [bare]}), {"cities": [bare]})
+        self.assertEqual(city_state_country_aliases("Luxembourg"), [])
+
+        manila_filt = search_common.filters_from_role_payload(
+            {"metro_areas": ["Manila Metropolitan Area"], "location_filter_mode": "all"}
+        )
+        self.assertIsNotNone(manila_filt)
+        self.assertEqual(manila_filt[0], "Or")
+        manila_all_with_country = search_common.filters_from_role_payload(
+            {"metro_areas": ["Manila Metropolitan Area"], "countries": ["Philippines"], "location_filter_mode": "all"}
+        )
+        self.assertEqual(manila_all_with_country[0], "And")
+        self.assertEqual(manila_all_with_country[1][1][0], "Or")
+
+        # City-state country fallback must stay OR-grouped with its city clause even under
+        # conjunctive modes (cities+countries or location_filter_mode=all), so blank-city
+        # Hong Kong SAR profiles still match.
+        hk_only = search_common.filters_from_role_payload({"cities": ["Hong Kong"]})
+        self.assertEqual(hk_only[0], "Or")
+        self.assertIn(("country", "In", ["Hong Kong", "Hong Kong SAR"]), hk_only[1])
+
+        hk_all = search_common.filters_from_role_payload(
+            {"cities": ["Hong Kong"], "location_filter_mode": "all"}
+        )
+        self.assertEqual(hk_all[0], "Or")
+        self.assertIn(("country", "In", ["Hong Kong", "Hong Kong SAR"]), hk_all[1])
+
+        hk_city_and_country = search_common.filters_from_role_payload(
+            {"cities": ["Hong Kong"], "countries": ["Hong Kong"]}
+        )
+        self.assertEqual(hk_city_and_country[0], "And")
+        self.assertEqual(hk_city_and_country[1][0][0], "Or")
+        self.assertIn(("country", "In", ["Hong Kong", "Hong Kong SAR"]), hk_city_and_country[1][0][1])
+        self.assertEqual(hk_city_and_country[1][1], ("country", "In", ["Hong Kong", "Hong Kong SAR"]))
 
     def test_rapidapi_zero_company_id_is_no_id(self) -> None:
         first = {"company_name": "Powertronix", "company_key": "rapidapi:0", "rapidapi_company_id": "0"}

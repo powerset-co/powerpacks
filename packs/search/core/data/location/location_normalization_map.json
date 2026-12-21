@@ -1213,6 +1213,426 @@
     ],
     "zürich|zürich|switzerland": [
       "Zurich Metropolitan Area"
+    ],
+    "cambridge|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "somerville|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "newton|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "waltham|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "brookline|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "wellesley|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "lexington|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "sudbury|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "needham|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "watertown|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "quincy|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "burlington|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "bedford|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "concord|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "acton|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "framingham|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "natick|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "woburn|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "andover|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "medford|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "malden|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "arlington|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "belmont|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "winchester|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "wayland|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "weston|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "lincoln|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "dedham|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "milton|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "hingham|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "chestnut hill|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "charlestown|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "allston|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "brighton|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "salem|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "beverly|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "lowell|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "peabody|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "danvers|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "wakefield|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "stoneham|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "melrose|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "reading|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "north reading|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "wilmington|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "billerica|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "chelmsford|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "marlborough|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "southborough|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "westborough|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "hopkinton|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "ashland|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "holliston|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "sherborn|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "dover|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "medfield|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "norwood|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "canton|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "sharon|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "stoughton|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "randolph|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "braintree|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "weymouth|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "cohasset|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "scituate|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "marshfield|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "duxbury|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "hanover|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "norwell|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "rockland|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "abington|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "brockton|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "gloucester|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "marblehead|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "swampscott|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "lynn|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "revere|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "chelsea|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "everett|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "winthrop|massachusetts|united states": [
+      "Boston Metropolitan Area"
+    ],
+    "manila|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "manila|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "makati|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "makati|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "makati|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "taguig|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "taguig|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "taguig|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "pasig|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "pasig|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "pasig|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "quezon city|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "quezon city|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "quezon city|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "mandaluyong|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "mandaluyong|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "mandaluyong|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "paranaque|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "paranaque|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "paranaque|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "parañaque|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "parañaque|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "parañaque|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "pasay|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "pasay|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "pasay|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "muntinlupa|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "muntinlupa|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "muntinlupa|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "san juan|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "san juan|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "san juan|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "marikina|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "marikina|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "marikina|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "las pinas|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "las pinas|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "las pinas|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "las piñas|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "las piñas|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "las piñas|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "caloocan|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "caloocan|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "caloocan|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "malabon|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "malabon|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "malabon|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "navotas|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "navotas|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "navotas|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "valenzuela|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "valenzuela|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "valenzuela|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "pateros|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "pateros|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "pateros|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "bonifacio global city|national capital region|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "bonifacio global city|metro manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "bonifacio global city|manila|philippines": [
+      "Manila Metropolitan Area"
+    ],
+    "madrid|community of madrid|spain": [
+      "Madrid Metropolitan Area"
     ]
   },
   "location_raw_overrides": {
@@ -3660,6 +4080,322 @@
     ],
     "victoria": [
       ""
+    ],
+    "salem": [
+      "",
+      "United States"
+    ],
+    "lexington": [
+      "",
+      "United States"
+    ],
+    "concord": [
+      "",
+      "United States"
+    ],
+    "newton": [
+      "",
+      "United States"
+    ],
+    "bedford": [
+      "",
+      "United States"
+    ],
+    "medford": [
+      "",
+      "United States"
+    ],
+    "milton": [
+      "",
+      "United States"
+    ],
+    "winchester": [
+      "",
+      "United States"
+    ],
+    "lincoln": [
+      "",
+      "United States"
+    ],
+    "canton": [
+      "",
+      "United States"
+    ],
+    "sharon": [
+      "",
+      "United States"
+    ],
+    "norwood": [
+      "",
+      "United States"
+    ],
+    "randolph": [
+      "",
+      "United States"
+    ],
+    "reading": [
+      "",
+      "United States"
+    ],
+    "wilmington": [
+      "",
+      "United States"
+    ],
+    "ashland": [
+      "",
+      "United States"
+    ],
+    "dover": [
+      "",
+      "United States"
+    ],
+    "rockland": [
+      "",
+      "United States"
+    ],
+    "hanover": [
+      "",
+      "United States"
+    ],
+    "acton": [
+      "",
+      "United States"
+    ],
+    "quincy": [
+      "",
+      "United States"
+    ],
+    "beverly": [
+      "",
+      "United States"
+    ],
+    "wakefield": [
+      "",
+      "United States"
+    ],
+    "melrose": [
+      "",
+      "United States"
+    ],
+    "belmont": [
+      "",
+      "United States"
+    ],
+    "lowell": [
+      "",
+      "United States"
+    ],
+    "peabody": [
+      "",
+      "United States"
+    ],
+    "danvers": [
+      "",
+      "United States"
+    ],
+    "marlborough": [
+      "",
+      "United States"
+    ],
+    "malden": [
+      "",
+      "United States"
+    ],
+    "everett": [
+      "",
+      "United States"
+    ],
+    "chelsea": [
+      "",
+      "United States"
+    ],
+    "revere": [
+      "",
+      "United States"
+    ],
+    "lynn": [
+      "",
+      "United States"
+    ],
+    "dedham": [
+      "",
+      "United States"
+    ],
+    "hingham": [
+      "",
+      "United States"
+    ],
+    "weymouth": [
+      "",
+      "United States"
+    ],
+    "braintree": [
+      "",
+      "United States"
+    ],
+    "stoughton": [
+      "",
+      "United States"
+    ],
+    "abington": [
+      "",
+      "United States"
+    ],
+    "brockton": [
+      "",
+      "United States"
+    ],
+    "gloucester": [
+      "",
+      "United States"
+    ],
+    "scituate": [
+      "",
+      "United States"
+    ],
+    "marshfield": [
+      "",
+      "United States"
+    ],
+    "duxbury": [
+      "",
+      "United States"
+    ],
+    "weston": [
+      "",
+      "United States"
+    ],
+    "wayland": [
+      "",
+      "United States"
+    ],
+    "needham": [
+      "",
+      "United States"
+    ],
+    "watertown": [
+      "",
+      "United States"
+    ],
+    "natick": [
+      "",
+      "United States"
+    ],
+    "framingham": [
+      "",
+      "United States"
+    ],
+    "woburn": [
+      "",
+      "United States"
+    ],
+    "andover": [
+      "",
+      "United States"
+    ],
+    "billerica": [
+      "",
+      "United States"
+    ],
+    "chelmsford": [
+      "",
+      "United States"
+    ],
+    "brookline": [
+      "",
+      "United States"
+    ],
+    "wellesley": [
+      "",
+      "United States"
+    ],
+    "somerville": [
+      "",
+      "United States"
+    ],
+    "waltham": [
+      "",
+      "United States"
+    ],
+    "sudbury": [
+      "",
+      "United States"
+    ],
+    "westford": [
+      "",
+      "United States"
+    ],
+    "hopkinton": [
+      "",
+      "United States"
+    ],
+    "holliston": [
+      "",
+      "United States"
+    ],
+    "sherborn": [
+      "",
+      "United States"
+    ],
+    "medfield": [
+      "",
+      "United States"
+    ],
+    "norwell": [
+      "",
+      "United States"
+    ],
+    "cohasset": [
+      "",
+      "United States"
+    ],
+    "marblehead": [
+      "",
+      "United States"
+    ],
+    "swampscott": [
+      "",
+      "United States"
+    ],
+    "winthrop": [
+      "",
+      "United States"
+    ],
+    "brighton": [
+      "",
+      "United States"
+    ],
+    "allston": [
+      "",
+      "United States"
+    ],
+    "charlestown": [
+      "",
+      "United States"
+    ],
+    "chestnut hill": [
+      "",
+      "United States"
+    ],
+    "north reading": [
+      "",
+      "United States"
+    ],
+    "southborough": [
+      "",
+      "United States"
+    ],
+    "westborough": [
+      "",
+      "United States"
+    ],
+    "stoneham": [
+      "",
+      "United States"
+    ],
+    "san juan": [
+      "",
+      "Philippines"
     ]
   },
   "city_aliases": {
@@ -3753,7 +4489,8 @@
     {
       "canonical": "Milan",
       "aliases": [
-        "Milano"
+        "Milano",
+        "Milan, Lombardy"
       ],
       "country": "Italy"
     },
@@ -3841,6 +4578,35 @@
         "Kiev"
       ],
       "country": "Ukraine"
+    },
+    {
+      "canonical": "Madrid",
+      "aliases": [
+        "Madrid, Community of Madrid"
+      ],
+      "country": "Spain"
+    },
+    {
+      "canonical": "Barcelona",
+      "aliases": [
+        "Barcelona, Catalonia"
+      ],
+      "country": "Spain"
+    },
+    {
+      "canonical": "Paris",
+      "aliases": [
+        "Paris, Île-de-France",
+        "Paris, Ile-de-France"
+      ],
+      "country": "France"
+    },
+    {
+      "canonical": "Hong Kong",
+      "aliases": [
+        "Hong Kong SAR"
+      ],
+      "country": "Hong Kong"
     }
   ],
   "metro_aliases": {
