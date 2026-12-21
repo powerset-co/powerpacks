@@ -196,58 +196,14 @@ def company_location_filter(payload: dict[str, Any]) -> tuple | None:
     ])
 
 
-_CUSTOMER_TYPE_ALIASES: dict[str, tuple[str, ...]] = {
-    "b2b": ("B2B",),
-    "business": ("B2B",),
-    "business (b2b)": ("B2B",),
-    "business_(b2b)": ("B2B",),
-    "b2c": ("B2C",),
-    "consumer": ("B2C",),
-    "consumer (b2c)": ("B2C",),
-    "consumer_(b2c)": ("B2C",),
-    "b2g": ("B2G",),
-    "government": ("B2G",),
-    "government (b2g)": ("B2G",),
-    "government_(b2g)": ("B2G",),
-    "business (b2g)": ("B2G",),
-    "business_(b2g)": ("B2G",),
-    "both": ("B2B", "B2C"),
-    "b2b and b2c": ("B2B", "B2C"),
-    "b2b/b2c": ("B2B", "B2C"),
-    "b2b_b2c": ("B2B", "B2C"),
-}
-
-
-def _normalize_customer_type_values(values: Any) -> list[str]:
-    if isinstance(values, str):
-        items = [values]
-    elif isinstance(values, (list, tuple, set)):
-        items = list(values)
-    else:
-        return []
-    out: list[str] = []
-    seen: set[str] = set()
-    for raw in items:
-        if raw is None:
-            continue
-        text = str(raw).strip()
-        if not text:
-            continue
-        mapped = _CUSTOMER_TYPE_ALIASES.get(text.lower())
-        for tok in (mapped if mapped is not None else (text,)):
-            if tok not in seen:
-                seen.add(tok)
-                out.append(tok)
-    return out
-
-
 def company_attribute_filters(payload: dict[str, Any], *, include_soft: bool = True, only_soft: bool = False) -> tuple | None:
     filters: list[tuple] = []
+    # Note: customer_type field stays indexed on company records, but customer_types
+    # hard filtering is intentionally disabled — B2B/enterprise/consumer terms flow
+    # through semantic search and reranking instead.
     mapping = [
         ("entity_types", "entity_types", "ContainsAny"),
         ("technology_types", "technology_types", "ContainsAny"),
-        ("customer_types", "customer_type", "ContainsAny"),
-        ("customer_type", "customer_type", "ContainsAny"),
         ("investors", "investor_urns", "ContainsAny"),
         ("investor_urns", "investor_urns", "ContainsAny"),
         ("accelerators", "accelerators", "ContainsAny"),
@@ -266,8 +222,6 @@ def company_attribute_filters(payload: dict[str, Any], *, include_soft: bool = T
     active_mapping = soft_mapping if only_soft else mapping + (soft_mapping if include_soft else [])
     for payload_key, field, op in active_mapping:
         values = payload.get(payload_key)
-        if field == "customer_type" and values:
-            values = _normalize_customer_type_values(values)
         if values:
             filters.append(comparison(field, op, values))
 

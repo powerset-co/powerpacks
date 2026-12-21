@@ -140,6 +140,12 @@ COUNTRY_ALIASES: dict[str, str] = {
     "united states of america": "United States",
     "uk": "United Kingdom",
     "czech republic": "Czechia",
+    "hong kong sar": "Hong Kong",
+    "hong kong sar china": "Hong Kong",
+    "hong kong special administrative region": "Hong Kong",
+    "macao sar": "Macao",
+    "macau sar": "Macao",
+    "macau": "Macao",
 }
 
 CANONICAL_MACRO_REGIONS: dict[str, str] = {
@@ -154,10 +160,41 @@ CANONICAL_MACRO_REGIONS: dict[str, str] = {
 
 CITY_STATES: frozenset[str] = frozenset({
     "Singapore",
+    "Hong Kong",
+    "Hong Kong SAR",
+    "Macau",
+    "Macao",
     "Monaco",
     "Vatican City",
     "Vatican",
 })
+
+_CITY_STATE_COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
+    "hong kong": ("Hong Kong", "Hong Kong SAR"),
+    "hong kong sar": ("Hong Kong", "Hong Kong SAR"),
+    "singapore": ("Singapore",),
+    "macau": ("Macao", "Macau", "Macao SAR"),
+    "macao": ("Macao", "Macau", "Macao SAR"),
+    "monaco": ("Monaco",),
+    "vatican city": ("Vatican City", "Holy See"),
+}
+
+_BOSTON_FALLBACK_CITIES: tuple[str, ...] = (
+    "Boston", "Cambridge", "Somerville", "Newton", "Waltham", "Brookline",
+    "Wellesley", "Lexington", "Sudbury", "Needham", "Watertown", "Quincy",
+    "Burlington", "Bedford", "Concord", "Acton", "Framingham", "Natick",
+    "Woburn", "Andover", "Medford", "Malden", "Arlington", "Belmont",
+    "Winchester", "Wayland", "Weston", "Lincoln", "Dedham", "Milton",
+    "Hingham", "Chestnut Hill", "Charlestown", "Allston", "Brighton",
+    "Salem", "Beverly", "Lowell", "Peabody", "Danvers", "Wakefield",
+    "Stoneham", "Melrose", "Reading", "North Reading", "Wilmington",
+    "Billerica", "Chelmsford", "Marlborough", "Southborough", "Westborough",
+    "Hopkinton", "Ashland", "Holliston", "Sherborn", "Dover", "Medfield",
+    "Norwood", "Canton", "Sharon", "Stoughton", "Randolph", "Braintree",
+    "Weymouth", "Cohasset", "Scituate", "Marshfield", "Duxbury", "Hanover",
+    "Norwell", "Rockland", "Abington", "Brockton", "Gloucester", "Marblehead",
+    "Swampscott", "Lynn", "Revere", "Chelsea", "Everett", "Winthrop", "Westford",
+)
 
 _LATIN_TRANSLIT = str.maketrans({
     "ø": "o",
@@ -602,6 +639,35 @@ def expand_metro_variants(metro: Any) -> list[str]:
     return variants
 
 
+def city_state_country_aliases(city: Any) -> list[str]:
+    """Return country-field variants when a city query names a city-state (e.g. Hong Kong -> ['Hong Kong', 'Hong Kong SAR']).
+
+    LinkedIn profiles in city-states often populate ``country`` ('Hong Kong SAR', 'Singapore')
+    while leaving ``city`` blank. Callers OR these country values with the city filter so
+    city-state queries match immediately without reindexing.
+    """
+    folded = fold_location(city)
+    if not folded:
+        return []
+    aliases = _CITY_STATE_COUNTRY_ALIASES.get(folded)
+    return list(aliases) if aliases else []
+
+
+def metro_suburb_fallbacks(metro: Any) -> list[dict[str, Any]]:
+    """Return targeted state-scoped fallback clauses for un-reindexed legacy rows in known sparse metros.
+
+    Each returned dict has optional ``states`` (list[str]), ``cities`` (list[str]), and ``country`` (str)
+    so callers can emit safe conjunctive fallbacks like ``(city IN boston_suburbs AND state IN ['Massachusetts', 'MA'])``
+    without cross-state homonym collisions.
+    """
+    canonical = resolve_metro_alias(metro) or _clean(metro)
+    if canonical == "Boston Metropolitan Area":
+        return [{"cities": list(_BOSTON_FALLBACK_CITIES), "states": ["Massachusetts", "MA"]}]
+    if canonical == "Manila Metropolitan Area":
+        return [{"states": ["National Capital Region", "Metro Manila", "Manila"], "country": "Philippines"}]
+    return []
+
+
 def is_core_metro_city(city: Any, metro: Any, *, country: Any = "") -> bool:
     """Return True when ``city`` is a namesake core city of ``metro`` (not a suburb).
 
@@ -824,6 +890,12 @@ def normalize_location_fields(
 
     country_text = normalize_country(country_text)
     state_text = expand_state(state_text, country_text)
+    # Strip duplicated trailing ", <state>" from dirty LinkedIn city values
+    # e.g. city="Madrid, Community of Madrid", state="Community of Madrid" -> "Madrid"
+    if city_text and state_text and "," in city_text:
+        head, tail = city_text.rsplit(",", 1)
+        if fold_location(tail) == fold_location(state_text) and head.strip():
+            city_text = head.strip()
     city_text = resolve_city_alias(city_text, country=country_text)
 
     # Authoritative city -> metro assignment (city_to_metro only; never _metro_inverse)

@@ -32,7 +32,8 @@ Return the exact band(s) explicitly requested by the query. Examples:
 ### Job titles that are NOT seniority requests (return `[]` unless another explicit level word is present):
 - **"Account Manager", "Product Manager", "Program Manager", "Project Manager", "Customer Success Manager"** → `[]`. "Manager" is part of the occupation name, NOT a management seniority request. ("Senior Account Manager" → `["senior"]`; "VP of Product" → `["vice-president"]`; "Head of Account Management" → `["director", "vice-president"]`.)
 - **"Account Executive"** → `[]`. "Executive" is part of the sales title, NOT c-suite or a seniority filter.
-- **"Executive Assistant"** → `[]`. Admin support occupation, NOT c-suite.
+- **"Executive Assistant"** → `[]`. Admin support occupation, NOT c-suite (including "executive assistant to C-suite executives", "executive assistant to founders" → `[]`).
+- **"Executive Business Partner"** → `[]`. Executive support role, NOT c-suite or owner (including "executive business partner supporting founders" → `[]`).
 - **"Executive Producer"** → `[]`. Creative occupation, NOT c-suite.
 - **"Sales Development Representative" / "SDR" / "BDR"** → `[]`. Role extraction handles this occupation; do not invent a seniority filter.
 - **"Investment Banking Analyst"** → `[]`. "Analyst" is part of the occupation name, NOT a seniority filter.

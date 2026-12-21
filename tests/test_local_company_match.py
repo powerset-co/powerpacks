@@ -68,20 +68,16 @@ class MatchingCompaniesTests(unittest.TestCase):
 
         self.assertEqual(kept, rows)
 
-    def test_company_attribute_filters_normalizes_customer_type_aliases(self):
-        filt = resolve_companies.company_attribute_filters({"customer_types": ["business_(b2b)"]})
-        self.assertEqual(filt, ("customer_type", "ContainsAny", ["B2B"]))
-
-        filt_multi = resolve_companies.company_attribute_filters(
-            {"customer_types": ["Business (B2B)", "Consumer (B2C)", "B2B"]}
+    def test_company_attribute_filters_ignores_disabled_customer_types(self):
+        # customer_type stays on company records, but customer_types filtering is disabled
+        self.assertIsNone(resolve_companies.company_attribute_filters({"customer_types": ["business_(b2b)"]}))
+        self.assertIsNone(resolve_companies.company_attribute_filters({"customer_types": ["B2B", "B2C"]}))
+        self.assertIsNone(resolve_companies.company_attribute_filters({"customer_type": ["B2B"]}))
+        # Other company filters continue to work normally
+        self.assertEqual(
+            resolve_companies.company_attribute_filters({"customer_types": ["B2B"], "entity_types": ["vc_firm"]}),
+            ("entity_types", "ContainsAny", ["vc_firm"]),
         )
-        self.assertEqual(filt_multi, ("customer_type", "ContainsAny", ["B2B", "B2C"]))
-
-        filt_both = resolve_companies.company_attribute_filters({"customer_types": ["Both"]})
-        self.assertEqual(filt_both, ("customer_type", "ContainsAny", ["B2B", "B2C"]))
-
-        filt_custom = resolve_companies.company_attribute_filters({"customer_types": ["enterprise"]})
-        self.assertEqual(filt_custom, ("customer_type", "ContainsAny", ["enterprise"]))
 
 
 if __name__ == "__main__":

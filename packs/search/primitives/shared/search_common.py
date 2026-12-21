@@ -13,9 +13,11 @@ import search_result_merge
 from powerpacks_contracts import TURBOPUFFER_FILTER_OPERATORS
 
 from packs.search.core.location import (
+    city_state_country_aliases,
     expand_city_variants,
     expand_metro_variants,
     expand_regions,
+    metro_suburb_fallbacks,
 )
 
 
@@ -375,7 +377,7 @@ def location_filter_from_payload(payload: dict[str, Any], mapping: list[tuple[st
     single_country = countries[0] if isinstance(countries, list) and len(countries) == 1 else ""
 
     # Pre-expand region aliases (e.g. LATAM -> 21 countries, EMEA -> 4 macro_regions)
-    # so country_groups merge cleanly into the country clause for both person & company filters.
+    # so they merge cleanly into the country clause for both person & company filters.
     extra_countries: list[str] = []
     expanded_macros_by_key: dict[str, list[str]] = {}
     for payload_key, field, _op in mapping:
@@ -393,8 +395,13 @@ def location_filter_from_payload(payload: dict[str, Any], mapping: list[tuple[st
             raw_values = expanded_macros_by_key[payload_key]
             if explicit_values:
                 populated_families.add(payload_key)
-        elif field == "country" and extra_countries:
-            raw_values = list(dict.fromkeys([*explicit_values, *extra_countries]))
+        elif field == "country":
+            combined = list(dict.fromkeys([*explicit_values, *extra_countries])) if extra_countries else explicit_values
+            raw_values = list(dict.fromkeys(
+                alias
+                for v in combined
+                for alias in (city_state_country_aliases(v) or [v])
+            ))
         if not raw_values:
             continue
         expanded = raw_values
@@ -402,10 +409,37 @@ def location_filter_from_payload(payload: dict[str, Any], mapping: list[tuple[st
             expanded = list(dict.fromkeys(
                 variant for v in raw_values for variant in expand_metro_variants(v)
             ))
+            metro_group: list[tuple] = [comparison(field, op, expanded)]
+            for v in raw_values:
+                for fb in metro_suburb_fallbacks(v):
+                    fb_parts: list[tuple] = []
+                    if fb.get("cities"):
+                        fb_parts.append(comparison("city", "In", list(fb["cities"])))
+                    if fb.get("states"):
+                        fb_parts.append(comparison("state", "In", list(fb["states"])))
+                    if fb.get("country"):
+                        fb_parts.append(comparison("country", "In", [fb["country"]]))
+                    if fb_parts:
+                        metro_group.append(fb_parts[0] if len(fb_parts) == 1 else ("And", fb_parts))
+            clauses.append(metro_group[0] if len(metro_group) == 1 else ("Or", metro_group))
+            if explicit_values:
+                populated_families.add(payload_key)
+            continue
         elif field == "city":
             expanded = list(dict.fromkeys(
                 variant for v in raw_values for variant in expand_city_variants(v, country=single_country)
             ))
+            city_clause = comparison(field, op, expanded)
+            cs_countries = list(dict.fromkeys(
+                ca for v in raw_values for ca in city_state_country_aliases(v)
+            ))
+            if cs_countries:
+                clauses.append(("Or", [city_clause, comparison("country", "In", cs_countries)]))
+            else:
+                clauses.append(city_clause)
+            if explicit_values:
+                populated_families.add(payload_key)
+            continue
         clauses.append(comparison(field, op, expanded))
         if explicit_values:
             populated_families.add(payload_key)
