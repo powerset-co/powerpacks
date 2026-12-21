@@ -890,7 +890,8 @@ def estimate_costs(args: argparse.Namespace, people: list[dict[str, Any]], compa
     # so dry-run estimates match real enrichment 1:1.
     company_required_rows = [
         row for row in companies
-        if enrich_companies_checkpointed.company_slug(row) or enrich_companies_checkpointed.norm_name(row.get("company_name"))
+        if not enrich_companies_checkpointed.is_generic_company_name(row.get("company_name"))
+        and (enrich_companies_checkpointed.company_slug(row) or enrich_companies_checkpointed.norm_name(row.get("company_name")))
     ]
     rapidapi_lookup: dict[str, dict[str, Any]] = {}
     if enrich_companies_checkpointed.LinkedInApiConfig.resolve().api_key and company_required_rows:
@@ -1409,6 +1410,7 @@ def _run_embedding_stage(
     input_embeddings: str | None = None,
     input_id_field: str | None = None,
     input_embedding_field: str = "embedding",
+    input_text_field: str | None = None,
 ) -> dict[str, Any]:
     provider, allow_paid = _embedding_provider_args(ledger, input_embeddings)
     checkpoint_every = paid_checkpoint_every(ledger) if allow_paid else int(ledger.get("checkpoint_every") or 1000)
@@ -1425,6 +1427,7 @@ def _run_embedding_stage(
             input_embeddings=input_embeddings,
             input_id_field=input_id_field,
             input_embedding_field=input_embedding_field,
+            input_text_field=input_text_field,
             allow_paid=allow_paid,
             api_key=ledger.get("embedding_openai_api_key"),
             base_url=ledger.get("embedding_openai_base_url"),
@@ -1864,6 +1867,7 @@ def step_company_embeddings(ledger: dict[str, Any], ps: dict[str, Path]) -> tupl
         input_embeddings=_cache_path(ledger, "company_input_embeddings", "company/company_embeddings_v3.parquet"),
         input_id_field="company_urn",
         input_embedding_field="embedding",
+        input_text_field="semantic_text",
     )
     if result.get("status") == "partial":
         stats = _embedding_stats(result, ledger)

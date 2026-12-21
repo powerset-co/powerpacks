@@ -75,14 +75,15 @@ def iter_jsonl(path: Path) -> Iterable[dict[str, Any]]:
                 yield json.loads(line)
 
 
-def load_input_embeddings(
+def load_input_embeddings_with_text(
     path: str | None,
     id_field: str,
     embedding_field: str,
     *,
     expected_dimension: int | None = None,
     needed_keys: set[str],
-) -> dict[str, array.array]:
+    text_field: str | None = None,
+) -> dict[str, tuple[array.array, str]]:
     if not path:
         return {}
     input_path = Path(path)
@@ -90,8 +91,21 @@ def load_input_embeddings(
         raise SystemExit(f"missing input embeddings: {input_path}")
     if input_path.suffix.lower() != ".parquet":
         raise SystemExit(f"input embeddings must use a .parquet path: {input_path}")
-    out: dict[str, array.array] = {}
-    for row in iter_artifact_rows(input_path, [id_field, embedding_field], key_field=id_field, needed_keys=needed_keys):
+    select_cols = [id_field, embedding_field]
+    has_text_col = False
+    if text_field:
+        import duckdb  # type: ignore
+
+        con = duckdb.connect(":memory:")
+        try:
+            cols = {str(r[0]) for r in con.execute("DESCRIBE SELECT * FROM read_parquet(?)", [str(input_path)]).fetchall()}
+        finally:
+            con.close()
+        if text_field in cols:
+            select_cols.append(text_field)
+            has_text_col = True
+    out: dict[str, tuple[array.array, str]] = {}
+    for row in iter_artifact_rows(input_path, select_cols, key_field=id_field, needed_keys=needed_keys):
         rid = clean(row.get(id_field))
         embedding = row.get(embedding_field)
         if rid and isinstance(embedding, list):
@@ -106,8 +120,27 @@ def load_input_embeddings(
                 raise SystemExit(f"input embedding contains a non-numeric value for id={rid}") from exc
             if not all(math.isfinite(value) for value in values):
                 raise SystemExit(f"input embedding contains a non-finite value for id={rid}")
-            out[rid] = array.array("f", values)
+            cached_text = clean(row.get(text_field)) if has_text_col and text_field else ""
+            out[rid] = (array.array("f", values), cached_text)
     return out
+
+
+def load_input_embeddings(
+    path: str | None,
+    id_field: str,
+    embedding_field: str,
+    *,
+    expected_dimension: int | None = None,
+    needed_keys: set[str],
+) -> dict[str, array.array]:
+    loaded = load_input_embeddings_with_text(
+        path,
+        id_field,
+        embedding_field,
+        expected_dimension=expected_dimension,
+        needed_keys=needed_keys,
+    )
+    return {rid: vec for rid, (vec, _text) in loaded.items()}
 
 
 def text_for_record(record: dict[str, Any], fields: list[str]) -> str:
@@ -371,12 +404,14 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         raise SystemExit("embedding provider must be 'openai'; no fake/mock/local provider is available")
     fields = [field for field in str(args.text_fields).split(",") if field]
     dimension = int(getattr(args, "dimension", DEFAULT_DIMENSION) or DEFAULT_DIMENSION)
-    input_embeddings = load_input_embeddings(
+    input_text_field = getattr(args, "input_text_field", None)
+    input_embeddings = load_input_embeddings_with_text(
         getattr(args, "input_embeddings", None),
         getattr(args, "input_id_field", None) or args.id_field,
         getattr(args, "input_embedding_field", "embedding"),
         expected_dimension=dimension,
         needed_keys={clean(row.get(args.id_field)) for row in iter_jsonl(input_path) if clean(row.get(args.id_field))},
+        text_field=input_text_field,
     )
     usage_tier = getattr(args, "openai_usage_tier", None)
     concurrency = int(
@@ -420,8 +455,14 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             replay_started = time.perf_counter()
             missing: list[tuple[str, str, dict[str, Any]]] = []
             for rid, text, copied in pending:
-                embedding = input_embeddings.get(rid)
-                if embedding is not None:
+                hit = input_embeddings.get(rid)
+                current_check_text = clean(copied.get(input_text_field)) if input_text_field else ""
+                if hit is not None:
+                    embedding, cached_text = hit
+                    if cached_text and current_check_text and cached_text != current_check_text:
+                        hit = None
+                if hit is not None:
+                    embedding, _cached_text = hit
                     state["artifact_hits"] = int(state.get("artifact_hits") or 0) + 1
                     outputs.append({"id": rid, "embedding": embedding, "text_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(), **copied})
                 else:

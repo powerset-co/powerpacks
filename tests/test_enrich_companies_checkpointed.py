@@ -562,11 +562,12 @@ class EnrichCompaniesCheckpointedTests(unittest.TestCase):
 
             self.assertEqual(manifest["status"], "completed")
             # Even though orbithq & orbit-robotics already had logo_url, RapidAPI MUST still fetch them
-            # because they missed slug: in the corpus!
-            self.assertEqual(sorted(fetched_slugs), ["orbit-robotics", "orbithq", "self-emp-1"])
+            # because they missed slug: in the corpus! Generic placeholder self-emp-1 short-circuits
+            # with zero RapidAPI/OpenAI spend.
+            self.assertEqual(sorted(fetched_slugs), ["orbit-robotics", "orbithq"])
             # orbithq matched orbitbank via (orbit.example, orbit) AFTER RapidAPI fetch -> 0 OpenAI call!
-            # Only orbit-robotics and self-emp-1 went to OpenAI, WITH full RapidAPI context!
-            self.assertEqual([urn for urn, _ in classified_inputs], ["urn:li:company:11", "urn:li:company:12"])
+            # Only orbit-robotics went to OpenAI, WITH full RapidAPI context!
+            self.assertEqual([urn for urn, _ in classified_inputs], ["urn:li:company:11"])
             self.assertEqual(classified_inputs[0][1]["description"], "Autonomous warehouse robots.")
             rows = {row["company_urn"]: row for line in output_path.read_text(encoding="utf-8").splitlines() for row in [json.loads(line)]}
             self.assertEqual(rows["urn:li:company:10"]["entity_types"], ["venture_backed_startup", "bank"])
@@ -578,6 +579,7 @@ class EnrichCompaniesCheckpointedTests(unittest.TestCase):
             self.assertEqual(rows["urn:li:company:11"]["sector_types"], ["robotics_drones"])
             self.assertEqual(rows["urn:li:company:12"]["entity_types"], [])
             self.assertEqual(rows["urn:li:company:12"]["sector_types"], [])
+            self.assertEqual(rows["urn:li:company:12"]["website_domain"], "")
 
     def test_subsidiary_sharing_parent_domain_with_different_name_does_not_collide(self) -> None:
         artifact = {
@@ -631,8 +633,13 @@ class EnrichCompaniesCheckpointedTests(unittest.TestCase):
                     artifact_missing_policy="error", dry_run=True, estimate=False, allow_paid=False,
                     model=None, api_key=None, base_url=None, force=False, stop_after_chunks=None,
                 ))
-            # Consulting MUST miss (generic); orbithq MUST hit via cached RapidAPI website domain!
-            self.assertEqual(dry["missing_artifact_companies"], ["Consulting"])
+            # Consulting short-circuits as generic (never hits corpus or fails missing);
+            # orbithq hits via cached RapidAPI website domain -> 0 missing!
+            self.assertEqual(dry["missing_artifact_companies"], [])
+            self.assertIsNone(stage.lookup_artifact_row(
+                stage.load_company_artifact(str(artifact_path), needed_keys={"name:consulting"}),
+                {"company_name": "Consulting"},
+            ))
 
     def test_pipeline_estimate_honors_cached_rapidapi_slug_and_record_domain_conflicts(self) -> None:
         from packs.indexing.primitives.build_processing_pipeline import build_processing_pipeline as pipeline
@@ -660,6 +667,154 @@ class EnrichCompaniesCheckpointedTests(unittest.TestCase):
                     mock.patch.object(stage.LinkedInApiConfig, "resolve", return_value=Namespace(api_key="")):
                 est2 = pipeline.estimate_costs(args, [], [row2])["stages"]["company_enrichment"]
             self.assertEqual(est2["calls"], 1)
+
+    def test_unusable_insufficient_info_rows_and_employee_bios_are_rejected_and_generics_neutralized(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            input_path = root / "input.jsonl"
+            artifact_path = root / "companies_corpus_v3.jsonl"
+            output_path = root / "out.jsonl"
+            cache_dir = root / "rapidapi-cache"
+            cache_dir.mkdir()
+            self._write_jsonl(input_path, [
+                {"company_urn": "urn:li:company:30", "company_name": "State Dept", "company_public_identifier": "statedept", "logo_url": "https://x/state.png"},
+                {"company_urn": "urn:li:company:31", "company_name": "Freelance, self-employed", "company_public_identifier": "freelance-4", "website_domain": "bogus.example"},
+                {"company_urn": "urn:li:company:32", "company_name": "Clean Co", "company_public_identifier": "cleanco", "logo_url": "https://x/clean.png"},
+            ])
+            self._write_jsonl(artifact_path, [
+                {
+                    "company_urn": "urn:seed:bad",
+                    "company_name": "State Dept",
+                    "linkedin_url": "https://www.linkedin.com/company/statedept",
+                    "entity_types": [],
+                    "sector_types": [],
+                    "semantic_text": "Insufficient information to classify: no website provided.",
+                    "confidence_score": 0.0,
+                },
+                {
+                    "company_urn": "urn:seed:gen",
+                    "company_name": "Freelance, self-employed",
+                    "linkedin_url": "https://www.linkedin.com/company/freelance-4",
+                    "website_domain": "bogus.example",
+                    "entity_types": ["venture_backed_startup"],
+                    "sector_types": ["fintech"],
+                    "semantic_text": "Poisoned freelance row.",
+                    "confidence_score": 0.9,
+                },
+                {
+                    "company_urn": "urn:seed:bio",
+                    "company_name": "Clean Co",
+                    "linkedin_url": "https://www.linkedin.com/company/cleanco",
+                    "website_domain": "clean.example",
+                    "description": "I was the first engineer at Clean Co.",
+                    "entity_types": ["venture_backed_startup"],
+                    "sector_types": ["saas"],
+                    "semantic_text": "Clean Co builds SaaS tools.",
+                    "doc2query": ["clean co"],
+                    "confidence_score": 0.9,
+                },
+            ])
+            fetched_slugs: list[str] = []
+
+            def fake_fetch_by_slug(slugs, **_kwargs):
+                fetched_slugs.extend(slugs)
+                return {"statedept": {"success": True, "data": {"website": "https://state.gov", "description": "U.S. diplomatic agency."}}}
+
+            def fake_stream(rows, *, rapidapi_contexts, on_result, **_kwargs):
+                for i, _row in enumerate(rows):
+                    on_result(i, {
+                        "entity_types": ["government_public_sector"],
+                        "sector_types": [],
+                        "confidence_score": 0.95,
+                        "semantic_text": "U.S. diplomatic agency.",
+                        "doc2query": ["state dept"],
+                        "signals_semantic_text": "",
+                        "signals_doc2query": [],
+                    })
+                return None
+
+            with mock.patch.dict(os.environ, {"POWERSET_API_KEY": "test-key", "POWERPACKS_RAPIDAPI_COMPANY_CACHE": str(cache_dir)}), \
+                    mock.patch.object(rapidapi_company, "fetch_company_details_batch_by_slug", side_effect=fake_fetch_by_slug), \
+                    mock.patch.object(stage, "stream_openai_company_classifiers", side_effect=fake_stream):
+                manifest = stage.run(Namespace(
+                    input=str(input_path), output=str(output_path), output_dir=str(root / "checkpoint"),
+                    checkpoint_every=100, provider="artifact", artifact_path=str(artifact_path),
+                    artifact_missing_policy="error", dry_run=False, estimate=False, allow_paid=True,
+                    model=None, api_key="test", base_url=None, force=False, stop_after_chunks=None,
+                ))
+
+            self.assertEqual(manifest["status"], "completed")
+            # statedept rejected unusable "Insufficient information" row and fetched RapidAPI;
+            # freelance-4 short-circuited without RapidAPI/OpenAI!
+            self.assertEqual(fetched_slugs, ["statedept"])
+            rows = {row["company_urn"]: row for line in output_path.read_text(encoding="utf-8").splitlines() for row in [json.loads(line)]}
+            self.assertEqual(rows["urn:li:company:30"]["entity_types"], ["government_public_sector"])
+            self.assertEqual(rows["urn:li:company:31"]["entity_types"], [])
+            self.assertEqual(rows["urn:li:company:31"]["sector_types"], [])
+            self.assertEqual(rows["urn:li:company:31"]["website_domain"], "")
+            # Employee bio stripped from legacy corpus row!
+            self.assertEqual(rows["urn:li:company:32"]["description"], "")
+            self.assertEqual(rows["urn:li:company:32"]["entity_types"], ["venture_backed_startup"])
+
+    def test_embed_records_rejects_stale_cached_vector_when_semantic_text_changes(self) -> None:
+        from packs.indexing.lib.artifact_io import write_parquet_rows
+        from packs.indexing.primitives.embed_records_checkpointed import embed_records_checkpointed as emb_stage
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            in_jsonl = root / "companies.jsonl"
+            cache_pq = root / "cache.parquet"
+            out_pq = root / "out.parquet"
+            self._write_jsonl(in_jsonl, [
+                {"company_urn": "u-same", "company_name": "SameCo", "semantic_text": "Unchanged text"},
+                {"company_urn": "u-healed", "company_name": "Orbit", "semantic_text": "Healed fintech text"},
+            ])
+            write_parquet_rows(
+                cache_pq,
+                [
+                    {"company_urn": "u-same", "semantic_text": "Unchanged text", "embedding": [1.0, 0.0, 0.0, 0.0]},
+                    {"company_urn": "u-healed", "semantic_text": "Old VC Fund text", "embedding": [0.0, 1.0, 0.0, 0.0]},
+                ],
+                float_array_fields=("embedding",),
+            )
+            reembedded_texts: list[str] = []
+
+            def fake_embed_batches(text_groups, **_kwargs):
+                for group in text_groups:
+                    reembedded_texts.extend(group)
+                return [[[0.0, 0.0, 1.0, 0.0] for _ in group] for group in text_groups]
+
+            with mock.patch.object(emb_stage, "openai_embedding_batches", side_effect=fake_embed_batches):
+                manifest = emb_stage.run(Namespace(
+                    input=str(in_jsonl),
+                    output=str(out_pq),
+                    output_dir=str(root / "cp"),
+                    id_field="company_urn",
+                    text_fields="semantic_text",
+                    copy_fields="company_urn,company_name,semantic_text",
+                    checkpoint_every=100,
+                    provider="openai",
+                    input_embeddings=str(cache_pq),
+                    input_id_field="company_urn",
+                    input_embedding_field="embedding",
+                    input_text_field="semantic_text",
+                    allow_paid=True,
+                    api_key="test",
+                    base_url=None,
+                    model="text-embedding-3-small",
+                    concurrency=1,
+                    dimension=4,
+                    api_batch_size=16,
+                    cost_per_1k_tokens=0.00002,
+                    dry_run=False,
+                    force=False,
+                    stop_after_chunks=None,
+                ))
+
+            self.assertEqual(manifest["counts"]["artifact_hits"], 1)
+            self.assertEqual(manifest["counts"]["artifact_misses"], 1)
+            self.assertEqual(manifest["counts"]["paid_calls"], 1)
+            self.assertEqual(reembedded_texts, ["Healed fintech text"])
 
 
 if __name__ == "__main__":

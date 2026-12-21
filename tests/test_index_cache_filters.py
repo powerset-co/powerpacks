@@ -53,11 +53,15 @@ class IndexCacheFilterTests(unittest.TestCase):
                 {'company_name': 'Later Name', 'company_public_identifier': 'jordan-labs'},
             ])
             requested = {'company_name': 'JORDAN LABS', 'company_key': 'linkedin_company:JORDAN-LABS'}
-            keys = set(companies.company_index_keys(requested)) | {'name:missing'}
+            slugless = {'company_name': 'Jordan Labs'}
+            # Slugged rows never emit bare name: keys (prevents bare-name poisoning);
+            # slugless rows still request name: keys.
+            self.assertEqual(companies.company_index_keys(requested), ['slug:jordan-labs'])
+            keys = set(companies.company_index_keys(requested)) | set(companies.company_index_keys(slugless)) | {'name:missing'}
             loaded = companies.load_company_artifact(str(path), needed_keys=keys)
             self.assertEqual(set(loaded), {'slug:jordan-labs', 'name:jordan labs'})
             self.assertEqual(companies.lookup_artifact_row(loaded, requested), slug_hit)
-            self.assertEqual(companies.lookup_artifact_row(loaded, {'company_name': 'Jordan Labs'}), name_hit)
+            self.assertEqual(companies.lookup_artifact_row(loaded, slugless), name_hit)
             self.assertIsNone(companies.lookup_artifact_row(loaded, {'company_name': 'Missing'}))
             self.assertEqual(companies.load_company_artifact(str(path), needed_keys=set()), {})
 
