@@ -678,7 +678,15 @@ class EnrichCompaniesCheckpointedTests(unittest.TestCase):
             cache_dir.mkdir()
             self._write_jsonl(input_path, [
                 {"company_urn": "urn:li:company:30", "company_name": "State Dept", "company_public_identifier": "statedept", "logo_url": "https://x/state.png"},
-                {"company_urn": "urn:li:company:31", "company_name": "Freelance, self-employed", "company_public_identifier": "freelance-4", "website_domain": "bogus.example"},
+                {
+                    "company_urn": "urn:li:company:31",
+                    "company_name": "Freelance, self-employed",
+                    "company_public_identifier": "freelance-4",
+                    "website_domain": "bogus.example",
+                    "customer_type": "Business (B2B)",
+                    "accelerators": ["Y Combinator"],
+                    "yc_batches": ["W24"],
+                },
                 {"company_urn": "urn:li:company:32", "company_name": "Clean Co", "company_public_identifier": "cleanco", "logo_url": "https://x/clean.png"},
             ])
             self._write_jsonl(artifact_path, [
@@ -752,6 +760,10 @@ class EnrichCompaniesCheckpointedTests(unittest.TestCase):
             self.assertEqual(rows["urn:li:company:31"]["entity_types"], [])
             self.assertEqual(rows["urn:li:company:31"]["sector_types"], [])
             self.assertEqual(rows["urn:li:company:31"]["website_domain"], "")
+            self.assertEqual(rows["urn:li:company:31"]["char_text"], "Freelance, self-employed")
+            self.assertEqual(rows["urn:li:company:31"]["customer_type"], "")
+            self.assertEqual(rows["urn:li:company:31"]["accelerators"], [])
+            self.assertEqual(rows["urn:li:company:31"]["yc_batches"], [])
             # Employee bio stripped from legacy corpus row!
             self.assertEqual(rows["urn:li:company:32"]["description"], "")
             self.assertEqual(rows["urn:li:company:32"]["entity_types"], ["venture_backed_startup"])
@@ -768,12 +780,14 @@ class EnrichCompaniesCheckpointedTests(unittest.TestCase):
             self._write_jsonl(in_jsonl, [
                 {"company_urn": "u-same", "company_name": "SameCo", "semantic_text": "Unchanged text"},
                 {"company_urn": "u-healed", "company_name": "Orbit", "semantic_text": "Healed fintech text"},
+                {"company_urn": "u-blank", "company_name": "BlankCache", "semantic_text": "Verified company text"},
             ])
             write_parquet_rows(
                 cache_pq,
                 [
                     {"company_urn": "u-same", "semantic_text": "Unchanged text", "embedding": [1.0, 0.0, 0.0, 0.0]},
                     {"company_urn": "u-healed", "semantic_text": "Old VC Fund text", "embedding": [0.0, 1.0, 0.0, 0.0]},
+                    {"company_urn": "u-blank", "semantic_text": "", "embedding": [0.0, 0.5, 0.5, 0.0]},
                 ],
                 float_array_fields=("embedding",),
             )
@@ -812,9 +826,36 @@ class EnrichCompaniesCheckpointedTests(unittest.TestCase):
                 ))
 
             self.assertEqual(manifest["counts"]["artifact_hits"], 1)
-            self.assertEqual(manifest["counts"]["artifact_misses"], 1)
-            self.assertEqual(manifest["counts"]["paid_calls"], 1)
-            self.assertEqual(reembedded_texts, ["Healed fintech text"])
+            self.assertEqual(manifest["counts"]["artifact_misses"], 2)
+            self.assertEqual(manifest["counts"]["paid_calls"], 2)
+            self.assertEqual(reembedded_texts, ["Healed fintech text", "Verified company text"])
+
+            # Verify dry-run estimate parity: includes generic placeholders AND counts stale/blank cached vectors as misses!
+            from packs.indexing.primitives.build_processing_pipeline import build_processing_pipeline as pipeline
+            art_jsonl = root / "art.jsonl"
+            self._write_jsonl(art_jsonl, [
+                {"company_urn": "u-same", "company_name": "SameCo", "linkedin_url": "https://linkedin.com/company/sameco", "semantic_text": "Unchanged text", "entity_types": [], "sector_types": []},
+                {"company_urn": "u-healed", "company_name": "Orbit", "linkedin_url": "https://linkedin.com/company/orbit", "semantic_text": "Healed fintech text", "entity_types": [], "sector_types": []},
+            ])
+            est = pipeline.estimate_costs(
+                Namespace(
+                    output_dir=str(root / "est-out"),
+                    default_operator_id=None,
+                    skip_unresolved_companies=True,
+                    company_input_classifications=str(art_jsonl),
+                    company_input_embeddings=str(cache_pq),
+                ),
+                [],
+                [
+                    {"company_urn": "u-same", "company_name": "SameCo", "company_public_identifier": "sameco"},
+                    {"company_urn": "u-healed", "company_name": "Orbit", "company_public_identifier": "orbit"},
+                    {"company_urn": "u-gen", "company_name": "Self-Employed"},
+                ],
+            )
+            emb_est = est["stages"]["company_embeddings"]
+            # u-same is a hit; u-healed (stale text) + u-gen (neutralized generic) are both counted as embedding calls!
+            self.assertEqual(emb_est["calls"], 2)
+            self.assertEqual(emb_est["artifact_coverage"]["reused"], 1)
 
 
 if __name__ == "__main__":

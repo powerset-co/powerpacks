@@ -83,7 +83,7 @@ def load_input_embeddings_with_text(
     expected_dimension: int | None = None,
     needed_keys: set[str],
     text_field: str | None = None,
-) -> dict[str, tuple[array.array, str]]:
+) -> dict[str, tuple[array.array, str | None]]:
     if not path:
         return {}
     input_path = Path(path)
@@ -104,7 +104,7 @@ def load_input_embeddings_with_text(
         if text_field in cols:
             select_cols.append(text_field)
             has_text_col = True
-    out: dict[str, tuple[array.array, str]] = {}
+    out: dict[str, tuple[array.array, str | None]] = {}
     for row in iter_artifact_rows(input_path, select_cols, key_field=id_field, needed_keys=needed_keys):
         rid = clean(row.get(id_field))
         embedding = row.get(embedding_field)
@@ -120,7 +120,7 @@ def load_input_embeddings_with_text(
                 raise SystemExit(f"input embedding contains a non-numeric value for id={rid}") from exc
             if not all(math.isfinite(value) for value in values):
                 raise SystemExit(f"input embedding contains a non-finite value for id={rid}")
-            cached_text = clean(row.get(text_field)) if has_text_col and text_field else ""
+            cached_text = clean(row.get(text_field)) if has_text_col and text_field else None
             out[rid] = (array.array("f", values), cached_text)
     return out
 
@@ -459,7 +459,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 current_check_text = clean(copied.get(input_text_field)) if input_text_field else ""
                 if hit is not None:
                     embedding, cached_text = hit
-                    if cached_text and current_check_text and cached_text != current_check_text:
+                    if cached_text is not None and current_check_text and cached_text != current_check_text:
                         hit = None
                 if hit is not None:
                     embedding, _cached_text = hit

@@ -791,6 +791,36 @@ def _coverage(required: set[str], available: set[str], artifact: str | None) -> 
     }
 
 
+def _embedding_cache_text_by_id(
+    path: str | None,
+    id_field: str,
+    text_field: str,
+    needed_keys: set[str],
+) -> dict[str, str] | None:
+    """Return {id: text} from a Parquet embedding cache when ``text_field`` exists;
+    returns None when the parquet lacks ``text_field`` (fallback to ID-only coverage)."""
+    if not path or not needed_keys:
+        return None
+    cache_path = Path(path)
+    if not cache_path.exists() or cache_path.suffix.lower() != ".parquet":
+        return None
+    import duckdb  # type: ignore
+
+    con = duckdb.connect(":memory:")
+    try:
+        cols = {str(r[0]) for r in con.execute("DESCRIBE SELECT * FROM read_parquet(?)", [str(cache_path)]).fetchall()}
+    finally:
+        con.close()
+    if text_field not in cols or id_field not in cols:
+        return None
+    out: dict[str, str] = {}
+    for row in iter_artifact_rows(cache_path, [id_field, text_field], key_field=id_field, needed_keys=needed_keys):
+        rid = str(row.get(id_field) or "").strip()
+        if rid:
+            out[rid] = str(row.get(text_field) or "").strip()
+    return out
+
+
 def _embedding_cost_stage(
     *,
     provider: str,
@@ -801,10 +831,33 @@ def _embedding_cost_stage(
     input_embeddings: str | None,
     artifact_id_field: str | None = None,
     available_ids: set[str] | None = None,
+    input_text_field: str | None = None,
+    uncached_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     required = _row_id_set(rows, id_field)
     available = set(available_ids or set())
-    available.update(_artifact_id_set(input_embeddings, artifact_id_field or id_field))
+    if input_embeddings:
+        cache_id_field = artifact_id_field or id_field
+        cached_texts = (
+            _embedding_cache_text_by_id(input_embeddings, cache_id_field, input_text_field, required)
+            if input_text_field else None
+        )
+        if cached_texts is not None:
+            for record in rows:
+                rid = str(record.get(id_field) or "").strip()
+                if not rid or rid not in cached_texts:
+                    continue
+                if uncached_ids and rid in uncached_ids:
+                    continue
+                expected = str(record.get(input_text_field) or "").strip() if input_text_field else ""
+                if expected and cached_texts[rid] != expected:
+                    continue
+                available.add(rid)
+        else:
+            cache_ids = _artifact_id_set(input_embeddings, cache_id_field)
+            if uncached_ids:
+                cache_ids -= uncached_ids
+            available.update(cache_ids)
     coverage = _coverage(required, available, input_embeddings)
     if coverage["complete"]:
         return {
@@ -888,6 +941,11 @@ def estimate_costs(args: argparse.Namespace, people: list[dict[str, Any]], compa
 
     # Share the exact runtime matching logic (cached RapidAPI context + domain conflict guard)
     # so dry-run estimates match real enrichment 1:1.
+    company_generic_rows = [
+        enrich_companies_checkpointed.neutral_generic_company(enrich_companies_checkpointed.shape_company(row))
+        for row in companies
+        if enrich_companies_checkpointed.is_generic_company_name(row.get("company_name"))
+    ]
     company_required_rows = [
         row for row in companies
         if not enrich_companies_checkpointed.is_generic_company_name(row.get("company_name"))
@@ -916,11 +974,16 @@ def estimate_costs(args: argparse.Namespace, people: list[dict[str, Any]], compa
     )
     company_record_index = _records_company_index(output_dir, needed_keys=company_needed_keys)
     company_missing_rows = []
+    company_matched_semantic_text: dict[str, str] = {}
     for row in company_required_rows:
         rc = enrich_companies_checkpointed.resolve_rapidapi_context(row, rapidapi_lookup)
-        if enrich_companies_checkpointed.lookup_artifact_row(company_artifact_index, row, rc):
-            continue
-        if enrich_companies_checkpointed.lookup_artifact_row(company_record_index, row, rc):
+        hit = enrich_companies_checkpointed.lookup_artifact_row(company_artifact_index, row, rc)
+        if not hit:
+            hit = enrich_companies_checkpointed.lookup_artifact_row(company_record_index, row, rc)
+        if hit:
+            urn = str(row.get("company_urn") or "").strip()
+            if urn:
+                company_matched_semantic_text[urn] = str(hit.get("semantic_text") or "").strip()
             continue
         company_missing_rows.append(row)
     # Optionally skip unresolved (no LinkedIn slug) misses — freetext employer
@@ -966,10 +1029,16 @@ def estimate_costs(args: argparse.Namespace, people: list[dict[str, Any]], compa
     company_stage["artifact_coverage"] = company_coverage
 
     skipped_company_urns = _row_id_set(company_skipped_rows, "company_urn")
-    company_embedding_rows = [
-        row for row in company_required_rows
-        if str(row.get("company_urn") or "").strip() not in skipped_company_urns
-    ]
+    missing_company_urns = _row_id_set(company_missing_rows, "company_urn")
+    company_embedding_rows: list[dict[str, Any]] = list(company_generic_rows)
+    for row in company_required_rows:
+        urn = str(row.get("company_urn") or "").strip()
+        if urn in skipped_company_urns:
+            continue
+        if urn in company_matched_semantic_text and company_matched_semantic_text[urn]:
+            company_embedding_rows.append({**row, "semantic_text": company_matched_semantic_text[urn]})
+        else:
+            company_embedding_rows.append(row)
     company_embedding_stage = _embedding_cost_stage(
         provider=embedding_provider,
         model=embedding_model,
@@ -979,6 +1048,8 @@ def estimate_costs(args: argparse.Namespace, people: list[dict[str, Any]], compa
         input_embeddings=company_emb,
         artifact_id_field="company_urn",
         available_ids=_records_company_ids(output_dir, require_vector=True),
+        input_text_field="semantic_text",
+        uncached_ids=missing_company_urns,
     )
     company_embedding_stage["artifact_coverage"]["skipped_unresolved"] = len(company_skipped_rows)
 
