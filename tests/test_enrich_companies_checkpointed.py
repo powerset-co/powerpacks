@@ -857,6 +857,30 @@ class EnrichCompaniesCheckpointedTests(unittest.TestCase):
             self.assertEqual(emb_est["calls"], 2)
             self.assertEqual(emb_est["artifact_coverage"]["reused"], 1)
 
+            # Existing record vectors with stale semantic_text or in uncached_ids MUST NOT bypass validation!
+            stale_rec_est = pipeline._embedding_cost_stage(
+                provider="openai",
+                model="text-embedding-3-small",
+                rows=[{"company_urn": "u-test", "semantic_text": "Self-Employed"}],
+                id_field="company_urn",
+                text_fields="semantic_text",
+                input_embeddings=None,
+                available_texts={"u-test": "Old polluted company text"},
+                input_text_field="semantic_text",
+            )
+            self.assertEqual(stale_rec_est["calls"], 1)
+            uncached_rec_est = pipeline._embedding_cost_stage(
+                provider="openai",
+                model="text-embedding-3-small",
+                rows=[{"company_urn": "u-test", "semantic_text": "Same"}],
+                id_field="company_urn",
+                text_fields="semantic_text",
+                input_embeddings=None,
+                available_ids={"u-test"},
+                uncached_ids={"u-test"},
+            )
+            self.assertEqual(uncached_rec_est["calls"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

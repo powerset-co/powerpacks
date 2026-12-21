@@ -821,6 +821,24 @@ def _embedding_cache_text_by_id(
     return out
 
 
+def _records_company_embedding_texts(output_dir: Path, needed_keys: set[str]) -> dict[str, str]:
+    """Return {company_urn: semantic_text} for already-built company records that have a vector."""
+    path = output_dir / "records/companies.records.parquet"
+    if not path.exists() or not needed_keys:
+        return {}
+    out: dict[str, str] = {}
+    for row in _iter_rows(path):
+        vec = _vector_value(row)
+        if not vec:
+            continue
+        sem = str(row.get("semantic_text") or "").strip()
+        for field in ("company_urn", "id"):
+            rid = str(row.get(field) or "").strip()
+            if rid and rid in needed_keys:
+                out[rid] = sem
+    return out
+
+
 def _embedding_cost_stage(
     *,
     provider: str,
@@ -831,11 +849,25 @@ def _embedding_cost_stage(
     input_embeddings: str | None,
     artifact_id_field: str | None = None,
     available_ids: set[str] | None = None,
+    available_texts: dict[str, str] | None = None,
     input_text_field: str | None = None,
     uncached_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     required = _row_id_set(rows, id_field)
-    available = set(available_ids or set())
+    available: set[str] = set()
+    if available_texts is not None and input_text_field:
+        for record in rows:
+            rid = str(record.get(id_field) or "").strip()
+            if not rid or rid not in available_texts:
+                continue
+            if uncached_ids and rid in uncached_ids:
+                continue
+            expected = str(record.get(input_text_field) or "").strip()
+            if expected and available_texts[rid] != expected:
+                continue
+            available.add(rid)
+    elif available_ids:
+        available.update(available_ids - (uncached_ids or set()))
     if input_embeddings:
         cache_id_field = artifact_id_field or id_field
         cached_texts = (
@@ -1039,6 +1071,7 @@ def estimate_costs(args: argparse.Namespace, people: list[dict[str, Any]], compa
             company_embedding_rows.append({**row, "semantic_text": company_matched_semantic_text[urn]})
         else:
             company_embedding_rows.append(row)
+    company_embedding_required_ids = _row_id_set(company_embedding_rows, "company_urn")
     company_embedding_stage = _embedding_cost_stage(
         provider=embedding_provider,
         model=embedding_model,
@@ -1047,7 +1080,7 @@ def estimate_costs(args: argparse.Namespace, people: list[dict[str, Any]], compa
         text_fields="semantic_text,word_text,d2q_text,company_name,description",
         input_embeddings=company_emb,
         artifact_id_field="company_urn",
-        available_ids=_records_company_ids(output_dir, require_vector=True),
+        available_texts=_records_company_embedding_texts(output_dir, company_embedding_required_ids),
         input_text_field="semantic_text",
         uncached_ids=missing_company_urns,
     )
