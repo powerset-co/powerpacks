@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.85.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.84.0...powerpacks-v3.85.0) (2026-12-21)
+
+
+### Features
+
+* **indexing:** add 870-company curated canon and enforce VBS disqualification rules ([#1360](https://github.com/powerset-co/powerpacks/issues/1360)) ([a7ba7a8](https://github.com/powerset-co/powerpacks/commit/a7ba7a8960d33c2275ca2671864fb4265693cfcf))
+* **web:** add Arthur-only Hill climb profile dropdown item and embedded iframe page ([#1359](https://github.com/powerset-co/powerpacks/issues/1359)) ([4f7c726](https://github.com/powerset-co/powerpacks/commit/4f7c726c442dc6e3b0d20b1582a1d1b1ce28e61a))
+
+
+### Bug Fixes
+
+* **indexing:** neutralize generic placeholders, reject insufficient-info cache rows, and invalidate stale company vectors ([#1357](https://github.com/powerset-co/powerpacks/issues/1357)) ([47f5e82](https://github.com/powerset-co/powerpacks/commit/47f5e82ec6854e8cfd65e18df44a7c9fcdfaac9c))
+
 ## [3.84.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.83.0...powerpacks-v3.84.0) (2026-12-20)
 
 
