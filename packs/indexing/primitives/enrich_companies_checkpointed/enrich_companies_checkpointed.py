@@ -42,7 +42,10 @@ from packs.indexing.lib.llm_config import (  # noqa: E402
     openai_price_multiplier,
 )
 from packs.indexing.lib.openai_stream import StopStreaming, drain_pool  # noqa: E402
-from packs.indexing.lib.company_canonical import _GENERIC_COMPANY_NAMES as CANONICAL_GENERIC_COMPANY_NAMES  # noqa: E402
+from packs.indexing.lib.company_canonical import (  # noqa: E402
+    _GENERIC_COMPANY_NAMES as CANONICAL_GENERIC_COMPANY_NAMES,
+    normalize_company_name,
+)
 from packs.indexing.primitives.enrich_companies_checkpointed import rapidapi_company  # noqa: E402
 from packs.shared.linkedin_api import LinkedInApiConfig  # noqa: E402
 
@@ -301,21 +304,100 @@ def company_domain(row: dict[str, Any], rapidapi_context: dict[str, Any] | None 
     return ""
 
 
+_EMPLOYEE_BIO_PREFIX_RE = re.compile(
+    r"^(?:I |My |As a |I'm |I’m |I was |I have |Worked at |Currently )"
+)
+
+
 def is_generic_company_name(name: Any) -> bool:
-    return norm_name(name) in GENERIC_COMPANY_NAMES
+    folded = normalize_company_name(name)
+    raw = norm_name(name)
+    return bool((folded and folded in GENERIC_COMPANY_NAMES) or (raw and raw in GENERIC_COMPANY_NAMES))
+
+
+def looks_like_employee_bio(text: Any) -> bool:
+    s = clean(text)
+    return bool(s and _EMPLOYEE_BIO_PREFIX_RE.match(s))
+
+
+def is_unusable_artifact_row(row: dict[str, Any]) -> bool:
+    """Reject cached corpus rows that should NEVER be replayed into fresh builds:
+    - 'Insufficient information to classify' refusals (should re-fetch RapidAPI & classify)
+    - Generic employment placeholders (Self-Employed, Freelance, Stealth Startup, etc.)
+    - Empty/blank shell rows carrying neither a company name nor tags/description
+    """
+    if not isinstance(row, dict):
+        return True
+    if is_generic_company_name(row.get("company_name")):
+        return True
+    sem = clean(row.get("semantic_text")).lower()
+    if "insufficient information to classify" in sem or sem.startswith("insufficient information"):
+        return True
+    if (
+        not clean(row.get("company_name"))
+        and not clean(row.get("description"))
+        and not listify(row.get("entity_types"))
+        and not listify(row.get("sector_types"))
+    ):
+        return True
+    return False
+
+
+def neutral_generic_company(shaped: dict[str, Any]) -> dict[str, Any]:
+    """Emit a clean, untagged company row for generic employment-status placeholders
+    without hitting RapidAPI, the past corpus, or OpenAI."""
+    name = clean(shaped.get("company_name"))
+    clean_row = dict(shaped)
+    clean_row.update({
+        "description": "",
+        "city": "",
+        "state": "",
+        "country": "",
+        "metro_area": "",
+        "macro_region": "",
+        "headcount": None,
+        "founded_year": None,
+        "logo_url": "",
+        "website_domain": "",
+        "funding_total": None,
+        "funding_stage": "VENTURE_UNKNOWN",
+        "valuation": None,
+        "last_funding_at": None,
+        "investor_urns": [],
+        "stage": "",
+        "accelerators": [],
+        "yc_batches": [],
+        "customer_type": "",
+        "ownership_status": "",
+        "company_type": "",
+        "entity_types": [],
+        "sector_types": [],
+        "technology_types": [],
+        "word_text": "",
+        "char_text": name,
+        "doc2query": [],
+        "d2q_text": "",
+        "semantic_text": name,
+        "confidence_score": 0.0,
+        "signals_semantic_text": "",
+        "signals_doc2query": [],
+    })
+    return shape_company(clean_row)
 
 
 def artifact_index_keys(row: dict[str, Any]) -> list[str]:
     """Keys under which a precomputed corpus artifact row can be indexed."""
+    if is_unusable_artifact_row(row):
+        return []
     keys: list[str] = []
     slug = company_slug(row)
     if slug:
         keys.append(f"slug:{slug}")
     name = norm_name(row.get("company_name"))
     dom = company_domain(row)
-    if dom and name and name not in GENERIC_COMPANY_NAMES:
+    if dom and name and not is_generic_company_name(name):
         keys.append(f"domain_name:{dom}|{name}")
-    if name and name not in GENERIC_COMPANY_NAMES:
+    if name and not is_generic_company_name(name):
         keys.append(f"name:{name}")
     return keys
 
@@ -332,15 +414,17 @@ def company_lookup_keys(row: dict[str, Any], rapidapi_context: dict[str, Any] | 
        back to bare name matching, preventing cross-company poisoning (e.g. ``orbithq``
        hitting ``orbit-fund``).
     """
+    if is_generic_company_name(row.get("company_name")):
+        return []
     keys: list[str] = []
     slug = company_slug(row, rapidapi_context)
     if slug:
         keys.append(f"slug:{slug}")
     name = norm_name(row.get("company_name"))
     dom = company_domain(row, rapidapi_context)
-    if dom and name and name not in GENERIC_COMPANY_NAMES:
+    if dom and name and not is_generic_company_name(name):
         keys.append(f"domain_name:{dom}|{name}")
-    if not slug and name and name not in GENERIC_COMPANY_NAMES:
+    if not slug and name and not is_generic_company_name(name):
         keys.append(f"name:{name}")
     return keys
 
@@ -611,8 +695,12 @@ def merge_enrichment(local: dict[str, Any], enriched: dict[str, Any]) -> dict[st
     for key in FACTUAL_BACKFILL_FIELDS:
         if merged.get(key) in (None, "", 0, 0.0, []):
             val = enriched_copy.get(key)
+            if key == "description" and looks_like_employee_bio(val):
+                continue
             if val not in (None, "", 0, 0.0, []):
                 merged[key] = val
+    if looks_like_employee_bio(merged.get("description")):
+        merged["description"] = ""
     return shape_company(merged)
 
 
@@ -1026,6 +1114,7 @@ def estimate_payload(
         clean(row.get("company_name"))
         for row in rows
         if provider == "artifact"
+        and not is_generic_company_name(row.get("company_name"))
         and not lookup_artifact_row(artifact, row, resolve_rapidapi_context(row, rapidapi_lookup))
     ]
     estimated_input_tokens = sum(max(1, len(json.dumps(row, ensure_ascii=False)) // 4) for row in rows)
@@ -1126,6 +1215,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if has_linkedin_api_key:
         cache_started = time.perf_counter()
         for row in input_rows:
+            if is_generic_company_name(row.get("company_name")):
+                continue
             key = rapidapi_key(row)
             if key:
                 needs_logo[key] = needs_logo.get(key, True) and not clean(row.get("logo_url"))
@@ -1196,6 +1287,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         needs_classification: set[str] = set()
         for idx, row in enumerate(input_rows, start=1):
             if idx <= start_idx:
+                continue
+            if is_generic_company_name(row.get("company_name")):
                 continue
             rkey = rapidapi_key(row)
             if not rkey or rkey in rapidapi_lookup:
@@ -1322,6 +1415,18 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         if idx <= int(state.get("input_rows_processed") or 0):
             continue
         shaped = shape_company(row)
+        if is_generic_company_name(shaped.get("company_name")):
+            batch.append(neutral_generic_company(shaped))
+            state["skipped_generic"] = int(state.get("skipped_generic") or 0) + 1
+            last_scan_idx = idx
+            state["input_rows_processed"] = effective_progress()
+            if len(batch) >= int(args.checkpoint_every):
+                add_timing(state, "shape_cache_prepare_seconds", time.perf_counter() - local_prepare_started)
+                partial = flush_output()
+                local_prepare_started = time.perf_counter()
+                if partial:
+                    return partial
+            continue
         rc = resolve_rapidapi_context(row, rapidapi_lookup)
         cached = lookup_artifact_row(artifact, row, rc) if artifact else None
         if cached:

@@ -43,8 +43,10 @@ _GENERIC_COMPANY_NAMES = frozenset({
     "self-employed",
     "freelance",
     "freelancer",
+    "freelance self employed",
     "independent",
     "independent consultant",
+    "independent contractor",
     "consultant",
     "consulting",
     "stealth",
@@ -64,7 +66,9 @@ _GENERIC_COMPANY_NAMES = frozenset({
     "n a",
     "na",
     "none",
+    "other",
     "unknown",
+    "various",
 })
 
 
