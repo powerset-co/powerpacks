@@ -46,6 +46,7 @@ from packs.indexing.lib.company_canonical import (  # noqa: E402
     _GENERIC_COMPANY_NAMES as CANONICAL_GENERIC_COMPANY_NAMES,
     normalize_company_name,
 )
+from packs.indexing.lib.company_curated_canon import lookup_curated_canon  # noqa: E402
 from packs.indexing.primitives.enrich_companies_checkpointed import rapidapi_company  # noqa: E402
 from packs.shared.linkedin_api import LinkedInApiConfig  # noqa: E402
 
@@ -127,10 +128,28 @@ FACTUAL_BACKFILL_FIELDS = {
 }
 GENERIC_COMPANY_NAMES = CANONICAL_GENERIC_COMPANY_NAMES | frozenset({
     "freelance (self employed)",
+    "multiple companies",
     "n/a",
     "personal",
+    "self",
+    "something new",
+    "startups",
+    "stealth ai startup",
     "stealth company",
     "various",
+    "various companies",
+    "various startups",
+})
+DISQUALIFYING_VBS_OWNERSHIP_STATUSES = frozenset({"PUBLIC", "ACQUIRED_OR_MERGED"})
+DISQUALIFYING_VBS_FUNDING_STAGES = frozenset({"EXITED"})
+MUTUALLY_EXCLUSIVE_VBS_ENTITY_TYPES = frozenset({
+    "government_public_sector",
+    "sovereign_wealth_fund",
+    "foundation_endowment",
+    "nonprofit",
+    "vc_firm",
+    "pe_firm",
+    "family_office",
 })
 GENERIC_WEBSITE_DOMAINS = frozenset({
     "angel.co",
@@ -576,18 +595,96 @@ def validate_provider_output(payload: dict[str, Any]) -> None:
         raise RuntimeError(f"company classification provider output missing required fields: {', '.join(missing)}")
 
 
+def _dedupe_clean_list(values: Iterable[Any]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in values:
+        text = clean(item)
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+    return out
+
+
+def strip_disqualified_vbs(
+    entity_types: Iterable[Any],
+    *,
+    ownership_status: Any = "",
+    funding_stage: Any = "",
+) -> list[str]:
+    cleaned = _dedupe_clean_list(entity_types)
+    if "venture_backed_startup" not in cleaned:
+        return cleaned
+    os_val = clean(ownership_status).upper()
+    fs_val = clean(funding_stage).upper()
+    if (
+        os_val in DISQUALIFYING_VBS_OWNERSHIP_STATUSES
+        or fs_val in DISQUALIFYING_VBS_FUNDING_STAGES
+        or bool(set(cleaned) & MUTUALLY_EXCLUSIVE_VBS_ENTITY_TYPES)
+    ):
+        return [tag for tag in cleaned if tag != "venture_backed_startup"]
+    return cleaned
+
+
 def normalize_classification_output(payload: dict[str, Any]) -> dict[str, Any]:
-    """Normalize real provider/artifact output while preserving unknown taxonomy values."""
+    """Normalize real provider/artifact output while enforcing taxonomy invariants."""
 
     out = dict(payload)
     for key in ("entity_types", "sector_types", "technology_types", "accelerators", "yc_batches", "doc2query", "signals_doc2query"):
-        out[key] = [clean(item) for item in listify(out.get(key)) if clean(item)]
+        out[key] = _dedupe_clean_list(listify(out.get(key)))
     out["customer_type"] = normalize_customer_type(out.get("customer_type"))
     out["confidence_score"] = normalize_confidence(out.get("confidence_score"))
     for key in ("word_text", "d2q_text", "semantic_text", "signals_semantic_text", "stage", "company_type", "ownership_status"):
         if key in out:
             out[key] = clean(out.get(key))
+    orig_et = list(out.get("entity_types") or [])
+    out["entity_types"] = strip_disqualified_vbs(
+        orig_et,
+        ownership_status=out.get("ownership_status"),
+        funding_stage=out.get("funding_stage"),
+    )
+    if out["entity_types"] != orig_et:
+        out["word_text"] = " ".join(
+            tag.replace("_", " ") for tag in [*out["entity_types"], *out.get("sector_types", [])] if tag
+        )
     return out
+
+
+def apply_curated_canon(
+    record: dict[str, Any],
+    rapidapi_context: dict[str, Any] | None = None,
+    *,
+    source_row: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Overlay checked-in curated company canon tags with highest priority."""
+    lookup_input = dict(record)
+    if source_row:
+        # Source row identity takes precedence over artifact-copied URLs/domains so a
+        # matched artifact cannot shadow the input company's own LinkedIn handle.
+        slug_keys = ("company_public_identifier", "public_identifier", "linkedin_slug", "company_key", "linkedin_url", "company_linkedin_url")
+        if any(clean(source_row.get(k)) for k in slug_keys):
+            for k in slug_keys:
+                lookup_input.pop(k, None)
+            for k in slug_keys:
+                if clean(source_row.get(k)):
+                    lookup_input[k] = source_row[k]
+        if clean(source_row.get("website_domain")):
+            lookup_input["website_domain"] = source_row["website_domain"]
+    canon = lookup_curated_canon(lookup_input, rapidapi_context=rapidapi_context)
+    if not canon:
+        return record
+    updated = dict(record)
+    prev_tags = (list(updated.get("entity_types") or []), list(updated.get("sector_types") or []))
+    updated["entity_types"] = list(canon["entity_types"])
+    updated["sector_types"] = list(canon["sector_types"])
+    if canon.get("ownership_status"):
+        updated["ownership_status"] = canon["ownership_status"]
+    if prev_tags != (updated["entity_types"], updated["sector_types"]):
+        derived_words = " ".join(
+            tag.replace("_", " ") for tag in [*updated["entity_types"], *updated["sector_types"]] if tag
+        )
+        updated["word_text"] = derived_words
+    return shape_company(updated)
 
 
 def shape_company(row: dict[str, Any]) -> dict[str, Any]:
@@ -684,12 +781,19 @@ def merge_enrichment(local: dict[str, Any], enriched: dict[str, Any]) -> dict[st
     if enriched_copy.get("semantic_text") and not enriched_copy.get("word_text"):
         enriched_copy["word_text"] = enriched_copy["semantic_text"]
     provider_payload = {field: local.get(field) for field in REQUIRED_PROVIDER_OUTPUT_FIELDS}
+    for ctx_field in ("ownership_status", "funding_stage"):
+        if clean(local.get(ctx_field)) and not clean(enriched_copy.get(ctx_field)):
+            provider_payload[ctx_field] = local[ctx_field]
     provider_payload.update(enriched_copy)
     validate_provider_output(provider_payload)
+    raw_et = _dedupe_clean_list(listify(provider_payload.get("entity_types")))
     normalized = normalize_classification_output(provider_payload)
+    vbs_stripped = normalized.get("entity_types") != raw_et
     for key in CLASSIFICATION_FIELDS:
         if key in normalized and normalized.get(key) not in (None, ""):
             merged[key] = normalized[key]
+    if vbs_stripped:
+        merged["word_text"] = normalized.get("word_text", "")
     # Backfill factual metadata from a matched corpus row when missing locally so
     # historical funding/domain/headcount survive without overwriting fresher local values.
     for key in FACTUAL_BACKFILL_FIELDS:
@@ -709,7 +813,7 @@ def apply_artifact(local: dict[str, Any], artifact: dict[str, dict[str, Any]], m
         raise RuntimeError("company artifact provider requires a non-empty precomputed artifact")
     cached = lookup_artifact_row(artifact, local)
     if cached:
-        return merge_enrichment(local, cached)
+        return apply_curated_canon(merge_enrichment(local, cached), source_row=local)
     if missing_policy == "error":
         raise RuntimeError(f"missing precomputed company artifact for company_name={local.get('company_name')!r}")
     if missing_policy == "skip":
@@ -1262,7 +1366,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                          f"company artifact read in {artifact_seconds:.0f}s\n")
 
     batch: list[dict[str, Any]] = []
-    paid_pending: list[tuple[int, dict[str, Any], dict[str, Any]]] = []
+    paid_pending: list[tuple[int, dict[str, Any], dict[str, Any], dict[str, Any]]] = []
     usage_tier = getattr(args, "openai_usage_tier", None)
     paid_concurrency = int(
         getattr(args, "concurrency", None)
@@ -1378,13 +1482,15 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             return None
         pending = paid_pending
         paid_pending = []
-        rows = [shaped for _, shaped, _ in pending]
-        contexts = [context for _, _, context in pending]
-        source_idxs = [i for i, _, _ in pending]
+        rows = [shaped for _, shaped, _, _ in pending]
+        contexts = [context for _, _, context, _ in pending]
+        raw_rows = [raw_row for _, _, _, raw_row in pending]
+        source_idxs = [i for i, _, _, _ in pending]
 
         def on_company_result(pos: int, enrichment: dict[str, Any]) -> None:
             merge_started = time.perf_counter()
-            batch.append(apply_rapidapi_context(merge_enrichment(rows[pos], enrichment), contexts[pos]))
+            merged_row = apply_rapidapi_context(merge_enrichment(rows[pos], enrichment), contexts[pos])
+            batch.append(apply_curated_canon(merged_row, contexts[pos], source_row=raw_rows[pos]))
             add_timing(state, "merge_normalize_seconds", time.perf_counter() - merge_started)
             queued.discard(source_idxs[pos])
             state["paid_calls"] = int(state.get("paid_calls") or 0) + 1
@@ -1434,6 +1540,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 merge_started = time.perf_counter()
                 shaped = apply_rapidapi_context(shaped, rc)
                 shaped = merge_enrichment(shaped, cached)
+                shaped = apply_curated_canon(shaped, rc, source_row=row)
                 add_timing(state, "merge_normalize_seconds", time.perf_counter() - merge_started)
             except RuntimeError as exc:
                 raise SystemExit(str(exc)) from exc
@@ -1453,7 +1560,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             if not allow_paid:
                 raise SystemExit("company provider 'openai' requires --allow-paid; no paid API was called")
             queued.add(idx)
-            paid_pending.append((idx, shaped, rc))
+            paid_pending.append((idx, shaped, rc, row))
             shaped = None
         if shaped is not None:
             batch.append(shaped)
