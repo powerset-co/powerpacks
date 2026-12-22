@@ -10,17 +10,20 @@ import fcntl
 import gzip
 import json
 import logging
+import sqlite3
 import threading
+import time
 import urllib.error
 import urllib.request
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator, Literal
+from typing import Any, Callable, Iterator, Literal
 
 from packs.ingestion.primitives.privacy.suppressions import (
     PRIVACY_DIR_RELATIVE,
     SuppressionRecord,
+    backfill_from_deleted_parents,
     mark_cloud_status,
     pending_cloud_records,
 )
@@ -28,8 +31,12 @@ from packs.ingestion.primitives.privacy.suppressions import (
 logger = logging.getLogger(__name__)
 
 LOCK_RELATIVE = PRIVACY_DIR_RELATIVE / ".cloud-suppress.lock"
-DEFAULT_TIMEOUT_SECONDS = 8.0
-BATCH_ITEMS = 100
+DEFAULT_TIMEOUT_SECONDS = 15.0
+OUTBOX_TIMEOUT_SECONDS = 30.0
+BATCH_ITEMS = 25
+ALERT_AFTER_CONSECUTIVE_FAILURES = 2
+ALERT_COOLDOWN_SECONDS = 3600.0
+_STORE_RELATIVE = Path("deep-context/deep-context-v2.sqlite")
 
 SyncOutcome = Literal["synced", "queued", "local_only"]
 
@@ -183,6 +190,66 @@ def wake_outbox_worker() -> None:
     _OUTBOX_WAKE.set()
 
 
+@dataclass
+class _OutboxAlertState:
+    consecutive_failures: int = 0
+    last_alert_at: float | None = None
+    last_alert_sig: str | None = None
+
+
+def _startup_backfill(resolved_root: Path) -> int:
+    """Idempotently backfill legacy deleted_parents into suppressions.sqlite at boot using read-only SQLite."""
+    data_root = resolved_root / ".powerpacks"
+    store_path = data_root / _STORE_RELATIVE
+    if not store_path.is_file():
+        return 0
+    try:
+        with closing(sqlite3.connect(f"file:{store_path}?mode=ro", uri=True, timeout=5.0)) as conn:
+            conn.row_factory = sqlite3.Row
+            return backfill_from_deleted_parents(conn, data_root)
+    except Exception:  # noqa: BLE001
+        logger.warning("cloud suppression startup backfill failed", exc_info=True)
+        return 0
+
+
+def _outbox_step(
+    resolved_root: Path,
+    state: _OutboxAlertState,
+    *,
+    drain: Callable[[Path], DrainResult] | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> DrainResult | None:
+    """Run one background outbox pass and emit an ERROR alert (caught by install/report.py) if stuck."""
+    data_root = resolved_root / ".powerpacks"
+    if not pending_cloud_records(data_root):
+        state.consecutive_failures = 0
+        state.last_alert_sig = None
+        return None
+    if drain is None:
+        result = drain_pending_suppressions(resolved_root, timeout=OUTBOX_TIMEOUT_SECONDS)
+    else:
+        result = drain(resolved_root)
+    if result.outcome in ("synced", "local_only"):
+        state.consecutive_failures = 0
+        state.last_alert_sig = None
+        return result
+    state.consecutive_failures += 1
+    err = result.error or "unknown error"
+    sig = err.split(":", 1)[0].strip() or err
+    now = clock()
+    cooldown_elapsed = state.last_alert_at is None or (now - state.last_alert_at) >= ALERT_COOLDOWN_SECONDS
+    if state.consecutive_failures >= ALERT_AFTER_CONSECUTIVE_FAILURES and (cooldown_elapsed or sig != state.last_alert_sig):
+        state.last_alert_at = now
+        state.last_alert_sig = sig
+        logger.error(
+            "Cloud suppression sync failing (%d consecutive attempts, %d pending): %s",
+            state.consecutive_failures,
+            result.pending,
+            err,
+        )
+    return result
+
+
 def start_outbox_worker(root: Path, *, interval_seconds: float = 60.0) -> None:
     """Start one background retry loop per checkout root for queued cloud suppressions."""
     resolved = root.resolve()
@@ -192,12 +259,13 @@ def start_outbox_worker(root: Path, *, interval_seconds: float = 60.0) -> None:
         _OUTBOX_STARTED_ROOTS.add(resolved)
 
     def _loop() -> None:
+        state = _OutboxAlertState()
+        _startup_backfill(resolved)
         while True:
             try:
-                if pending_cloud_records(resolved / ".powerpacks"):
-                    drain_pending_suppressions(resolved)
+                _outbox_step(resolved, state)
             except Exception:  # noqa: BLE001
-                logger.warning("cloud suppression outbox loop failed", exc_info=True)
+                logger.error("Cloud suppression outbox loop crashed", exc_info=True)
             _OUTBOX_WAKE.wait(timeout=interval_seconds)
             _OUTBOX_WAKE.clear()
 

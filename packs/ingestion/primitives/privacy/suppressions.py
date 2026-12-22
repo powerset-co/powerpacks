@@ -911,4 +911,12 @@ def backfill_from_deleted_parents(dc_conn: sqlite3.Connection, data_root: Path) 
     if not missing:
         return 0
     snapshots = [snapshot_from_store(dc_conn, pid) for pid in missing]
-    return len(record_suppressions(data_root, snapshots, kind="delete", reason="backfill:deleted_parents"))
+    count = len(record_suppressions(data_root, snapshots, kind="delete", reason="backfill:deleted_parents"))
+    if count:
+        try:
+            from packs.indexing.lib.cloud_suppress import wake_outbox_worker
+
+            wake_outbox_worker()
+        except Exception:  # noqa: BLE001
+            pass
+    return count
