@@ -449,38 +449,65 @@ class PrivacySuppressionTests(unittest.TestCase):
             self.assertEqual(res.outcome, "synced")
             self.assertEqual(batch_sizes, [25, 25, 10])
 
-            # Queue 1 new failure and verify outbox step logs ERROR on 2nd consecutive failure (throttled thereafter).
+            # Queue 1 new failure and verify outbox step logs sanitized ERROR on 2nd consecutive failure
+            # and strictly honors cooldown even when error codes alternate.
             record_suppressions(
                 data_root,
                 [PersonIdentitySnapshot(parent_id="li:stuck", display_label="Stuck", linkedin_slugs=("stuck-slug",))],
                 kind="delete",
             )
-            state = cloud_suppress._OutboxAlertState()
+            state = cloud_suppress._OutboxAlertState(backfill_done=True)
             now = [100.0]
+            errors = [
+                "TimeoutError: timed out",
+                "PermissionError: /Users/synthetic/Jordan Bravo/casey@example.com",
+                "HTTP 502",
+                "HTTP 500",
+                "HTTP 503",
+            ]
 
-            def always_timeout(_root: Path) -> DrainResult:
-                return DrainResult("queued", synced=0, pending=1, error="TimeoutError: timed out")
+            def next_failure(_root: Path) -> DrainResult:
+                return DrainResult("queued", synced=0, pending=1, error=errors.pop(0))
 
             with self.assertNoLogs(cloud_suppress.logger, level="ERROR"):
-                cloud_suppress._outbox_step(repo_root, state, drain=always_timeout, clock=lambda: now[0])
+                cloud_suppress._outbox_step(repo_root, state, drain=next_failure, clock=lambda: now[0])
             with self.assertLogs(cloud_suppress.logger, level="ERROR") as logs:
                 now[0] += 60.0
-                cloud_suppress._outbox_step(repo_root, state, drain=always_timeout, clock=lambda: now[0])
-            self.assertTrue(any("2 consecutive attempts" in line and "TimeoutError" in line for line in logs.output))
-            # Throttled within cooldown window for identical signature.
+                cloud_suppress._outbox_step(repo_root, state, drain=next_failure, clock=lambda: now[0])
+            joined = "\n".join(logs.output)
+            self.assertIn("2 consecutive attempts", joined)
+            self.assertIn("reason=PermissionError", joined)
+            # Raw path / name / email from exception text must never be logged in ERROR alerts.
+            self.assertNotIn("Jordan Bravo", joined)
+            self.assertNotIn("casey@example.com", joined)
+            self.assertNotIn("/Users/synthetic", joined)
+            # Strict cooldown even on alternating HTTP 502 / HTTP 500 errors.
             with self.assertNoLogs(cloud_suppress.logger, level="ERROR"):
                 now[0] += 60.0
-                cloud_suppress._outbox_step(repo_root, state, drain=always_timeout, clock=lambda: now[0])
-            # Re-alerts after cooldown expires.
-            with self.assertLogs(cloud_suppress.logger, level="ERROR"):
+                cloud_suppress._outbox_step(repo_root, state, drain=next_failure, clock=lambda: now[0])
+                now[0] += 60.0
+                cloud_suppress._outbox_step(repo_root, state, drain=next_failure, clock=lambda: now[0])
+            # Re-alerts once cooldown expires.
+            with self.assertLogs(cloud_suppress.logger, level="ERROR") as logs2:
                 now[0] += cloud_suppress.ALERT_COOLDOWN_SECONDS + 1.0
-                cloud_suppress._outbox_step(repo_root, state, drain=always_timeout, clock=lambda: now[0])
+                cloud_suppress._outbox_step(repo_root, state, drain=next_failure, clock=lambda: now[0])
+            self.assertIn("reason=HTTP 503", "\n".join(logs2.output))
 
-    def test_startup_backfill_reads_deleted_parents_without_people_page_open(self) -> None:
+            # Default drain call forwards OUTBOX_TIMEOUT_SECONDS.
+            with mock.patch.object(
+                cloud_suppress,
+                "drain_pending_suppressions",
+                return_value=DrainResult("synced", synced=1),
+            ) as drain_mock:
+                cloud_suppress._outbox_step(repo_root, state, clock=lambda: now[0])
+            drain_mock.assert_called_once_with(repo_root, timeout=cloud_suppress.OUTBOX_TIMEOUT_SECONDS)
+
+    def test_startup_backfill_handles_special_uri_paths_wakes_worker_and_retries_after_lock(self) -> None:
         from packs.indexing.lib import cloud_suppress
 
         with tempfile.TemporaryDirectory() as tmp:
-            repo_root = Path(tmp)
+            # Include '?' and '#' in path to verify URI percent-encoding.
+            repo_root = Path(tmp) / "dir?with#chars"
             data_root = repo_root / ".powerpacks"
             store_path = data_root / "deep-context" / "deep-context-v2.sqlite"
             conn = open_store(store_path)
@@ -506,8 +533,26 @@ class PrivacySuppressionTests(unittest.TestCase):
             if sup_path.exists():
                 sup_path.unlink()
 
-            copied = cloud_suppress._startup_backfill(repo_root)
-            self.assertEqual(copied, 1)
+            # Transient lock failure returns False so _outbox_step retries on the next tick.
+            state = cloud_suppress._OutboxAlertState()
+            with mock.patch.object(
+                cloud_suppress.sqlite3,
+                "connect",
+                side_effect=cloud_suppress.sqlite3.OperationalError("locked"),
+            ):
+                self.assertIsNone(cloud_suppress._outbox_step(repo_root, state))
+            self.assertFalse(state.backfill_done)
+
+            # Next tick succeeds, wakes outbox worker, backfills the legacy deletion, and marks backfill_done.
+            with mock.patch.object(cloud_suppress, "wake_outbox_worker") as wake_mock:
+                res = cloud_suppress._outbox_step(
+                    repo_root,
+                    state,
+                    drain=lambda _r: DrainResult("synced", synced=1),
+                )
+            self.assertTrue(state.backfill_done)
+            self.assertEqual(res, DrainResult("synced", synced=1))
+            wake_mock.assert_called_once()
             pending = pending_cloud_records(data_root)
             self.assertEqual(len(pending), 1)
             self.assertIn("legacy@example.com", pending[0].keys.get("email", ()))

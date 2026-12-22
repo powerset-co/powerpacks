@@ -194,36 +194,71 @@ def wake_outbox_worker() -> None:
 class _OutboxAlertState:
     consecutive_failures: int = 0
     last_alert_at: float | None = None
-    last_alert_sig: str | None = None
+    backfill_done: bool = False
 
 
-def _startup_backfill(resolved_root: Path) -> int:
-    """Idempotently backfill legacy deleted_parents into suppressions.sqlite at boot using read-only SQLite."""
+def _sanitize_error_code(error: str) -> str:
+    """Return only an HTTP status or exception class name so alert logs never leak paths or PII."""
+    text = (error or "").strip()
+    if not text:
+        return "unknown"
+    head = text.split(":", 1)[0].strip()
+    if head.startswith("HTTP ") and len(head) <= 16:
+        return head
+    token = head.split()[0] if head else "unknown"
+    return token[:48] if token.replace("_", "").replace(".", "").isalnum() else "error"
+
+
+def _startup_backfill(resolved_root: Path) -> bool:
+    """Idempotently backfill legacy deleted_parents into suppressions.sqlite using read-only SQLite.
+
+    Returns True once backfill has run cleanly (or no store exists yet), False on transient lock/IO error
+    so the outbox loop retries on the next tick.
+    """
     data_root = resolved_root / ".powerpacks"
     store_path = data_root / _STORE_RELATIVE
     if not store_path.is_file():
-        return 0
+        return True
     try:
-        with closing(sqlite3.connect(f"file:{store_path}?mode=ro", uri=True, timeout=5.0)) as conn:
+        uri = f"{store_path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=5.0)) as conn:
             conn.row_factory = sqlite3.Row
-            return backfill_from_deleted_parents(conn, data_root)
-    except Exception:  # noqa: BLE001
-        logger.warning("cloud suppression startup backfill failed", exc_info=True)
-        return 0
+            backfill_from_deleted_parents(conn, data_root)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("cloud suppression startup backfill failed (%s); will retry", type(exc).__name__)
+        return False
+
+
+def _maybe_log_outbox_error(
+    state: _OutboxAlertState,
+    *,
+    now: float,
+    message: str,
+    args: tuple[Any, ...],
+    exc_info: bool = False,
+) -> bool:
+    """Emit one ERROR log (captured by install/report.py) subject to strict ALERT_COOLDOWN_SECONDS."""
+    if state.last_alert_at is not None and (now - state.last_alert_at) < ALERT_COOLDOWN_SECONDS:
+        return False
+    state.last_alert_at = now
+    logger.error(message, *args, exc_info=exc_info)
+    return True
 
 
 def _outbox_step(
     resolved_root: Path,
     state: _OutboxAlertState,
     *,
-    drain: Callable[[Path], DrainResult] | None = None,
+    drain: Callable[..., DrainResult] | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> DrainResult | None:
-    """Run one background outbox pass and emit an ERROR alert (caught by install/report.py) if stuck."""
+    """Run one background outbox pass and emit a throttled, PII-free ERROR alert if stuck."""
+    if not state.backfill_done:
+        state.backfill_done = _startup_backfill(resolved_root)
     data_root = resolved_root / ".powerpacks"
     if not pending_cloud_records(data_root):
         state.consecutive_failures = 0
-        state.last_alert_sig = None
         return None
     if drain is None:
         result = drain_pending_suppressions(resolved_root, timeout=OUTBOX_TIMEOUT_SECONDS)
@@ -231,21 +266,14 @@ def _outbox_step(
         result = drain(resolved_root)
     if result.outcome in ("synced", "local_only"):
         state.consecutive_failures = 0
-        state.last_alert_sig = None
         return result
     state.consecutive_failures += 1
-    err = result.error or "unknown error"
-    sig = err.split(":", 1)[0].strip() or err
-    now = clock()
-    cooldown_elapsed = state.last_alert_at is None or (now - state.last_alert_at) >= ALERT_COOLDOWN_SECONDS
-    if state.consecutive_failures >= ALERT_AFTER_CONSECUTIVE_FAILURES and (cooldown_elapsed or sig != state.last_alert_sig):
-        state.last_alert_at = now
-        state.last_alert_sig = sig
-        logger.error(
-            "Cloud suppression sync failing (%d consecutive attempts, %d pending): %s",
-            state.consecutive_failures,
-            result.pending,
-            err,
+    if state.consecutive_failures >= ALERT_AFTER_CONSECUTIVE_FAILURES:
+        _maybe_log_outbox_error(
+            state,
+            now=clock(),
+            message="Cloud suppression sync failing (%d consecutive attempts, %d pending, reason=%s)",
+            args=(state.consecutive_failures, result.pending, _sanitize_error_code(result.error)),
         )
     return result
 
@@ -260,12 +288,17 @@ def start_outbox_worker(root: Path, *, interval_seconds: float = 60.0) -> None:
 
     def _loop() -> None:
         state = _OutboxAlertState()
-        _startup_backfill(resolved)
         while True:
             try:
                 _outbox_step(resolved, state)
-            except Exception:  # noqa: BLE001
-                logger.error("Cloud suppression outbox loop crashed", exc_info=True)
+            except Exception as exc:  # noqa: BLE001
+                state.consecutive_failures += 1
+                _maybe_log_outbox_error(
+                    state,
+                    now=time.monotonic(),
+                    message="Cloud suppression outbox loop failed (%s)",
+                    args=(type(exc).__name__,),
+                )
             _OUTBOX_WAKE.wait(timeout=interval_seconds)
             _OUTBOX_WAKE.clear()
 

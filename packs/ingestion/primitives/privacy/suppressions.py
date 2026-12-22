@@ -107,7 +107,7 @@ def suppressions_path(data_root: Path) -> Path:
 def open_suppressions(data_root: Path, *, read_only: bool = False) -> sqlite3.Connection:
     path = suppressions_path(data_root)
     if read_only:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0)
+        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
         conn.row_factory = sqlite3.Row
         return conn
     path.parent.mkdir(parents=True, exist_ok=True)
