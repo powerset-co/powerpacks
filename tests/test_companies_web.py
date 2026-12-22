@@ -37,7 +37,9 @@ def local_index(tmp_path, monkeypatch):
             ('a-old', 'a', 'stripe', 'Engineer', false, 2, 1577836800, 1640995200, 'senior', 'Built things'),
             ('a-new', 'a', 'stripe', 'Director', true, 3, 1640995200, NULL, 'director', 'Leads things'),
             ('b-old', 'b', 'stripe', 'Founder', false, 7, 1262304000, 1483228800, 'founder', NULL),
-            ('c-new', 'c', 'atlas', 'Engineer', true, 1, 1640995200, NULL, 'senior', NULL)""")
+            ('c-new', 'c', 'atlas', 'Engineer', true, 1, 1640995200, NULL, 'senior', NULL),
+            ('d-new', 'd', 'stripe-copy', 'Analyst', true, 1, 1640995200, NULL, 'mid', NULL),
+            ('e-new', 'e', 'domain', 'Operator', true, 1, 1640995200, NULL, 'mid', NULL)""")
         conn.execute('''CREATE TABLE local_person_profiles (
             id VARCHAR, person_id VARCHAR, full_name VARCHAR, headline VARCHAR,
             linkedin_url VARCHAR, public_identifier VARCHAR,
@@ -48,7 +50,11 @@ def local_index(tmp_path, monkeypatch):
             ('b', 'b', 'Casey Example', 'Founder', 'https://linkedin.com/in/casey-example', 'casey-example',
              [], NULL, NULL),
             ('c', 'c', 'Sam Example', NULL, NULL, NULL,
-             ['whatsapp'], '{"whatsapp": 4}', 4)""")
+             ['whatsapp'], '{"whatsapp": 4}', 4),
+            ('d', 'd', 'Riley Example', NULL, NULL, NULL,
+             [], NULL, NULL),
+            ('e', 'e', 'Alex Example', NULL, NULL, NULL,
+             [], NULL, NULL)""")
     return path
 
 
@@ -81,17 +87,58 @@ def test_no_name_lists_every_company_with_the_true_total(local_index, name):
         conn.executemany('INSERT INTO local_companies (id, company_name, linkedin_url) VALUES (?, ?, ?)',
                          [(f'company-{i}', f'Example {i}', f'https://www.linkedin.com/company/{i}')
                           for i in range(15)])
+        conn.executemany(
+            'INSERT INTO local_people_positions (id, person_id, company_id, is_current) VALUES (?, ?, ?, true)',
+            [(f'pos-{i}', f'p-{i}', f'company-{i}') for i in range(15)],
+        )
         # A typed-in company without a LinkedIn page is not listed.
         conn.execute("INSERT INTO local_companies (id, company_name) VALUES ('typed', 'Typed In')")
+        conn.execute("INSERT INTO local_people_positions (id, person_id, company_id) VALUES ('pos-typed', 'pt', 'typed')")
+        # A company with zero local people is not listed either.
+        conn.execute(
+            "INSERT INTO local_companies (id, company_name, linkedin_url) "
+            "VALUES ('empty-co', 'Empty Co', 'https://www.linkedin.com/company/empty-co')"
+        )
     body = {'scope': 'local', 'limit': 5, 'offset': 5}
     if name is not None:
         body['name'] = name
     result = companies.search(body)
     assert (result['total'], len(result['companies'])) == (19, 5)
     first = companies.search({**body, 'offset': 0})['companies']
-    # Most local people first: Stripe (2), then Atlas Labs (1).
-    assert [row['id'] for row in first[:2]] == ['stripe', 'atlas']
+    # Most local people first: Stripe (2), then 1-person companies by headcount (stripe-copy, atlas, domain).
+    assert [row['id'] for row in first[:2]] == ['stripe', 'stripe-copy']
+    assert companies.search({'scope': 'local', 'name': 'Empty Co'})['companies'] == []
 
+
+def test_hides_zero_people_companies_and_after_person_deletion(local_index):
+    from packs.indexing.lib.drop_people import drop_people
+
+    with duckdb.connect(str(local_index)) as conn:
+        conn.execute(
+            "INSERT INTO local_companies (id, company_name, headcount, linkedin_url) "
+            "VALUES ('ghost', 'Ghost Corp', 50000, 'https://www.linkedin.com/company/ghost')"
+        )
+    # Company with 0 people is hidden from both directory listing and name search.
+    listed = companies.search({'scope': 'local', 'position_type': 'all'})
+    assert 'ghost' not in [row['id'] for row in listed['companies']]
+    assert companies.search({'scope': 'local', 'name': 'Ghost Corp'})['companies'] == []
+
+    # Deleting the only person at Atlas Labs ('c') immediately hides Atlas Labs from Local Companies.
+    assert drop_people(local_index, set(), person_ids={'c'}) == 1
+    after = companies.search({'scope': 'local', 'position_type': 'all'})
+    assert 'atlas' not in [row['id'] for row in after['companies']]
+    assert companies.search({'scope': 'local', 'name': 'Atlas Labs'})['companies'] == []
+
+    # Past-only company shows under position_type='all' and hides under position_type='current'.
+    with duckdb.connect(str(local_index)) as conn:
+        conn.execute(
+            "INSERT INTO local_people_positions (id, person_id, company_id, is_current) "
+            "VALUES ('g-past', 'b', 'ghost', false)"
+        )
+    assert companies.search({'scope': 'local', 'name': 'Ghost Corp', 'position_type': 'current'})['companies'] == []
+    found_all = companies.search({'scope': 'local', 'name': 'Ghost Corp', 'position_type': 'all'})['companies']
+    assert [row['id'] for row in found_all] == ['ghost']
+    assert found_all[0]['people_count'] == 1
 
 
 def test_no_name_orders_by_people_then_headcount(local_index):
@@ -103,7 +150,7 @@ def test_no_name_orders_by_people_then_headcount(local_index):
         conn.execute("""INSERT INTO local_people_positions (id, person_id, company_id) VALUES
             ('x1', 'x', 'blank'), ('z1', 'z', 'big')""")
     rows = companies.search({'scope': 'local', 'position_type': 'all'})['companies']
-    assert [row['id'] for row in rows] == ['stripe', 'big', 'blank', 'atlas', 'stripe-copy', 'domain']
+    assert [row['id'] for row in rows] == ['stripe', 'big', 'blank', 'stripe-copy', 'atlas', 'domain']
 
 
 def test_the_list_counts_and_orders_by_the_people_it_shows(local_index):
@@ -111,7 +158,7 @@ def test_the_list_counts_and_orders_by_the_people_it_shows(local_index):
     with duckdb.connect(str(local_index)) as conn:
         conn.execute("""INSERT INTO local_people_positions (id, person_id, company_id, is_current) VALUES
             ('p1', 'p1', 'atlas', false), ('p2', 'p2', 'atlas', false), ('p3', 'p3', 'atlas', false)""")
-    current = companies.search({'scope': 'local'})['companies']
+    current = companies.search({'scope': 'local', 'position_type': 'current'})['companies']
     everyone = companies.search({'scope': 'local', 'position_type': 'all'})['companies']
     assert current[0]['id'] == 'stripe' and everyone[0]['id'] == 'atlas'
     counts = {row['id']: row['people_count'] for row in current}
@@ -122,7 +169,7 @@ def test_the_list_counts_and_orders_by_the_people_it_shows(local_index):
     ('headcount', 'asc', ['domain', 'atlas', 'stripe-copy', 'stripe']),
     ('headcount', 'desc', ['stripe', 'stripe-copy', 'atlas', 'domain']),
     ('name', 'asc', ['atlas', 'domain', 'stripe', 'stripe-copy']),
-    ('people', 'asc', ['domain', 'stripe-copy', 'atlas', 'stripe']),
+    ('people', 'asc', ['domain', 'atlas', 'stripe-copy', 'stripe']),
 ])
 def test_no_name_sorts_by_the_asked_column(local_index, sort, direction, expected):
     rows = companies.search({'scope': 'local', 'sort': sort, 'dir': direction})['companies']
@@ -164,10 +211,12 @@ def test_directory_tiers_and_distinct_people_ties(local_index):
             ('word', 'Example Micro', NULL, 'https://www.linkedin.com/company/word'),
             ('typo', 'Micor', NULL, 'https://www.linkedin.com/company/typo')""")
         conn.execute("""INSERT INTO local_people_positions (id, person_id, company_id) VALUES
+            ('mc1', 'a', 'micro'),
             ('m1', 'a', 'microsoft'), ('m2', 'b', 'microsoft'),
             ('l1', 'a', 'micro-labs'), ('l2', 'a', 'micro-labs'), ('l3', 'a', 'micro-labs'),
             ('t1', 'a', 'micro-tools'),
-            ('w1', 'a', 'word'), ('w2', 'b', 'word'), ('w3', 'c', 'word')""")
+            ('w1', 'a', 'word'), ('w2', 'b', 'word'), ('w3', 'c', 'word'),
+            ('ty1', 'a', 'typo')""")
     expected = ['micro', 'microsoft', 'micro-labs', 'micro-tools', 'word', 'typo']
     found = companies.search({'scope': 'local', 'name': 'MICRO', 'position_type': 'all'})['companies']
     assert [row['id'] for row in found] == expected
@@ -177,6 +226,7 @@ def test_directory_prefix_without_exact_match(local_index):
     with duckdb.connect(str(local_index)) as conn:
         conn.execute("INSERT INTO local_companies (id, company_name, linkedin_url) VALUES "
                      "('microsoft', 'Microsoft', 'https://www.linkedin.com/company/microsoft')")
+        conn.execute("INSERT INTO local_people_positions (id, person_id, company_id) VALUES ('m1', 'a', 'microsoft')")
     assert companies.search({'scope': 'local', 'name': 'Micro'})['companies'][0]['id'] == 'microsoft'
 
 
@@ -187,7 +237,7 @@ def test_local_list_and_drilldown(local_index):
     assert (result['total'], result['limit'], result['offset']) == (2, 1, 0)
     row = result['companies'][0]
     assert row['id'] == 'stripe'
-    assert row['people_count'] == 1
+    assert row['people_count'] == 2
     assert 'people' not in row
     assert row['network'] == row['investors'] == []
     status, raw = request('/api/companies/search', {

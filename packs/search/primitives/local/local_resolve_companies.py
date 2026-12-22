@@ -399,10 +399,11 @@ DIRECTORY_ORDERS = {
 def name_directory_lookup(name: str, filters: tuple | None, *, top_k: int | None, store: LocalDuckDBSearchStore,
                           offset: int = 0, include_attributes: list[str] = COMPANY_INCLUDE_ATTRIBUTES,
                           sort: str = "people", direction: str = "desc",
-                          current_only: bool = False) -> tuple[list[dict[str, Any]], int]:
+                          current_only: bool = False, min_people: int = 0) -> tuple[list[dict[str, Any]], int]:
     """Match directory tiers, then order by `sort` (distinct local people, company headcount or name).
     Each row carries `people_count`, the people it was ordered by: everyone who held a position there,
-    or with `current_only` those who hold one now.
+    or with `current_only` those who hold one now. When `min_people > 0`, companies with fewer distinct
+    matching people are excluded from both rows and `total`.
 
     Two narrow reads: the tiers and the order run over ids, names, domains and headcounts alone,
     with `total` counting every match, and the page's attributes come by id afterwards; the
@@ -410,11 +411,16 @@ def name_directory_lookup(name: str, filters: tuple | None, *, top_k: int | None
     company (tier 1). top_k None returns every match from `offset`. Returns the page and the total."""
     query = name.strip().lower()
     order = DIRECTORY_ORDERS[sort].format(d={"asc": "ASC", "desc": "DESC"}[direction])
+    people_where = " WHERE is_current" if current_only else ""
+    people_having = " HAVING count(DISTINCT person_id) >= ?" if min_people > 0 else ""
+    join_type = "INNER" if min_people > 0 else "LEFT"
+    sql_params: list[Any] = [int(min_people)] if min_people > 0 else []
+    sql_params.extend([*[query] * 6, r"(^|\W)" + re.escape(query), query, query, top_k, offset])
     page = store.query_rows_sql(
         "companies",
         r"""WITH people AS (
             SELECT company_id, count(DISTINCT person_id) AS people_count
-            FROM local_people_positions""" + (" WHERE is_current" if current_only else "") + r""" GROUP BY company_id
+            FROM local_people_positions""" + people_where + r""" GROUP BY company_id""" + people_having + r"""
         ), ranked AS (
             SELECT filtered.*, coalesce(people.people_count, 0) AS people_count, CASE
                 WHEN ? <> '' AND (lower(company_name) = ? OR lower(website_domain) = ?
@@ -425,14 +431,14 @@ def name_directory_lookup(name: str, filters: tuple | None, *, top_k: int | None
                     OR jaro_winkler_similarity(split_part(lower(website_domain), '.', 1), ?) >= 0.94 THEN 3
                 ELSE 4 END AS tier
             FROM filtered
-            LEFT JOIN people ON people.company_id = filtered.id
+            """ + join_type + r""" JOIN people ON people.company_id = filtered.id
         )
         SELECT *, count(*) OVER () AS total FROM ranked WHERE tier < 4
         ORDER BY tier, """ + order + r"""
         LIMIT ? OFFSET ?""",
         # The query and the pattern bind as constants, each where it is used: a CROSS JOIN'd value is a
         # column, and a regex given as a column is compiled again for every row (120 ms at 50k).
-        [*[query] * 6, r"(^|\W)" + re.escape(query), query, query, top_k, offset],
+        sql_params,
         filters=filters, include_attributes=["company_name", "headcount", "website_domain"], carry=("total", "people_count"),
     )
     if not page:

@@ -194,7 +194,7 @@ def _search_local(request: _SearchRequest, store: resolver.LocalDuckDBSearchStor
         listed = ('linkedin_url', 'Gt', '')
         rows, total = resolver.name_directory_lookup(request.name or '', listed, top_k=request.limit, offset=request.offset,
                                                      store=store, sort=request.sort, direction=request.dir,
-                                                     current_only=request.position_type == 'current')
+                                                     current_only=request.position_type == 'current', min_people=1)
     company_ids = [row['id'] for row in rows]
     groups = defaultdict(lambda: defaultdict(list))
     profiles = {}
