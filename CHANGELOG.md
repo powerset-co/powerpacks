@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.87.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.86.0...powerpacks-v3.87.0) (2026-12-22)
+
+
+### Features
+
+* **web:** reorder sidebar navigation items ([#1368](https://github.com/powerset-co/powerpacks/issues/1368)) ([bf90db4](https://github.com/powerset-co/powerpacks/commit/bf90db426cd763f26a4ad83bbf9c0c177dce7d20))
+
+
+### Bug Fixes
+
+* **companies:** hide zero-people companies from Local Companies directory ([#1372](https://github.com/powerset-co/powerpacks/issues/1372)) ([7918e7a](https://github.com/powerset-co/powerpacks/commit/7918e7a17156c2e9c51283d1dd1cb8f9719e7080))
+* **desktop:** keep Codex MCP OAuth credentials out of macOS Keychain ([#1373](https://github.com/powerset-co/powerpacks/issues/1373)) ([4e08b75](https://github.com/powerset-co/powerpacks/commit/4e08b75591525570f34e3ab56c8874daa6e80db8))
+* **people:** filter Show deleted people to deleted contacts only ([#1371](https://github.com/powerset-co/powerpacks/issues/1371)) ([f9c3322](https://github.com/powerset-co/powerpacks/commit/f9c332258aacd3bfca7ff284e071d8358ecd31f2))
+* **web,people:** match full-width layout across local and cloud set People views ([#1370](https://github.com/powerset-co/powerpacks/issues/1370)) ([f3da900](https://github.com/powerset-co/powerpacks/commit/f3da90010cdfeda0f90a7f8e32bdaa4d59b6a96b))
+
 ## [3.86.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.85.0...powerpacks-v3.86.0) (2026-12-22)
 
 
