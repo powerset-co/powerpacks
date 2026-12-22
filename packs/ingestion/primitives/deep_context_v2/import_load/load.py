@@ -40,6 +40,15 @@ from packs.ingestion.schemas.people_schema import normalize_linkedin_url, extrac
 from packs.ingestion.primitives.deep_context_v2.db.store import now_iso, open_store, store_path
 from packs.ingestion.primitives.deep_context_v2.import_load.gmail_names import header_names
 from packs.ingestion.primitives.deep_context_v2.node import Node
+from packs.ingestion.primitives.privacy.suppressions import (
+    EMPTY_INDEX,
+    KeyKind,
+    SuppressionIndex,
+    add_alias_keys,
+    load_suppression_index,
+    normalize_email_key,
+    normalize_slug,
+)
 from packs.shared.csv_io import CsvIO
 
 # The importers' outputs, under <data_root>/network-import/import/.
@@ -68,6 +77,7 @@ class Candidate:
 class GmailImport:
     candidates: list[Candidate]
     shared_mailboxes_dropped: int
+    suppressed_deleted: int = 0
 
 
 def _candidate(row: dict[str, str], kind: IdentifierKind, normalized: str, display: str, owner: OwnerProfile,
@@ -95,28 +105,80 @@ def _candidate(row: dict[str, str], kind: IdentifierKind, normalized: str, displ
     )
 
 
-def gmail_candidates(path: Path, owner: OwnerProfile, msgvault_db: Path) -> GmailImport:
+def _parse_all_emails(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    text = raw.strip()
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                return [normalize_email_key(v) for v in parsed if normalize_email_key(v)]
+        except ValueError:
+            pass
+    return [normalize_email_key(p) for p in text.replace(";", ",").split(",") if normalize_email_key(p)]
+
+
+def gmail_candidates(
+    path: Path,
+    owner: OwnerProfile,
+    msgvault_db: Path,
+    *,
+    data_root: Path | None = None,
+    suppressions: SuppressionIndex = EMPTY_INDEX,
+) -> GmailImport:
     """Email candidates from the Gmail import, named from the archive's headers, and how many shared
-    mailboxes were dropped."""
+    mailboxes were dropped. Candidates matching an active Delete suppression are skipped."""
     names: dict[str, str] = header_names(msgvault_db)
     candidates: list[Candidate] = []
     dropped: int = 0
+    suppressed: int = 0
     for row in CsvIO.read_dict_rows(path):
         email: str = row["primary_email"]
         if is_role_address(email):  # office@, billing@, support@: a mailbox, not a person
             dropped += 1
             continue
         normalized: str = normalize_email(email)
+        cid = "candidate:" + IdentifierKind.EMAIL.value + ":" + normalized
+        all_emails = tuple(dict.fromkeys([normalized, *_parse_all_emails(row.get("all_emails"))]))
+        if suppressions:
+            hit = suppressions.match(candidate_id=cid, emails=all_emails)
+            if hit:
+                suppressed += 1
+                if data_root is not None:
+                    aliases: list[tuple[KeyKind, str]] = [("candidate_id", cid)]
+                    aliases.extend(("email", em) for em in all_emails if em)
+                    add_alias_keys(data_root, hit, aliases)
+                continue
         candidates.append(_candidate(row, IdentifierKind.EMAIL, normalized, email, owner, names.get(normalized, "")))
-    return GmailImport(candidates, dropped)
+    return GmailImport(candidates, dropped, suppressed)
 
 
-def phone_candidates(path: Path, owner: OwnerProfile) -> list[Candidate]:
-    """Phone candidates from the iMessage and WhatsApp import. Nothing is dropped here."""
+def phone_candidates(
+    path: Path,
+    owner: OwnerProfile,
+    *,
+    data_root: Path | None = None,
+    suppressions: SuppressionIndex = EMPTY_INDEX,
+    suppressed_out: list[int] | None = None,
+) -> list[Candidate]:
+    """Phone candidates from the iMessage and WhatsApp import. Active Delete suppressions are skipped."""
     candidates: list[Candidate] = []
+    suppressed = 0
     for row in CsvIO.read_dict_rows(path):
         phone: str = row["primary_phone"]
-        candidates.append(_candidate(row, IdentifierKind.PHONE, normalize_phone(phone), phone, owner))
+        normalized = normalize_phone(phone)
+        cid = "candidate:" + IdentifierKind.PHONE.value + ":" + normalized
+        if suppressions:
+            hit = suppressions.match(candidate_id=cid, phones=(normalized, phone))
+            if hit:
+                suppressed += 1
+                if data_root is not None:
+                    add_alias_keys(data_root, hit, [("candidate_id", cid), ("phone", normalized)])
+                continue
+        candidates.append(_candidate(row, IdentifierKind.PHONE, normalized, phone, owner))
+    if suppressed_out is not None:
+        suppressed_out.append(suppressed)
     return candidates
 
 
@@ -140,20 +202,55 @@ class LinkedInImport:
     connections: int
     candidates: int
     missing_member_id: int
+    suppressed_deleted: int = 0
 
 
-def write_connections(conn: sqlite3.Connection, path: Path, now: str) -> LinkedInImport:
+def write_connections(
+    conn: sqlite3.Connection,
+    path: Path,
+    now: str,
+    *,
+    data_root: Path | None = None,
+    suppressions: SuppressionIndex = EMPTY_INDEX,
+) -> LinkedInImport:
     """Refresh the lookup and atomically import verified source members with their self-profile and parent.
-    Missing/failed profile evidence never overwrites a previously verified source."""
+    Missing/failed profile evidence never overwrites a previously verified source. Connections matching an
+    active Delete suppression (by member_id, slug, or email) are skipped and any new alias is recorded."""
     rows: list[ConnectionRow] = []
     imported: dict[str, dict[str, str]] = {}
     missing = 0
+    suppressed = 0
     for row in CsvIO.read_dict_rows(path):
         url = normalize_linkedin_url(row["linkedin_url"])
-        rows.append((url, row["full_name"], row["primary_email"] or None,
-                     row["current_title"], row["current_company"], now))
+        slug = normalize_slug(url)
+        email = normalize_email_key(row.get("primary_email"))
         profile = normalize_linkedin_profile(parse_json_object(row.get("rapidapi_response")))
         member_id = str(profile["member_id"] or "").strip()
+        if suppressions:
+            hit = suppressions.match(
+                parent_id=f"li:{member_id}" if member_id else "",
+                candidate_id=f"candidate:linkedin:{member_id}" if member_id else "",
+                member_id=member_id,
+                slug=slug,
+                emails=(email,) if email else (),
+            )
+            if hit:
+                suppressed += 1
+                if data_root is not None:
+                    aliases: list[tuple[KeyKind, str]] = []
+                    if slug:
+                        aliases.append(("linkedin_slug", slug))
+                    if member_id:
+                        aliases.append(("linkedin_member_id", member_id))
+                        aliases.append(("parent_id", f"li:{member_id}"))
+                        aliases.append(("candidate_id", f"candidate:linkedin:{member_id}"))
+                    if email:
+                        aliases.append(("email", email))
+                    if aliases:
+                        add_alias_keys(data_root, hit, aliases)
+                continue
+        rows.append((url, row["full_name"], row["primary_email"] or None,
+                     row["current_title"], row["current_company"], now))
         if not profile["success"] or not member_id:
             missing += 1
             continue
@@ -180,7 +277,7 @@ def write_connections(conn: sqlite3.Connection, path: Path, now: str) -> LinkedI
             if candidate_id not in parents:
                 append_parent_rows(conn, [(candidate_id, "li:" + member_id, "singleton", None, now)])
         queries.upsert_connections(conn, rows)
-    return LinkedInImport(len(rows), len(imported), missing)
+    return LinkedInImport(len(rows), len(imported), missing, suppressed)
 
 
 class ImportLoad(Node):
@@ -203,18 +300,38 @@ class ImportLoad(Node):
         now: str = now_iso()
         # Owner first: the candidate passes need its addresses and numbers for the owner flag.
         owner: OwnerProfile = load_owner(conn, self.data_root / OWNER_JSON)
+        suppressions = load_suppression_index(self.data_root, kinds=("delete",))
         # Two passes, one per linked channel file, one identifier kind each.
         gmail = GmailImport([], 0)
         if (self.data_root / GMAIL_CSV).exists():
-            gmail = gmail_candidates(self.data_root / GMAIL_CSV, owner, self.msgvault_db)
+            gmail = gmail_candidates(
+                self.data_root / GMAIL_CSV,
+                owner,
+                self.msgvault_db,
+                data_root=self.data_root,
+                suppressions=suppressions,
+            )
         phones: list[Candidate] = []
+        phone_suppressed: list[int] = []
         if (self.data_root / MESSAGES_CSV).exists():
-            phones = phone_candidates(self.data_root / MESSAGES_CSV, owner)
+            phones = phone_candidates(
+                self.data_root / MESSAGES_CSV,
+                owner,
+                data_root=self.data_root,
+                suppressions=suppressions,
+                suppressed_out=phone_suppressed,
+            )
         candidates: list[Candidate] = gmail.candidates + phones
         write_candidates(conn, candidates, now)
         linkedin = LinkedInImport(0, 0, 0)
         if (self.data_root / CONNECTIONS_CSV).exists():
-            linkedin = write_connections(conn, self.data_root / CONNECTIONS_CSV, now)
+            linkedin = write_connections(
+                conn,
+                self.data_root / CONNECTIONS_CSV,
+                now,
+                data_root=self.data_root,
+                suppressions=suppressions,
+            )
 
         # The manifest counts come from what was just written, not from querying it back.
         counts: dict[str, int] = {
@@ -222,6 +339,7 @@ class ImportLoad(Node):
             "identifiers_email": len(gmail.candidates),
             "identifiers_phone": len(phones),
             "shared_mailboxes_dropped": gmail.shared_mailboxes_dropped,
+            "suppressed_deleted": gmail.suppressed_deleted + sum(phone_suppressed) + linkedin.suppressed_deleted,
             "connections": linkedin.connections,
             "source_linkedin": linkedin.candidates,
             "linkedin_missing_member_id": linkedin.missing_member_id,

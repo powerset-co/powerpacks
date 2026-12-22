@@ -26,7 +26,13 @@ import {
   type PersonColumn,
   type PersonDetail,
 } from "@/types/people"
-import { deleteOnServer, pageResponse, resetPeopleServer, writeWorthOnServer } from "@/testing/people-server"
+import {
+  deleteOnServer,
+  pageResponse,
+  resetPeopleServer,
+  restoreOnServer,
+  writeWorthOnServer,
+} from "@/testing/people-server"
 
 import { LogbookReader } from "./logbook/LogbookReader"
 import { PeoplePage } from "./PeoplePage"
@@ -102,7 +108,13 @@ function serve(url: string, init?: RequestInit): Promise<Response> {
     const sent: unknown = JSON.parse(typeof init?.body === "string" ? init.body : "{}")
     const ids = sent && typeof sent === "object" && "ids" in sent && Array.isArray(sent.ids) ? sent.ids : []
     deleteOnServer(ids.map(String))
-    return Promise.resolve(respond({ deleted: ids.length }))
+    return Promise.resolve(respond({ deleted: ids.length, cloud_sync: "synced" }))
+  }
+  if (url.endsWith("/unsuppress")) {
+    const sent: unknown = JSON.parse(typeof init?.body === "string" ? init.body : "{}")
+    const ids = sent && typeof sent === "object" && "ids" in sent && Array.isArray(sent.ids) ? sent.ids : []
+    restoreOnServer(ids.map(String))
+    return Promise.resolve(respond({ restored: ids.length, cloud_sync: "synced" }))
   }
   if (url.endsWith("/api/features")) return Promise.resolve(respond({ support: false, team: false }))
   if (url.includes("/person?")) return Promise.resolve(respond(DETAIL))
@@ -151,13 +163,10 @@ function respond(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
 }
 
-/** A worth response echoing what was posted: Skip soft-deletes like Delete, Keep returns updated rows. */
+/** A worth response echoing what was posted: both Keep and Skip return updated rows. */
 function worthResponse(init?: RequestInit): Response {
   const { ids, worth } = sentWorth(init)
   writeWorthOnServer(ids, worth)
-  if (worth === "no") {
-    return respond({ rows: [], deleted: ids.length })
-  }
   return respond({
     rows: ids.map((parent_id) => ({
       parent_id,
@@ -166,6 +175,7 @@ function worthResponse(init?: RequestInit): Response {
       reason: "human_worth",
       tags: [],
     })),
+    cloud_sync: "synced",
   })
 }
 
@@ -371,7 +381,7 @@ describe("PeoplePage", () => {
     await selectAll(container)
     const bar = must(container.querySelector<HTMLElement>("[data-action-bar]"))
     expect(within(bar).getByRole<HTMLButtonElement>("button", { name: "Keep Y" }).disabled).toBe(true)
-    expect(within(bar).queryByRole("button", { name: /Skip/i })).toBeNull()
+    expect(within(bar).getByRole<HTMLButtonElement>("button", { name: "Skip N" }).disabled).toBe(true)
     expect(within(bar).getByRole<HTMLButtonElement>("button", { name: "Delete D" }).disabled).toBe(true)
     fireEvent.keyDown(document, { key: "y" })
     fireEvent.keyDown(document, { key: "n" })
@@ -405,44 +415,91 @@ describe("PeoplePage", () => {
     const checkbox = must(container.querySelector<HTMLInputElement>(".row input[type=checkbox]"))
     checkbox.focus()
     fireEvent.keyDown(checkbox, { key: "Enter" })
-    await waitFor(() => expect(screen.getByText("Deleted 3 people from this computer.")).toBeTruthy())
+    await waitFor(() =>
+      expect(screen.getByText("Deleted and scrubbed 3 people locally and from Powerset cloud.")).toBeTruthy(),
+    )
     expect(sent).toEqual([{ ids: ["p2", "p1", "p3"] }])
     expect(container.querySelectorAll(".row")).toHaveLength(0)
   })
 
-  it("offers Delete instead of Skip on the bar and in the drawer Decision select", async () => {
-    const sent: unknown[] = []
+  it("offers Skip (N) separately from Delete (D), and lets Show deleted people inspect and restore deleted rows", async () => {
+    const worthSent: unknown[] = []
+    const deleteSent: unknown[] = []
+    const unsuppressSent: unknown[] = []
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) => {
-        if (url.endsWith("/delete")) sent.push(JSON.parse(typeof init?.body === "string" ? init.body : "{}"))
+        if (url.endsWith("/worth"))
+          worthSent.push(JSON.parse(typeof init?.body === "string" ? init.body : "{}"))
+        if (url.endsWith("/delete"))
+          deleteSent.push(JSON.parse(typeof init?.body === "string" ? init.body : "{}"))
+        if (url.endsWith("/unsuppress"))
+          unsuppressSent.push(JSON.parse(typeof init?.body === "string" ? init.body : "{}"))
         return serve(url, init)
       }),
     )
     const { container } = renderPage()
     await waitFor(() => expect(container.querySelectorAll(".row")).toHaveLength(4))
     const drawer = must(container.querySelector<HTMLElement>("[data-drawer]"))
-    // Open first row: bar has Keep and Delete, no Skip button; pressing N does nothing.
-    const firstRow = must(container.querySelector<HTMLElement>(".row"))
-    const firstId = must(firstRow.getAttribute("data-id"))
-    fireEvent.click(firstRow)
+    // Open Morgan Fox (worth=yes): bar has Keep (Y), Skip (N), Delete (D).
+    const morgan = must(
+      [...container.querySelectorAll<HTMLElement>(".row")].find((el) =>
+        el.textContent.includes("Morgan Fox"),
+      ),
+    )
+    fireEvent.click(morgan)
     expect(drawer.getAttribute("data-open")).toBe("true")
     const bar = must(container.querySelector<HTMLElement>("[data-action-bar]"))
-    expect(within(bar).queryByRole("button", { name: /Skip/i })).toBeNull()
+    expect(within(bar).getByRole("button", { name: "Keep Y" })).toBeTruthy()
+    expect(within(bar).getByRole("button", { name: "Skip N" })).toBeTruthy()
+    expect(within(bar).getByRole("button", { name: "Delete D" })).toBeTruthy()
+
+    // Pressing N skips Morgan Fox reversibly (stays in All/Skip tab, not deleted).
     fireEvent.keyDown(document.body, { key: "n" })
+    await waitFor(() =>
+      expect(screen.getByText("Skipped 1 person (removed from search and Powerset cloud).")).toBeTruthy(),
+    )
+    expect(worthSent).toEqual([{ ids: ["p4"], worth: "no" }])
     expect(container.querySelectorAll(".row")).toHaveLength(4)
 
-    // Pick Delete in the drawer Decision select: arms the delete bar and deletes on confirm.
+    // Drawer Decision select offers Keep and Skip (not Delete), with no misleading Family upload copy.
     await screen.findByRole("combobox", { name: "Edit decision" })
     open("Edit decision")
-    expect(options()).toEqual(["Keep", "Delete"])
-    fireEvent.click(screen.getByRole("option", { name: "Delete" }))
+    expect(options()).toEqual(["Keep", "Skip"])
+    fireEvent.click(screen.getByRole("option", { name: "Keep" }))
+    await waitFor(() => expect(picked("Edit decision")).toBe("Keep"))
+    expect(drawer.textContent).not.toContain("kept off the upload")
+
+    // Delete removes Morgan Fox from the default list.
+    fireEvent.click(within(bar).getByRole("button", { name: "Delete D" }))
     expect(bar.classList.contains("confirming")).toBe(true)
     fireEvent.click(within(bar).getByRole("button", { name: "Delete ↵" }))
-    await waitFor(() => expect(screen.getByText("Deleted 1 person from this computer.")).toBeTruthy())
+    await waitFor(() =>
+      expect(screen.getByText("Deleted and scrubbed 1 person locally and from Powerset cloud.")).toBeTruthy(),
+    )
     await waitFor(() => expect(container.querySelectorAll(".row")).toHaveLength(3))
     expect(drawer.getAttribute("data-open")).toBe("false")
-    expect(sent).toEqual([{ ids: [firstId] }])
+    expect(deleteSent).toEqual([{ ids: ["p4"] }])
+
+    // Enable Show deleted people in Filters popover: deleted row appears with Deleted badge & Restore action.
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }))
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Show deleted people" }))
+    await waitFor(() => expect(container.querySelectorAll(".row")).toHaveLength(4))
+    expect(new URLSearchParams(must(at()).split("?")[1]).getAll("show")).toContain("deleted")
+    const deletedRow = must(container.querySelector<HTMLElement>('.row[data-id="p4"]'))
+    expect(deletedRow.getAttribute("data-deleted")).toBe("true")
+    expect(within(deletedRow).getByText("Deleted")).toBeTruthy()
+
+    // Select deleted row -> BulkBar shows Restore instead of Keep/Skip/Delete.
+    fireEvent.click(must(deletedRow.querySelector<HTMLElement>("input[type=checkbox]")))
+    const restoreBar = must(container.querySelector<HTMLElement>("[data-action-bar]"))
+    expect(within(restoreBar).getByRole("button", { name: "Restore" })).toBeTruthy()
+    expect(within(restoreBar).queryByRole("button", { name: "Keep Y" })).toBeNull()
+    fireEvent.click(within(restoreBar).getByRole("button", { name: "Restore" }))
+    await waitFor(() =>
+      expect(screen.getByText("Restored 1 person locally and in Powerset cloud.")).toBeTruthy(),
+    )
+    expect(unsuppressSent).toEqual([{ ids: ["p4"] }])
   })
 
   it("opens the drawer on a row click and closes it on the next", async () => {
@@ -482,8 +539,8 @@ describe("PeoplePage", () => {
     expect(within(drawer()).getAllByText("Keep").length).toBeGreaterThan(0)
     expect(scrollTo).not.toHaveBeenCalled()
 
-    // Even after leaving the Skip tab's loaded list, choosing Delete in the drawer shows the named confirmation bar.
-    pick("Edit decision", "Delete")
+    // Even after leaving the Skip tab's loaded list, pressing Delete on the bar shows the named confirmation bar.
+    fireEvent.click(within(bar()).getByRole("button", { name: "Delete D" }))
     await waitFor(() => expect(bar().classList.contains("confirming")).toBe(true))
     expect(within(bar()).getByText(`Delete ${second}?`)).toBeTruthy()
   })

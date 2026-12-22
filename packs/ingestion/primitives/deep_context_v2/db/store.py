@@ -45,7 +45,6 @@ def open_store(path: Path, *, shared: bool = False) -> sqlite3.Connection:
         conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
         conn.commit()
         ensure_store_id(conn)
-        conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('human_skip_soft_delete_v1', '1')")
         conn.commit()
         return conn
     row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
@@ -85,7 +84,9 @@ def open_store(path: Path, *, shared: bool = False) -> sqlite3.Connection:
         raise StoreError(f"{path} has schema version {version}, this code is {SCHEMA_VERSION}; move the file aside")
     ensure_store_id(conn)
     data_root = path.parent.parent if path.parent.name == STORE_RELATIVE_PATH.parent.name else path.parent
-    migrate_human_skips_to_deleted(conn, data_root=data_root)
+    from packs.ingestion.primitives.privacy.suppressions import backfill_from_deleted_parents
+
+    backfill_from_deleted_parents(conn, data_root)
     return conn
 
 

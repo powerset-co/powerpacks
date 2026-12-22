@@ -21,6 +21,7 @@ interface ShortcutTargets {
   selection: ReturnType<typeof useSelection>
   drawer: ReturnType<typeof useDrawer>
   keep: (targets: readonly string[]) => Promise<boolean>
+  skip: (targets: readonly string[]) => Promise<boolean>
   // The delete question and its answer (useDecisions).
   askDelete: (targets: readonly string[]) => void
   confirmDelete: () => void
@@ -28,6 +29,8 @@ interface ShortcutTargets {
   cancelDelete: () => void
   // The selection, else the open person (PeopleWorkspace).
   targets: readonly string[]
+  // True when any target is a deleted row (y/n/d do not apply to deleted rows).
+  hasDeletedTarget: boolean
 }
 
 // The People page's keys wired to its state.
@@ -42,11 +45,13 @@ export function usePeopleShortcuts({
   selection,
   drawer,
   keep,
+  skip,
   askDelete,
   confirmDelete,
   armed,
   cancelDelete,
   targets,
+  hasDeletedTarget,
 }: ShortcutTargets) {
   const focused = matching[focus]
 
@@ -69,10 +74,13 @@ export function usePeopleShortcuts({
     },
     selectAll: selection.toggleAll,
     worthYes: () => {
-      if (targets.length) void keep(targets)
+      if (targets.length && !hasDeletedTarget) void keep(targets)
+    },
+    worthNo: () => {
+      if (targets.length && !hasDeletedTarget) void skip(targets)
     },
     askDelete: () => {
-      if (targets.length) askDelete(targets)
+      if (targets.length && !hasDeletedTarget) askDelete(targets)
     },
     confirmDelete: () => {
       if (!armed()) return false

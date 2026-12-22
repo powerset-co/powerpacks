@@ -57,6 +57,7 @@ export interface Person {
   shared_employer: boolean
   shared_school: boolean
   confidence: number | null
+  deleted: boolean
   // Derived on load.
   last: LastBucket
   warmthBucket: WarmthBucket | ""
@@ -107,6 +108,7 @@ export const PERSON_COLUMNS = [
   "shared_employer",
   "shared_school",
   "confidence",
+  "deleted",
 ] as const satisfies readonly PersonColumn[]
 
 export type PersonCell = Person[PersonColumn]
@@ -184,6 +186,8 @@ export interface PersonDetail {
   /** Structured hydrated profile from local-search.duckdb when available. */
   hydrated_context?: HydratedPersonContext | null
 }
+
+export type CloudSyncOutcome = "synced" | "queued" | "local_only"
 
 /** POST /api/people/worth result row: one parent after the human's worth call. */
 export interface WorthResult {

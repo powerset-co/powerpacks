@@ -45,7 +45,7 @@ DEFAULT_LIMIT = 100_000  # more candidates than any store has; --limit N narrows
 
 class Collect(Node):
     name = "collect"
-    reads = ("owner", "candidates", "candidate_identifiers", "candidate_sources")
+    reads = ("owner", "candidates", "candidate_identifiers", "candidate_sources", "current_parent", "deleted_parents")
     writes = ("bundles",)
 
     def __init__(self, conn: sqlite3.Connection, data_root: Path, limit: int, chat_db: Path, *,
@@ -61,7 +61,18 @@ class Collect(Node):
     # a candidate carries a channel only because the importer read that store. It exists.
 
     def execute(self) -> dict[str, int]:
-        people: list[Person] = queries.candidates_to_collect(self.conn, self.limit)
+        from packs.ingestion.primitives.privacy.suppressions import load_suppression_index
+
+        sup_idx = load_suppression_index(self.data_root, kinds=("delete",))
+        people: list[Person] = queries.candidates_to_collect(
+            self.conn, self.limit, excluded_candidate_ids=sup_idx.candidate_ids
+        )
+        if sup_idx:
+            people = [
+                p
+                for p in people
+                if not sup_idx.match(candidate_id=p.person_id, emails=p.emails, phones=p.phones)
+            ]
         # The store says which channels were linked; only those stores are opened.
         channels: set[str] = queries.channels_present(self.conn)
         skipped = 0

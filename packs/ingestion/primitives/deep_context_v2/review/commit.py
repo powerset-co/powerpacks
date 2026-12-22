@@ -17,6 +17,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from packs.indexing.lib.cloud_suppress import drain_pending_suppressions
+from packs.indexing.lib.drop_people import drop_suppressed_from_duckdb
 from packs.ingestion.primitives.deep_context_v2.db import queries_enrich, queries_review
 from packs.ingestion.primitives.deep_context_v2.db.queries_enrich import Research
 from packs.ingestion.primitives.deep_context_v2.db.queries_review import Queued
@@ -26,6 +28,7 @@ from packs.ingestion.primitives.deep_context_v2.enrich.research import ResearchS
 from packs.ingestion.primitives.deep_context_v2.review import decisions
 from packs.ingestion.primitives.deep_context_v2.review.decisions import DecisionError
 from packs.ingestion.primitives.deep_context_v2.review.queue import Card, load_card, review_list
+from packs.ingestion.primitives.privacy.suppressions import record_suppressions, snapshot_from_store
 
 
 def guided_research(conn: sqlite3.Connection, cards: dict[str, Card], queue: dict[str, Queued]) -> dict[str, str]:
@@ -51,6 +54,9 @@ def apply(conn: sqlite3.Connection, data_root: Path, card: Card, queued: Queued,
         return "yes " + decisions.yes(conn, card, queued.key)
     if queued.decision == ReviewDecision.DETACH:
         decisions.skip(conn, card)
+        # Snapshot AFTER decisions.skip so rejected wrong-person URLs are excluded.
+        snap = snapshot_from_store(conn, card.parent_id)
+        record_suppressions(data_root, [snap], kind="skip", reason=decisions.SKIP_REASON)
         return "skip"
     if not queued.guidance:
         return "retarget " + decisions.retarget(conn, data_root, card, queued.key)
@@ -74,16 +80,22 @@ def commit_review(conn: sqlite3.Connection, data_root: Path) -> int:
             cards[parent_id] = load_card(conn, data_root, parent_id)
     handles: dict[str, str] = guided_research(conn, cards, queue)
     applied: int = 0
+    skipped_any: bool = False
     for parent_id in sorted(queue):
         outcome: str = "not in the review any more, dropped"
         if parent_id in cards:
             try:
                 outcome = apply(conn, data_root, cards[parent_id], queue[parent_id], handles.get(parent_id, ""))
                 applied += 1
+                if queue[parent_id].decision == ReviewDecision.DETACH:
+                    skipped_any = True
             except DecisionError as error:
                 print(f"commit: {parent_id}: kept in the queue, {error}", flush=True)
                 continue
         with conn:
             queries_review.delete_queued(conn, parent_id)
         print(f"commit: {parent_id}: {outcome}", flush=True)
+    if skipped_any:
+        drop_suppressed_from_duckdb(data_root)
+        drain_pending_suppressions(data_root.parent, data_root=data_root)
     return applied

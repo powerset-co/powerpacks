@@ -1,6 +1,7 @@
 import { useMemo } from "react"
 
 import { Drawer } from "@/components/shared"
+import { Button } from "@/components/ui/button"
 import { useDrawerSwap } from "@/hooks/useDrawerSwap"
 import type { Person } from "@/types/people"
 
@@ -26,17 +27,17 @@ interface PersonDrawerProps {
   onView: (slugs: string[]) => void
   onClose: () => void
   onRetry: () => void
-  onDelete: (ids: readonly string[]) => void
+  onRestore: (ids: readonly string[]) => void
 }
 
 // The person in the shared drawer. Which sections are open carries across people.
 export function PersonDrawer(props: PersonDrawerProps) {
-  const { open, section, saving, building, onLogbook, onView, onClose, onRetry, onDelete } = props
+  const { open, section, saving, building, onLogbook, onView, onClose, onRetry, onRestore } = props
   const next = useMemo(() => ({ row: props.row, detail: props.detail }), [props.row, props.detail])
   const swap = useDrawerSwap(props.row?.parent_id ?? null, next, open)
   const { row, detail } = swap.content
 
-  const ready = detail.status === "ready" ? detail.detail : null
+  const ready = !row?.deleted && detail.status === "ready" ? detail.detail : null
   return (
     <Drawer
       open={open}
@@ -50,37 +51,54 @@ export function PersonDrawer(props: PersonDrawerProps) {
           <DrawerHeader
             row={row}
             detail={ready}
-            action={<PersonFeedback row={row} />}
+            action={row.deleted ? null : <PersonFeedback row={row} />}
             onClose={onClose}
             onRefresh={onRetry}
           />
-          {row.in_progress ? <p className="dim">{row.name} is being updated; finish the run first.</p> : null}
-          {/* Signals and the logbook read messages; a LinkedIn-only person has none. */}
-          {row.linkedin_only ? null : (
-            <div className="drawer-actions">
-              <RefreshSignals people={[row.parent_id]} icon onDone={onRetry} />
-              <LogbookButton
-                row={row}
-                disabled={saving || swap.leaving || row.in_progress}
-                building={building}
-                onBuild={onLogbook}
-                onView={() => {
-                  if (row.logbook) onView([row.logbook])
-                }}
-              />
+          {row.deleted ? (
+            <div className="dsec">
+              <p className="dim">
+                Deleted from your network, local search, and Powerset cloud. They will not be re-imported or
+                re-synced unless you restore them.
+              </p>
+              <div>
+                <Button
+                  variant="ok"
+                  shape="pill"
+                  disabled={saving || swap.leaving}
+                  onClick={() => onRestore([row.parent_id])}
+                >
+                  Restore
+                </Button>
+              </div>
             </div>
+          ) : (
+            <>
+              {row.in_progress ? (
+                <p className="dim">{row.name} is being updated; finish the run first.</p>
+              ) : null}
+              {/* Signals and the logbook read messages; a LinkedIn-only person has none. */}
+              {row.linkedin_only ? null : (
+                <div className="drawer-actions">
+                  <RefreshSignals people={[row.parent_id]} icon onDone={onRetry} />
+                  <LogbookButton
+                    row={row}
+                    disabled={saving || swap.leaving || row.in_progress}
+                    building={building}
+                    onBuild={onLogbook}
+                    onView={() => {
+                      if (row.logbook) onView([row.logbook])
+                    }}
+                  />
+                </div>
+              )}
+              {detail.status === "loading" ? <DetailLoading /> : null}
+              {detail.status === "failed" ? <DetailFailed onRetry={onRetry} /> : null}
+              {ready ? (
+                <DetailSections row={row} detail={ready} section={section} onRefresh={onRetry} />
+              ) : null}
+            </>
           )}
-          {detail.status === "loading" ? <DetailLoading /> : null}
-          {detail.status === "failed" ? <DetailFailed onRetry={onRetry} /> : null}
-          {ready ? (
-            <DetailSections
-              row={row}
-              detail={ready}
-              section={section}
-              onRefresh={onRetry}
-              onDelete={onDelete}
-            />
-          ) : null}
         </>
       ) : null}
     </Drawer>

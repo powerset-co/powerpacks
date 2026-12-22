@@ -7,6 +7,7 @@ export interface KeyboardActions {
   toggleFocused: () => boolean
   selectAll: () => void
   worthYes: () => void
+  worthNo: () => void
   askDelete: () => void
   // Enter answers an open delete question; true when it did, else Enter opens the focused row.
   confirmDelete: () => boolean
@@ -15,7 +16,7 @@ export interface KeyboardActions {
 }
 
 // Keys whose action should not fire again while held down.
-const NO_REPEAT = new Set(["y", "d", "x", " ", "Enter"])
+const NO_REPEAT = new Set(["y", "n", "d", "x", " ", "Enter"])
 const TABS: Record<string, 0 | 1 | 2> = { "1": 0, "2": 1, "3": 2 }
 
 /** The page's shortcuts while `active`. Typing in a field only honours Escape (it leaves the field). */
@@ -66,6 +67,9 @@ export function useKeyboard(active: boolean, run: KeyboardActions) {
         break
       case "y":
         run.worthYes()
+        break
+      case "n":
+        run.worthNo()
         break
       case "d":
         run.askDelete()

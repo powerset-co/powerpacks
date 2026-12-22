@@ -3,7 +3,14 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { BASE, PAYLOAD } from "@/testing/people-fixture"
 import { PERSON_COLUMNS } from "@/types/people"
 
-import { decodePeople, fetchPersonDetail, writeWorth } from "./people"
+import {
+  decodePeople,
+  deletePeople,
+  fetchPersonDetail,
+  suppressDirectoryPerson,
+  unsuppressPeople,
+  writeWorth,
+} from "./people"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -57,12 +64,41 @@ describe("requests", () => {
     expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ ids: ["p1"], worth: "yes" }))
   })
 
-  it("returns soft-delete count when skipping a person", async () => {
+  it("returns updated skipped rows and cloud_sync status when skipping a person", async () => {
+    const rows = [
+      { parent_id: "p1", worth: "no", worth_source: "human", reason: "human_worth", tags: [] },
+      { parent_id: "p2", worth: "no", worth_source: "human", reason: "human_worth", tags: [] },
+    ]
     const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
-      Promise.resolve(new Response(JSON.stringify({ rows: [], deleted: 2 }))),
+      Promise.resolve(new Response(JSON.stringify({ rows, cloud_sync: "synced" }))),
     )
     vi.stubGlobal("fetch", fetchMock)
-    expect(await writeWorth(["p1", "p2"], "no")).toEqual({ rows: [], deleted: 2 })
+    expect(await writeWorth(["p1", "p2"], "no")).toEqual({ rows, cloud_sync: "synced" })
     expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ ids: ["p1", "p2"], worth: "no" }))
+  })
+
+  it("posts delete, unsuppress, and directory suppress payloads with cloud_sync status", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.endsWith("/delete"))
+        return Promise.resolve(new Response(JSON.stringify({ deleted: 2, cloud_sync: "synced" })))
+      if (url.endsWith("/unsuppress"))
+        return Promise.resolve(new Response(JSON.stringify({ restored: 1, cloud_sync: "queued" })))
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            action: "delete",
+            matched_parent_id: "li:9",
+            suppressed: true,
+            cloud_sync: "synced",
+          }),
+        ),
+      )
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    expect(await deletePeople(["p1", "p2"])).toEqual({ deleted: 2, cloud_sync: "synced" })
+    expect(await unsuppressPeople(["p1"])).toEqual({ restored: 1, cloud_sync: "queued" })
+    expect(
+      await suppressDirectoryPerson({ action: "delete", person_id: "cloud-1", public_identifier: "ada" }),
+    ).toEqual({ action: "delete", matched_parent_id: "li:9", suppressed: true, cloud_sync: "synced" })
   })
 })

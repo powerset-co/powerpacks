@@ -292,6 +292,13 @@ def local_person_detail(
     if not db_path.is_file():
         return None
 
+    from packs.ingestion.primitives.privacy.suppressions import load_suppression_index
+
+    data_root = db_path.parent.parent if db_path.parent.name == "search-index" else db_path.parent
+    sup_idx = load_suppression_index(data_root, kinds=("delete", "skip"))
+    if sup_idx and sup_idx.match(person_id=pid, slug=slug):
+        return None
+
     import duckdb
 
     with duckdb.connect(str(db_path), read_only=True) as conn:

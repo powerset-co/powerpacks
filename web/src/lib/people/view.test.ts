@@ -8,11 +8,13 @@ describe("view query parameters", () => {
       tab: "no",
       filters: new Map([["worth", new Set(["yes", "no"])]]),
       hide: new Map([["linkedin_only", true]]),
+      showDeleted: true,
       text: "Acme & partners + friends",
       sort: { key: "last", dir: -1 },
     }
     const params = writeView(view, new URLSearchParams("person=p1"))
     expect(readView(new URLSearchParams(params.toString()))).toEqual(view)
+    expect(params.getAll("show")).toContain("deleted")
     expect(params.get("person")).toBe("p1")
   })
 

@@ -83,10 +83,15 @@ class LookupTests(StoreTests):
 class PeopleWorthTests(StoreTests):
     def setUp(self) -> None:
         super().setUp()
+        from unittest import mock
         from packs.ingestion.primitives.deep_context_v2.realize.realize import Realize
         from packs.ingestion.primitives.share.person_labels import PersonLabels
         from packs.ingestion.primitives.share.web.model import SharePeople
         from packs.ingestion.primitives.share.web.server import ShareRoutes
+
+        signed_in_patch = mock.patch("packs.indexing.lib.cloud_suppress._is_signed_in", return_value=False)
+        signed_in_patch.start()
+        self.addCleanup(signed_in_patch.stop)
 
         self.root = Path(self.tmp.name)
         self._parent("p:a", "c1", "c2")
@@ -137,17 +142,22 @@ class PeopleWorthTests(StoreTests):
         self.assertEqual([tuple(row) for row in self.conn.execute(realized)], before)
         self.assertEqual(self.conn.execute("SELECT worth, reason FROM families").fetchone()[:], ("yes", "human_worth"))
 
-        # Skip ('no') records human worth AND soft-deletes the family identically to Delete.
+        # Skip ('no') records human worth, stays in families (for People's Skip tab), and records a reversible skip suppression.
         code, payload = self.post("/api/people/worth", {"ids": ["p:a"], "worth": "no"})
-        self.assertEqual((code, payload), (200, {"rows": [], "deleted": 1}))
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["cloud_sync"], "local_only")
+        skipped, = payload["rows"]
+        self.assertEqual((skipped["worth"], skipped["worth_source"], skipped["reason"]), ("no", "human", "human_worth"))
         human_no = self.conn.execute("SELECT candidate_id, worth, reason, labels_json, input_fingerprint FROM worth "
                                      "WHERE decided_by = 'human' ORDER BY seq DESC LIMIT 2").fetchall()
         self.assertEqual({tuple(row) for row in human_no}, {(c, "no", "human", None, None) for c in ("c1", "c2")})
-        self.assertEqual(queries_share.deleted_parents(self.conn), {"p:a"})
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM families").fetchone()[0], 0)
-        self.assertEqual(self.people.load(), ())
-        # Re-skipping an already-skipped family is an idempotent no-op.
-        self.assertEqual(self.post("/api/people/worth", {"ids": ["p:a"], "worth": "no"}), (200, {"rows": [], "deleted": 0}))
+        self.assertEqual(queries_share.deleted_parents(self.conn), set())
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM families").fetchone()[0], 1)
+        self.assertEqual(self.people.load()[0].worth, "no")
+        # Flipping back to Keep ('yes') reverses the skip suppression cleanly.
+        code, payload = self.post("/api/people/worth", {"ids": ["p:a"], "worth": "yes"})
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["rows"][0]["worth"], "yes")
 
     def get(self, path: str):
         from test_logbook_people import Handler
@@ -169,10 +179,13 @@ class PeopleWorthTests(StoreTests):
         self.post("/api/people/worth", {"ids": ["p:a"], "worth": "yes"})
         page = self.get("/api/people/page?tab=yes&ids=1")
         self.assertEqual((page["matching"], page["totals"], page["ids"], page["rows"]), (1, {"yes": 1}, ["p:a"], []))
-        # Skip removes the family from every People tab immediately.
-        self.assertEqual(self.post("/api/people/worth", {"ids": ["p:a"], "worth": "no"}), (200, {"rows": [], "deleted": 1}))
-        self.assertEqual(self.get("/api/people/page?limit=50")["matching"], 0)
-        self.assertEqual(self.get("/api/people/page?tab=no")["matching"], 0)
+        # Skip moves the family to the Skip tab (reversible, stays visible in All & Skip tabs).
+        code, payload = self.post("/api/people/worth", {"ids": ["p:a"], "worth": "no"})
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["rows"][0]["worth"], "no")
+        self.assertEqual(self.get("/api/people/page?limit=50")["matching"], 1)
+        self.assertEqual(self.get("/api/people/page?tab=no")["matching"], 1)
+        self.assertEqual(self.get("/api/people/page?tab=yes")["matching"], 0)
 
     def test_tags_keep_their_route_and_cannot_write_retired_decisions(self) -> None:
         code, payload = self.post("/api/people/tags", {"people": [{"parent_id": "p:a", "tags": ["is_family"]}]})
@@ -392,7 +405,7 @@ class PeopleWorthTests(StoreTests):
                          "candidate_parent", "pair_verdicts", "worth", "candidate_linkedins", "research", "person_tags",
                          "person_labels", "review_queue"} <= keyed)
 
-        self.assertEqual(self.post("/api/people/delete", {"ids": ["p:a"]}), (200, {"deleted": 1}))
+        self.assertEqual(self.post("/api/people/delete", {"ids": ["p:a"]}), (200, {"deleted": 1, "cloud_sync": "local_only"}))
 
         self.assertEqual(self._family_rows(("c1", "c2"), "p:a"), {**deleted, "deleted_parents": 1, "families": 0})
         self.assertEqual(self._family_rows(("c3", "c4"), "p:b"), kept)
@@ -415,12 +428,13 @@ class PeopleWorthTests(StoreTests):
 
 
     def test_delete_takes_the_person_out_of_search_and_syncs_the_cloud(self) -> None:
-        """Delete reaches search at once: the person leaves the local index (and, through the sync, the cloud);
-        a person a shown family still has stays."""
+        """Delete reaches search at once: the person leaves local DuckDB and triggers cloud suppression;
+        deleted_slugs stays fail-closed even if another family shares the slug."""
         from unittest import mock
 
         import duckdb
 
+        from packs.indexing.lib.cloud_suppress import DrainResult
         from packs.indexing.lib.drop_people import INDEX_RELATIVE
         imported = json.dumps({"linkedin_url": "https://www.linkedin.com/in/Riley-Echo/"})
         queries.upsert_candidates(self.conn, [("candidate:linkedin:42", "Riley Echo", 0, imported, NOW),
@@ -441,29 +455,28 @@ class PeopleWorthTests(StoreTests):
             conn.execute("INSERT INTO local_people_positions VALUES ('r-0', 'r'), ('s-0', 's')")
             conn.execute("INSERT INTO local_companies VALUES ('co')")
 
-        with mock.patch("packs.ingestion.primitives.share.web.model.sync_to_cloud") as sync, \
-                mock.patch("packs.ingestion.primitives.share.web.model.threading.Thread") as thread:
-            thread.side_effect = lambda target, args, daemon: mock.Mock(start=lambda: target(*args))
-            self.assertEqual(self.post("/api/people/delete", {"ids": ["li:42"]}), (200, {"deleted": 1}))
+        with mock.patch("packs.ingestion.primitives.share.web.model.drain_pending_suppressions",
+                        return_value=DrainResult("synced", synced=1)) as drain:
+            self.assertEqual(
+                self.post("/api/people/delete", {"ids": ["li:42"]}),
+                (200, {"deleted": 1, "cloud_sync": "synced"}),
+            )
         with duckdb.connect(str(index), read_only=True) as conn:
             self.assertEqual(conn.execute("SELECT public_identifier FROM local_person_profiles").fetchall(), [("sam-fox",)])
             self.assertEqual(conn.execute("SELECT id FROM local_people_positions").fetchall(), [("s-0",)])
             self.assertEqual(conn.execute("SELECT id FROM local_companies").fetchall(), [("co",)])
-        sync.assert_called_once_with(self.root.parent)
-        # Nothing left to take out: a second delete leaves the index and the cloud alone.
-        with mock.patch("packs.ingestion.primitives.share.web.model.sync_to_cloud") as sync:
-            self.post("/api/people/delete", {"ids": ["p:a"]})
-        sync.assert_not_called()
-        # A slug a shown family still has is not taken out.
+        drain.assert_called_once_with(self.root.parent, data_root=self.root)
+        # Fail-closed: a deleted slug stays in deleted_slugs even if another family row carries it.
         self.conn.execute(f"INSERT INTO families ({', '.join(FAMILY_COLUMNS)}) VALUES ({', '.join('?' * len(FAMILY_COLUMNS))})",
                           ("p:z", "Riley-Echo", *[""] * 8, "{}", ""))
-        self.assertEqual(queries_share.deleted_slugs(self.conn), set())
+        self.assertEqual(queries_share.deleted_slugs(self.conn), {"riley-echo"})
 
-    def test_skip_drops_linkedin_and_non_linkedin_from_search_and_syncs_cloud_only_for_linkedin(self) -> None:
+    def test_skip_drops_linkedin_and_non_linkedin_from_search_and_drains_cloud_suppress(self) -> None:
         from unittest import mock
 
         import duckdb
 
+        from packs.indexing.lib.cloud_suppress import DrainResult
         from packs.indexing.lib.drop_people import INDEX_RELATIVE
         from packs.indexing.lib.identity import stable_person_id_from_key
 
@@ -484,64 +497,62 @@ class PeopleWorthTests(StoreTests):
             )
             conn.execute("INSERT INTO local_people_positions VALUES ('r-0', 'r'), ('a-0', ?)", [p_a_pid])
 
-        # Skipping a non-LinkedIn p: family drops it from local DuckDB without triggering cloud sync.
-        with mock.patch("packs.ingestion.primitives.share.web.model.sync_to_cloud") as sync, \
-                mock.patch("packs.ingestion.primitives.share.web.model.threading.Thread") as thread:
-            thread.side_effect = lambda target, args, daemon: mock.Mock(start=lambda: target(*args))
-            self.assertEqual(self.post("/api/people/worth", {"ids": ["p:a"], "worth": "no"}), (200, {"rows": [], "deleted": 1}))
-        sync.assert_not_called()
+        # Skipping a non-LinkedIn p: family drops it from local DuckDB and keeps it in families (Skip tab).
+        with mock.patch("packs.ingestion.primitives.share.web.model.drain_pending_suppressions",
+                        return_value=DrainResult("synced", synced=1)) as drain:
+            code, payload = self.post("/api/people/worth", {"ids": ["p:a"], "worth": "no"})
+            self.assertEqual(code, 200)
+            self.assertEqual(payload["cloud_sync"], "synced")
+            self.assertEqual(payload["rows"][0]["worth"], "no")
+        drain.assert_called_once_with(self.root.parent, data_root=self.root)
         with duckdb.connect(str(index), read_only=True) as conn:
             self.assertEqual(conn.execute("SELECT person_id FROM local_person_profiles").fetchall(), [("r",)])
             self.assertEqual(conn.execute("SELECT id FROM local_people_positions").fetchall(), [("r-0",)])
 
-        # Skipping a LinkedIn family drops it from local DuckDB AND triggers cloud sync.
-        with mock.patch("packs.ingestion.primitives.share.web.model.sync_to_cloud") as sync, \
-                mock.patch("packs.ingestion.primitives.share.web.model.threading.Thread") as thread:
-            thread.side_effect = lambda target, args, daemon: mock.Mock(start=lambda: target(*args))
-            self.assertEqual(self.post("/api/people/worth", {"ids": ["li:42"], "worth": "no"}), (200, {"rows": [], "deleted": 1}))
-        sync.assert_called_once_with(self.root.parent)
+        # Skipping a LinkedIn family drops it from local DuckDB AND drains cloud suppression.
+        with mock.patch("packs.ingestion.primitives.share.web.model.drain_pending_suppressions",
+                        return_value=DrainResult("synced", synced=1)) as drain:
+            code, payload = self.post("/api/people/worth", {"ids": ["li:42"], "worth": "no"})
+            self.assertEqual(code, 200)
+            self.assertEqual(payload["cloud_sync"], "synced")
+        drain.assert_called_once_with(self.root.parent, data_root=self.root)
         with duckdb.connect(str(index), read_only=True) as conn:
             self.assertEqual(conn.execute("SELECT person_id FROM local_person_profiles").fetchall(), [])
             self.assertEqual(conn.execute("SELECT id FROM local_people_positions").fetchall(), [])
 
-    def test_open_store_migrates_legacy_human_skips_into_deleted_parents_and_reconciles_duckdb(self) -> None:
-        import duckdb
-
-        from packs.indexing.lib.drop_people import INDEX_RELATIVE
-        from packs.indexing.lib.identity import stable_person_id_from_key
+    def test_open_store_backfills_deleted_parents_into_suppressions_and_keeps_human_skips(self) -> None:
         from packs.ingestion.primitives.deep_context_v2.db.store import open_store
+        from packs.ingestion.primitives.privacy.suppressions import list_suppressions
 
-        # Simulate a pre-upgrade store where a human skipped p:a before Skip became soft-delete,
-        # while p:a is still sitting in local-search.duckdb.
-        p_a_pid = stable_person_id_from_key("id:p:a")
-        index = self.root / INDEX_RELATIVE
-        index.parent.mkdir(parents=True, exist_ok=True)
-        with duckdb.connect(str(index)) as dcon:
-            dcon.execute("CREATE TABLE local_person_profiles (id VARCHAR, person_id VARCHAR, public_identifier VARCHAR)")
-            dcon.execute("INSERT INTO local_person_profiles VALUES (?, ?, ''), ('keep', 'keep', 'sam-fox')", [p_a_pid, p_a_pid])
-
-        self.conn.execute(
+        # Store located under <root>/deep-context/deep-context-v2.sqlite so data_root is <root>.
+        dc_dir = self.root / "deep-context"
+        dc_dir.mkdir(parents=True, exist_ok=True)
+        store_file = dc_dir / "deep-context-v2.sqlite"
+        conn = open_store(store_file)
+        queries.upsert_candidates(conn, [("c1", "Jordan Bravo", 0, "{}", NOW), ("c2", "Casey Delta", 0, "{}", NOW)])
+        conn.executemany(
+            "INSERT INTO candidate_parent (candidate_id, parent_id, reason, verdict_ref, created_at) VALUES (?, ?, 'human', NULL, ?)",
+            [("c1", "p:del", NOW), ("c2", "p:skip", NOW)],
+        )
+        conn.execute("INSERT INTO deleted_parents (parent_id, deleted_at) VALUES ('p:del', ?)", (NOW,))
+        conn.execute(
             "INSERT INTO worth (candidate_id, worth, decided_by, reason, input_fingerprint, created_at) "
-            "VALUES ('c1', 'no', 'human', 'human', NULL, ?)",
+            "VALUES ('c2', 'no', 'human', 'human', NULL, ?)",
             (LATER,),
         )
-        self.conn.execute("DELETE FROM meta WHERE key = 'human_skip_soft_delete_v1'")
-        self.conn.commit()
-        self.conn.close()
+        conn.commit()
+        conn.close()
 
-        reopened = open_store(self.root / "store.sqlite")
+        reopened = open_store(store_file)
         try:
-            self.assertEqual(queries_share.deleted_parents(reopened), {"p:a"})
-            self.assertEqual(reopened.execute("SELECT COUNT(*) FROM families WHERE parent_id = 'p:a'").fetchone()[0], 0)
-            self.assertEqual(
-                reopened.execute("SELECT value FROM meta WHERE key = 'human_skip_soft_delete_v1'").fetchone()[0],
-                "1",
-            )
-            with duckdb.connect(str(index), read_only=True) as dcon:
-                self.assertEqual(dcon.execute("SELECT person_id FROM local_person_profiles").fetchall(), [("keep",)])
+            # Fail-closed: existing deleted_parents stay deleted and are backfilled into suppressions.sqlite;
+            # human worth='no' is NOT auto-deleted into deleted_parents.
+            self.assertEqual(queries_share.deleted_parents(reopened), {"p:del"})
+            records = list_suppressions(self.root, kind="delete", active_only=True)
+            self.assertEqual(len(records), 1)
+            self.assertIn("p:del", records[0].keys.get("parent_id", ()))
         finally:
             reopened.close()
-        self.conn = open_store(self.root / "store.sqlite")
 
     def test_skip_retry_recovers_after_transient_duckdb_drop_failure(self) -> None:
         from unittest import mock
@@ -558,21 +569,18 @@ class PeopleWorthTests(StoreTests):
             dcon.execute("CREATE TABLE local_person_profiles (id VARCHAR, person_id VARCHAR, public_identifier VARCHAR)")
             dcon.execute("INSERT INTO local_person_profiles VALUES (?, ?, '')", [p_a_pid, p_a_pid])
 
-        # First Skip commits SQLite soft-delete but fails while rewriting DuckDB.
-        with mock.patch("packs.ingestion.primitives.share.web.model.drop_people_report", side_effect=OSError("busy")):
+        # First Skip commits worth='no' + suppression ledger entry, then fails while rewriting DuckDB.
+        with mock.patch("packs.ingestion.primitives.share.web.model.drop_suppressed_from_duckdb", side_effect=OSError("busy")):
             with self.assertRaises(OSError):
                 self.post("/api/people/worth", {"ids": ["p:a"], "worth": "no"})
-        self.assertEqual(queries_share.deleted_parents(self.conn), {"p:a"})
-        worth_count = self.conn.execute("SELECT COUNT(*) FROM worth WHERE decided_by = 'human'").fetchone()[0]
+        self.assertEqual(self.people.load()[0].worth, "no")
         with duckdb.connect(str(index), read_only=True) as dcon:
             self.assertEqual(dcon.execute("SELECT person_id FROM local_person_profiles").fetchall(), [(p_a_pid,)])
 
-        # Retrying Skip cleans up DuckDB without duplicating human worth ledger rows.
-        self.assertEqual(self.post("/api/people/worth", {"ids": ["p:a"], "worth": "no"}), (200, {"rows": [], "deleted": 0}))
-        self.assertEqual(
-            self.conn.execute("SELECT COUNT(*) FROM worth WHERE decided_by = 'human'").fetchone()[0],
-            worth_count,
-        )
+        # Retrying Skip cleans up DuckDB cleanly.
+        code, payload = self.post("/api/people/worth", {"ids": ["p:a"], "worth": "no"})
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["rows"][0]["worth"], "no")
         with duckdb.connect(str(index), read_only=True) as dcon:
             self.assertEqual(dcon.execute("SELECT person_id FROM local_person_profiles").fetchall(), [])
 

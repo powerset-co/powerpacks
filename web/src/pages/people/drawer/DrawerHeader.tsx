@@ -63,7 +63,7 @@ function Name({ row, onRefresh }: { row: Person; onRefresh: () => void }) {
           className="name-pencil"
           aria-label="Rename"
           title="Rename"
-          disabled={row.in_progress}
+          disabled={row.in_progress || row.deleted}
           onClick={() => setDraft(row.name)}
         >
           <Pencil className="size-3.5" aria-hidden />

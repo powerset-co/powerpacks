@@ -24,7 +24,9 @@ from typing import Any
 
 import sqlite3
 from packs.ingestion.primitives.logbook.logbook_common import MANIFEST_JSON
-from packs.ingestion.primitives.logbook.logbook_people import parent_slugs
+from packs.ingestion.primitives.logbook.logbook_people import deleted_archive_slugs, parent_slugs
+from packs.ingestion.primitives.privacy.suppressions import list_suppressions
+from packs.ingestion.primitives.common.person import Person as LogbookPerson
 from packs.ingestion.primitives.share.web.logbook_participants import Participant, email_participants
 
 NO_ENTRY = "No saved logbook here."
@@ -134,10 +136,19 @@ class LogbookArchive:
             raise LookupError(NO_ENTRY)
         return found
 
+    def _hidden_slugs(self) -> set[str]:
+        hidden = deleted_archive_slugs(self.conn)
+        data_root = self.root.parent
+        for rec in list_suppressions(data_root, kind="delete", active_only=True):
+            if rec.display_label:
+                hidden.add(LogbookPerson(rec.primary_parent_id, rec.display_label).slug)
+        return hidden
+
     def _read(self, parents: dict[str, str]) -> tuple[Entry, ...]:
         manifest = self.root / MANIFEST_JSON.name
         if not manifest.exists():
             return ()
+        hidden = self._hidden_slugs()
         raw = json.loads(manifest.read_text(encoding="utf-8"))["entries"]
         return tuple(
             Entry(
@@ -150,6 +161,7 @@ class LogbookArchive:
                                            key=lambda row: row.last_at or "", reverse=True)),
             )
             for slug, entry in raw.items()
+            if not (entry.get("kind") == "person" and slug in hidden)
         )
 
 

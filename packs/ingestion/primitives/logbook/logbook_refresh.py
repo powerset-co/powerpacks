@@ -24,19 +24,32 @@ from packs.ingestion.primitives.deep_context_v2.db.store import STORE_RELATIVE_P
 from packs.ingestion.primitives.logbook.logbook_common import LOGBOOK_ROOT, MANIFEST_JSON
 from packs.ingestion.primitives.logbook.logbook_export import LogbookBuild, build_logbook, default_paths, emit
 from packs.ingestion.primitives.logbook.logbook_people import parent_slugs, people_for_parents
+from packs.ingestion.primitives.privacy.suppressions import load_suppression_index
 
 
 def refresh_logbooks(root: Path, *, stores: dict[str, Path] | None = None) -> LogbookBuild | None:
     """Append new messages to every saved person's logbook; None when there is none to update."""
     manifest = root / MANIFEST_JSON
-    store = root / ".powerpacks" / STORE_RELATIVE_PATH
+    data_root = root / ".powerpacks"
+    store = data_root / STORE_RELATIVE_PATH
     if not manifest.exists() or not store.exists():
         return None
     entries = json.loads(manifest.read_text(encoding="utf-8")).get("entries", {})
+    sup_idx = load_suppression_index(data_root, kinds=("delete",))
     with closing(open_store(store)) as conn:
         slugs = parent_slugs(conn)
-        parents = [slugs[slug] for slug, entry in entries.items() if entry.get("kind") == "person" and slug in slugs]
+        parents = [
+            slugs[slug]
+            for slug, entry in entries.items()
+            if entry.get("kind") == "person" and slug in slugs and slugs[slug] not in sup_idx.parent_ids
+        ]
         people = people_for_parents(conn, parents)
+    if sup_idx:
+        people = [
+            p
+            for p in people
+            if not sup_idx.match(parent_id=p.person_id, emails=p.emails, phones=p.phones)
+        ]
     if not people:
         return None
     return build_logbook(people, paths=stores or default_paths(), root=root / LOGBOOK_ROOT, append=True)

@@ -78,6 +78,7 @@ SCRUB = [
 # ever touched; this list exists to make the contract visible and auditable.
 PRESERVE = [
     ("deep-context/owner.json", "owner bio"),
+    ("privacy", "durable local suppression & privacy blocklist (never scrubbed)"),
     ("network-import/import/linkedin", "LinkedIn source import + enrichment caches"),
     ("network-import/profile_cache_v2", "RapidAPI profile cache"),
     ("messages", "raw local message extracts + wacli store"),

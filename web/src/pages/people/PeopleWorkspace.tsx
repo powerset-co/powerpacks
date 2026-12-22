@@ -81,8 +81,13 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
   const focus = Math.min(focusAt, matching.length - 1)
   // The open person when their row is not in a loaded slice (a link to them, a later page).
   const openRow = useQuery({
-    queryKey: [...PEOPLE_QUERY_KEY, "person", drawer.shownId],
-    queryFn: () => fetchPeoplePage(`id=${encodeURIComponent(drawer.shownId ?? "")}&show=linkedin_only`, 0, 1),
+    queryKey: [...PEOPLE_QUERY_KEY, "person", drawer.shownId, view.showDeleted],
+    queryFn: () =>
+      fetchPeoplePage(
+        `id=${encodeURIComponent(drawer.shownId ?? "")}&show=linkedin_only${view.showDeleted ? "&show=deleted" : ""}`,
+        0,
+        1,
+      ),
     enabled: drawer.shownId !== null && !byId.has(drawer.shownId),
     staleTime: Infinity,
   })
@@ -111,17 +116,23 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
   // A decision leaves the drawer on the person it judged and the list where it was: the row
   // takes its new decision in place (or leaves a filtered tab) and nothing scrolls or advances.
   const { close: closeDrawer } = drawer
-  const { keep } = decisions
+  const { keep, skip, restore } = decisions
 
-  // The bar and the y / d keys act on the selection, else on the open person.
+  // The bar and the y / n / d keys act on the selection, else on the open person.
   const targets = selection.selected.size ? [...selection.selected] : openId ? [openId] : []
+  const targetRows = targets.map((id) => byId.get(id) ?? (shownRow?.parent_id === id ? shownRow : undefined))
+  const hasDeletedTarget = targetRows.some((row) => row?.deleted)
+  const allDeletedTargets = targets.length > 0 && targetRows.every((row) => Boolean(row?.deleted))
   // A delete question is about the people it named: a new selection or open person drops it.
   const targetKey = targets.join("\n")
   const { cancelDelete } = decisions
   useEffect(() => cancelDelete(), [targetKey, cancelDelete])
   // The selection's one logbook action: View when everyone has a saved logbook, else Build.
-  // The open person's is in the drawer. LinkedIn-only people have no messages to save.
-  const messaged = targets.filter((id) => !byId.get(id)?.linkedin_only)
+  // The open person's is in the drawer. LinkedIn-only and deleted people have no messages to save.
+  const messaged = targets.filter((id) => {
+    const row = byId.get(id)
+    return !row?.linkedin_only && !row?.deleted
+  })
   const saved = messaged.map((id) => byId.get(id)?.logbook ?? "")
   const barLogbook: LogbookAction | null =
     !selection.selected.size || !messaged.length ? null : saved.every(Boolean) ? "view" : "build"
@@ -137,6 +148,7 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
     setTab: pickTab,
     setFilters: pickFilters,
     setHide: pickHide,
+    setShowDeleted: pickShowDeleted,
     clearFilters: pickClear,
     setText: pickText,
   } = filters
@@ -175,6 +187,10 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
     },
     [pickHide, hidden, startOver],
   )
+  const toggleShowDeleted = useCallback(() => {
+    pickShowDeleted(!view.showDeleted)
+    startOver()
+  }, [pickShowDeleted, view.showDeleted, startOver])
   const clearFilters = useCallback(() => {
     pickClear()
     startOver()
@@ -204,11 +220,13 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
     selection,
     drawer,
     keep,
+    skip,
     askDelete: decisions.askDelete,
     confirmDelete: decisions.confirmDelete,
     armed: decisions.armed,
     cancelDelete: decisions.cancelDelete,
     targets,
+    hasDeletedTarget,
   })
 
   // The search line's right end; it changes with the selection, never with j/k.
@@ -246,6 +264,8 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
             onRelationship={setRelationship}
             hide={hidden}
             onHide={toggleHide}
+            showDeleted={view.showDeleted}
+            onShowDeleted={toggleShowDeleted}
             actions={actions}
             notice={
               catalog.error ? (
@@ -273,7 +293,12 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
             empty={
               <EmptyText
                 hasPeople={totals.all > 0}
-                filtered={view.filters.size > 0 || view.text !== "" || [...view.hide.values()].some(Boolean)}
+                filtered={
+                  view.filters.size > 0 ||
+                  view.text !== "" ||
+                  [...view.hide.values()].some(Boolean) ||
+                  view.showDeleted
+                }
                 tab={view.tab}
                 onClear={clearFilters}
               />
@@ -300,21 +325,24 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
             onView={onView}
             onClose={drawer.close}
             onRetry={refresh}
-            onDelete={decisions.askDelete}
+            onRestore={(ids) => void restore(ids)}
           />
           <BulkBar
             label={barLabel}
             selection={selection.selected.size > 0}
             disabled={
               decisions.saving ||
-              targets.some(
-                (id) => (byId.get(id) ?? (shownRow?.parent_id === id ? shownRow : undefined))?.in_progress,
-              )
+              (!allDeletedTargets &&
+                (hasDeletedTarget || targetRows.some((row) => Boolean(row?.in_progress))))
             }
             building={logbook.building}
-            logbook={barLogbook}
+            logbook={hasDeletedTarget ? null : barLogbook}
             onLogbook={() => (barLogbook === "view" ? onView(saved) : void logbook.build(messaged))}
             onKeep={() => void keep(targets)}
+            onSkip={() => void skip(targets)}
+            scrubbingLabel={decisions.scrubbingLabel}
+            restoreOnly={allDeletedTargets}
+            onRestore={() => void restore(targets)}
             question={decisions.question}
             onDelete={() => decisions.askDelete(targets)}
             onConfirmDelete={decisions.confirmDelete}

@@ -1,5 +1,5 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { useEffect, useState, type ReactNode } from "react"
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useCallback, useEffect, useState, type ReactNode } from "react"
 
 import {
   buildOperatorAttribution,
@@ -9,24 +9,39 @@ import {
   Page,
   ProxiedLinkedinAvatar,
   SearchField,
+  Toast,
   WarmthCell,
+  type ToastMessage,
 } from "@/components/shared"
 import { useOperatorAccounts } from "@/hooks/useOperatorAccounts"
 import { fetchCompanyAttribution } from "@/lib/api/companies"
 import { errorText } from "@/lib/api/http"
+import { suppressDirectoryPerson } from "@/lib/api/people"
 import { fetchSetPeople, type SetPersonRow } from "@/lib/api/setPeople"
 import { PageTable, Pager } from "@/pages/companies/parts"
 import { CARD, WIDE_ONLY } from "@/pages/companies/table"
 import { LinkedInLink } from "@/pages/searches/run/LinkedInLink"
 
+import { deleteToastMessage, skipToastMessage } from "./hooks/useDecisions"
+import { PEOPLE_QUERY_KEY } from "./hooks/usePeopleList"
+
 const PAGE_SIZE = 50
 const TYPING_MS = 200
 
+function linkedinSlugFromUrl(url: string | null | undefined): string {
+  if (!url) return ""
+  const match = /\/in\/([^/?#]+)/i.exec(url)
+  return match?.[1]?.toLowerCase() ?? ""
+}
+
 export function SetPeopleView({ setId, scopePicker }: { setId: string; scopePicker: ReactNode }) {
+  const queryClient = useQueryClient()
   const [text, setText] = useState("")
   const [query, setQuery] = useState("")
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<SetPersonRow | null>(null)
+  const [busyLabel, setBusyLabel] = useState<string | null>(null)
+  const [toast, setToast] = useState<ToastMessage | null>(null)
   const accountsDirectory = useOperatorAccounts()
 
   useEffect(() => {
@@ -65,6 +80,59 @@ export function SetPeopleView({ setId, scopePicker }: { setId: string; scopePick
         accountsDirectory,
       )
     : null
+
+  const isOwnContact = Boolean(
+    (selected?.is_own_contact ?? false) ||
+    (accountsDirectory.currentUserOperatorId &&
+      selectedAttribution?.operators.some(
+        (op) => op.operator_id === accountsDirectory.currentUserOperatorId,
+      )),
+  )
+
+  const handleOwnNetworkAction = useCallback(
+    async (action: "skip" | "delete") => {
+      if (!selected || busyLabel) return
+      const target = selected
+      setBusyLabel(
+        action === "delete"
+          ? `Scrubbing ${target.name} from local search and Powerset cloud…`
+          : `Removing ${target.name} from local search and Powerset cloud…`,
+      )
+      try {
+        const result = await suppressDirectoryPerson({
+          action,
+          person_id: target.person_id,
+          public_identifier: linkedinSlugFromUrl(target.linkedin_url),
+          name: target.name,
+          headline: target.title ?? "",
+          company: target.company ?? "",
+          location: target.location ?? "",
+          avatar_url: target.profile_picture_url ?? "",
+        })
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["set-people", setId] }),
+          queryClient.invalidateQueries({ queryKey: ["set-people-attribution", setId] }),
+          queryClient.invalidateQueries({ queryKey: ["directory-person-detail"] }),
+          queryClient.invalidateQueries({ queryKey: PEOPLE_QUERY_KEY }),
+        ])
+        setSelected(null)
+        setToast({
+          message:
+            action === "delete"
+              ? deleteToastMessage(1, result.cloud_sync)
+              : skipToastMessage(1, result.cloud_sync),
+        })
+      } catch (error) {
+        setToast({
+          message: `Couldn't ${action === "delete" ? "delete" : "skip"}. ${errorText(error)}`,
+          error: true,
+        })
+      } finally {
+        setBusyLabel(null)
+      }
+    },
+    [selected, busyLabel, queryClient, setId],
+  )
 
   return (
     <>
@@ -184,7 +252,18 @@ export function SetPeopleView({ setId, scopePicker }: { setId: string; scopePick
         selected={selected}
         operators={selectedAttribution?.operators ?? []}
         onClose={() => setSelected(null)}
+        ownNetworkActions={
+          selected && isOwnContact
+            ? {
+                onSkip: () => void handleOwnNetworkAction("skip"),
+                onDelete: () => void handleOwnNetworkAction("delete"),
+                busy: busyLabel !== null,
+                busyLabel,
+              }
+            : undefined
+        }
       />
+      <Toast toast={toast} onDismiss={() => setToast(null)} className="toast leading-[1.45]" />
     </>
   )
 }

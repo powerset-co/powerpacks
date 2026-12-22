@@ -33,6 +33,7 @@ from packs.ingestion.primitives.deep_context_v2.db.store import open_store, stor
 from packs.ingestion.primitives.deep_context_v2.enrich.profiles import CACHE_RELATIVE_DIR
 from packs.ingestion.primitives.deep_context_v2.node import Node
 from packs.ingestion.primitives.deep_context_v2.worth.evidence import family_facts
+from packs.ingestion.primitives.privacy.suppressions import load_suppression_index
 from packs.ingestion.primitives.enrich.profile_cache import profile_cache_path, read_usable_cached_profile
 from packs.ingestion.primitives.enrich.profile_transforms import current_position, normalize_rapidapi
 from packs.ingestion.schemas.people_schema import CONTACT_CARRY_COLUMNS, PEOPLE_SCHEMA_COLUMNS, extract_public_identifier
@@ -125,10 +126,12 @@ class Realize(Node):
             "WHERE l.origin = 'synthetic' AND l.verdict = 'confirmed' ORDER BY l.seq")}
 
         cache_dir: Path = self.data_root / CACHE_RELATIVE_DIR
+        deleted_idx = load_suppression_index(self.data_root, kinds=("delete",))
 
         rows: list[dict[str, str]] = []
         counts: dict[str, int] = {"rows": 0, "with_url": 0, "synthetic": 0, "no_profile_key": 0,
-                                  "profiles_filled": 0, "profiles_missing": 0, "worth_no": 0, "worth_undecided": 0}
+                                  "profiles_filled": 0, "profiles_missing": 0, "worth_no": 0, "worth_undecided": 0,
+                                  "suppressed_deleted": 0}
         for parent_id, family in families.items():
             row: dict[str, str] = {}
             for column in PEOPLE_SCHEMA_COLUMNS:
@@ -172,6 +175,18 @@ class Realize(Node):
 
             # LinkedIn columns come from its cache; a synthetic profile uses the stored research, without a URL.
             key: str = profile_keys.get(parent_id, "")
+            if deleted_idx and deleted_idx.match(
+                parent_id=parent_id,
+                candidate_id=ordered[0].candidate_id if ordered else "",
+                slug=extract_public_identifier(key) if key and not key.startswith(SYNTHETIC_PROFILE_PREFIX) else "",
+                emails=emails,
+                phones=phones,
+            ):
+                counts["suppressed_deleted"] += 1
+                continue
+            if deleted_idx and any(deleted_idx.match(candidate_id=m.candidate_id) for m in ordered):
+                counts["suppressed_deleted"] += 1
+                continue
             if not key:
                 counts["no_profile_key"] += 1
             elif key.startswith(SYNTHETIC_PROFILE_PREFIX):
@@ -248,14 +263,35 @@ class Realize(Node):
                              row["source_channels"], row["interaction_counts"], row["last_interaction"]))
         return families
 
+    def _indexable_rows(self, rows: list[dict[str, str]]) -> list[dict[str, str]]:
+        """Filter out skipped families (both human & machine worth='no' and active skip/delete suppressions)
+        so skipped contacts stay visible on People's Skip tab but are never indexed into DuckDB or uploaded."""
+        worth: dict[str, Worth] = queries_realize.worth_by_parent(self.conn)
+        skip_idx = load_suppression_index(self.data_root, kinds=("delete", "skip"))
+        kept: list[dict[str, str]] = []
+        for row in rows:
+            pid = row["id"]
+            if worth.get(pid) == Worth.NO:
+                continue
+            if skip_idx:
+                emails = json.loads(row["all_emails"] or "[]")
+                phones = json.loads(row["all_phones"] or "[]")
+                if skip_idx.match(parent_id=pid, slug=row.get("public_identifier", ""), emails=emails, phones=phones):
+                    continue
+            kept.append(row)
+        return kept
+
     def execute(self) -> dict[str, int]:
-        """One row per parent with facts, written to people.csv and the families table, both replaced whole
-        each run; the counts say what each row carried."""
+        """Write every non-deleted family to `families` (so People's Skip tab works) and write only
+        non-skipped, non-deleted families to `people.csv` (the index & cloud sync input)."""
         rows, counts = self.build()
-        CsvIO.write_dict_rows(self.people_csv(), PEOPLE_SCHEMA_COLUMNS, rows)
+        indexable = self._indexable_rows(rows)
+        CsvIO.write_dict_rows(self.people_csv(), PEOPLE_SCHEMA_COLUMNS, indexable)
         families = self.family_rows(rows)
         queries_realize.replace_families(self.conn, families)
         counts["families"] = len(families)
+        counts["people_csv_rows"] = len(indexable)
+        counts["worth_no_excluded"] = len(rows) - len(indexable)
         return counts
 
     def fill(self) -> int:

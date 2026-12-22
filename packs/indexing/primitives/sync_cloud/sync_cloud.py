@@ -42,11 +42,17 @@ REPO = Path(__file__).resolve().parents[4]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
+from packs.indexing.lib.cloud_suppress import drain_pending_suppressions  # noqa: E402
 from packs.indexing.lib.gmail_accounts import GmailAccountIndex, load_gmail_contact_accounts  # noqa: E402
 from packs.indexing.lib.identity import position_uuid  # noqa: E402
 from packs.indexing.primitives.upload_powerset import local_index  # noqa: E402
 from packs.indexing.primitives.upload_powerset.models import LocalPerson, PersonProfile  # noqa: E402
 from packs.ingestion.primitives.deep_context_v2.db.store import STORE_RELATIVE_PATH  # noqa: E402
+from packs.ingestion.primitives.privacy.suppressions import (  # noqa: E402
+    EMPTY_INDEX,
+    SuppressionIndex,
+    load_suppression_index,
+)
 
 DEFAULT_ROOT = REPO
 INDEX_RELATIVE = Path(".powerpacks/search-index/local-search.duckdb")
@@ -100,43 +106,41 @@ def read_warmth(store: Path) -> dict[str, float]:
     return {slug: round(float(warmth), 3) for slug, warmth in rows}
 
 
-def read_hidden_slugs(store: Path) -> set[str]:
-    """LinkedIn slugs soft-deleted or human-skipped in deep-context-v2.sqlite that no live family still holds."""
+def read_hidden_slugs(store: Path, *, data_root: Path | None = None) -> set[str]:
+    """LinkedIn slugs deleted or skipped (human OR machine worth='no') across suppressions.sqlite and deep-context-v2.sqlite.
+
+    Never subtracts live `families`: if a person is suppressed/deleted/skipped, duplicate families carrying the
+    same slug must not re-expose them to the cloud.
+    """
+    hidden: set[str] = set()
+    resolved_root = data_root or (store.parent.parent if store.parent.name == "deep-context" else store.parent)
+    sup_idx = load_suppression_index(resolved_root, kinds=("delete", "skip"))
+    hidden.update(sup_idx.slugs)
     if not store.exists():
-        return set()
+        return hidden - {""}
     from packs.ingestion.schemas.people_schema import extract_public_identifier
 
     with sqlite3.connect(f"file:{store}?mode=ro", uri=True) as conn:
         objects = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
         if "current_profile" not in objects:
-            return set()
+            return hidden - {""}
         hidden_selects: list[str] = []
         if "deleted_parents" in objects:
             hidden_selects.append("SELECT parent_id FROM deleted_parents")
         if "current_worth" in objects:
-            hidden_selects.append("SELECT parent_id FROM current_worth WHERE worth = 'no' AND decided_by = 'human'")
+            hidden_selects.append("SELECT parent_id FROM current_worth WHERE worth = 'no'")
         if not hidden_selects:
-            return set()
+            return hidden - {""}
         hidden_sql = " UNION ".join(hidden_selects)
-        hidden = {
+        hidden.update(
             extract_public_identifier(str(row[0])).lower()
             for row in conn.execute(
                 f"SELECT profile_key FROM current_profile WHERE profile_key IS NOT NULL "
                 f"AND parent_id IN ({hidden_sql})"
             )
             if row[0]
-        }
-        shown: set[str] = set()
-        if "families" in objects:
-            shown = {
-                str(row[0]).lower()
-                for row in conn.execute(
-                    f"SELECT lower(public_identifier) FROM families "
-                    f"WHERE COALESCE(public_identifier, '') != '' AND parent_id NOT IN ({hidden_sql})"
-                )
-                if row[0]
-            }
-    return hidden - shown - {""}
+        )
+    return hidden - {""}
 
 
 def read_people(
@@ -144,16 +148,37 @@ def read_people(
     warmth: dict[str, float],
     gmail_accounts: GmailAccountIndex | None = None,
     hidden_slugs: set[str] | None = None,
+    suppressions: SuppressionIndex | None = None,
 ) -> dict[str, dict[str, Any]]:
     """person_id -> what the cloud keeps about them apart from search documents."""
     rows = con.execute("SELECT * FROM local_person_profiles WHERE coalesce(public_identifier, '') != ''")
     columns = [c[0] for c in rows.description]
     excluded = {slug.lower() for slug in (hidden_slugs or set()) if slug}
+    sup = suppressions or EMPTY_INDEX
     people = {}
     for values in rows.fetchall():
         row = dict(zip(columns, values))
-        if excluded and str(row.get("public_identifier") or "").strip().lower() in excluded:
+        slug_norm = str(row.get("public_identifier") or "").strip().lower()
+        if excluded and slug_norm in excluded:
             continue
+        if sup:
+            row_emails = [
+                str(e).strip()
+                for e in (row.get("primary_email"), *(_json(row.get("all_emails")) or [] if isinstance(row.get("all_emails"), str) and row.get("all_emails", "").startswith("[") else str(row.get("all_emails") or "").split(",")))
+                if e
+            ]
+            row_phones = [
+                str(p).strip()
+                for p in (row.get("primary_phone"), *(_json(row.get("all_phones")) or [] if isinstance(row.get("all_phones"), str) and row.get("all_phones", "").startswith("[") else str(row.get("all_phones") or "").split(",")))
+                if p
+            ]
+            if sup.match(
+                person_id=str(row.get("person_id") or ""),
+                slug=slug_norm,
+                emails=row_emails,
+                phones=row_phones,
+            ):
+                continue
         local = LocalPerson.from_csv_row({k: _cell(v) for k, v in row.items()} | {"id": str(row["person_id"])})
         profile = PersonProfile.from_db_row(row)
         gmail_by_contact = (
@@ -370,14 +395,26 @@ def http_api(root: Path) -> Api:
 
 def sync(root: Path, api: Api, *, dry_run: bool = False, log: Callable[[str], None] = print) -> dict[str, Any]:
     started = time.monotonic()
+    data_root = root / ".powerpacks"
+    if not dry_run:
+        # Drain any pending local suppressions (Delete/Skip/Unsuppress) to the cloud before diffing.
+        try:
+            drain_pending_suppressions(
+                root,
+                poster=lambda path, body: call_with_retry(api, path, encode(body), log),
+            )
+        except Exception as exc:  # noqa: BLE001 - non-fatal if remote lacks /suppress during rollout
+            log(f"suppression outbox drain skipped ({type(exc).__name__}: {exc})")
     con = duckdb.connect(str(root / INDEX_RELATIVE), read_only=True)
     try:
-        store_db = root / ".powerpacks" / STORE_RELATIVE_PATH
+        store_db = data_root / STORE_RELATIVE_PATH
+        sup_idx = load_suppression_index(data_root, kinds=("delete", "skip"))
         people = read_people(
             con,
             read_warmth(store_db),
-            gmail_accounts=load_gmail_contact_accounts(root / ".powerpacks"),
-            hidden_slugs=read_hidden_slugs(store_db),
+            gmail_accounts=load_gmail_contact_accounts(data_root),
+            hidden_slugs=read_hidden_slugs(store_db, data_root=data_root),
+            suppressions=sup_idx,
         )
         hashes = fingerprints(con, people)
         read_seconds = time.monotonic() - started

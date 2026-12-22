@@ -1076,7 +1076,8 @@ class LocalDuckDBBackendTests(LocalDuckDBFixtureMixin, unittest.TestCase):
             PRIMITIVES / "search_network_pipeline/search_network_pipeline.py",
         )
         role = {"bm25_queries": ["engineer"], "is_current_company": True}
-        union = {**role, "company_names": ["InfraDB"], "has_domain_intent": True}
+        # Named companies use COMPANY_INTERSECTION (#1364); soft/domain company filters use COMPANY_UNION.
+        union = {**role, "sector_types": ["infrastructure"], "company_ids": ["company-infra"], "has_domain_intent": True}
         without = pipeline.local_pool_estimate({"role_search_filters": role}, Path(self.db_path))
         with_company = pipeline.local_pool_estimate({"role_search_filters": union}, Path(self.db_path))
         self.assertEqual(with_company["matched_people"], without["matched_people"])

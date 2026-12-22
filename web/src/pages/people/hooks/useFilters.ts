@@ -21,9 +21,17 @@ export function useFilters(params: URLSearchParams) {
     setView((current) => ({ ...current, hide: new Map(current.hide).set(key, on) }))
   }, [])
 
+  const setShowDeleted = useCallback((on: boolean) => {
+    setView((current) => ({
+      ...current,
+      showDeleted: on,
+      tab: on ? "all" : current.tab,
+    }))
+  }, [])
+
   // Clear filters: every facet and every hide back to where the page starts.
   const clearFilters = useCallback(
-    () => setView((current) => ({ ...current, filters: new Map(), hide: new Map() })),
+    () => setView((current) => ({ ...current, filters: new Map(), hide: new Map(), showDeleted: false })),
     [],
   )
 
@@ -37,5 +45,5 @@ export function useFilters(params: URLSearchParams) {
     })
   }, [])
 
-  return { view, setTab, setFilters, setHide, clearFilters, setText, setSort }
+  return { view, setTab, setFilters, setHide, setShowDeleted, clearFilters, setText, setSort }
 }

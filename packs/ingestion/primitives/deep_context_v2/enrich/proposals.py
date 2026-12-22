@@ -48,16 +48,17 @@ def derive(conn: sqlite3.Connection) -> Proposals:
                     and verdict.origin != Origin.SYNTHETIC):
                 if not any(proposal.linkedin_url == verdict.linkedin_url for proposal in urls):
                     urls.append(Proposal(verdict.linkedin_url, verdict.origin))
-        # A complete research row at the family's current handle proposes its URL.
-        row: Research | None = rows.get(research.handle(family.facts))
-        if row is not None and row.status == ResearchStatus.COMPLETE:
-            url = research.research_url(row)
-            seen: bool = False
-            for proposal in urls:
-                if proposal.linkedin_url == url:
-                    seen = True
-            if not seen:
-                urls.append(Proposal(url, Origin.RESEARCH.value))
+        # A complete research row at the family's current handle proposes its URL (never for worth=no families).
+        if family.worth.worth != Worth.NO:
+            row: Research | None = rows.get(research.handle(family.facts))
+            if row is not None and row.status == ResearchStatus.COMPLETE:
+                url = research.research_url(row)
+                seen: bool = False
+                for proposal in urls:
+                    if proposal.linkedin_url == url:
+                        seen = True
+                if not seen:
+                    urls.append(Proposal(url, Origin.RESEARCH.value))
         if urls:
             proposed[family.parent_id] = urls
     return Proposals(families, matches.by_email, proposed, rows)

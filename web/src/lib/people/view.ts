@@ -14,6 +14,8 @@ export interface PeopleView {
   // The Filters menu: the hides the owner turned on (true, `hide=`) or off (false, `show=`). One left
   // alone is the server's call: on while anyone else would show (the page's `hidden`).
   hide: ReadonlyMap<HideKey, boolean>
+  // The Filters menu: include deleted people from the durable suppression ledger (`show=deleted`).
+  showDeleted: boolean
   text: string
   sort: Sort
 }
@@ -22,6 +24,7 @@ export const DEFAULT_VIEW: PeopleView = {
   tab: "all",
   filters: new Map(),
   hide: new Map(),
+  showDeleted: false,
   text: "",
   // Warmest first: warmth sorts warmest-first in its ascending direction, like the column's first click.
   sort: { key: "warmth", dir: 1 },
@@ -29,6 +32,8 @@ export const DEFAULT_VIEW: PeopleView = {
 
 export function readView(params: URLSearchParams): PeopleView {
   const key = params.get("sort")
+  const shows = params.getAll("show")
+  const hides = params.getAll("hide")
   return {
     tab: TABS.find((tab) => tab === params.get("tab")) ?? DEFAULT_VIEW.tab,
     text: params.get("q") ?? "",
@@ -41,18 +46,15 @@ export function readView(params: URLSearchParams): PeopleView {
     ),
     hide: new Map(
       HIDES.flatMap(({ key }): [HideKey, boolean][] =>
-        params.getAll("show").includes(key)
-          ? [[key, false]]
-          : params.getAll("hide").includes(key)
-            ? [[key, true]]
-            : [],
+        shows.includes(key) ? [[key, false]] : hides.includes(key) ? [[key, true]] : [],
       ),
     ),
+    showDeleted: shows.includes("deleted"),
   }
 }
 
 export function writeView(
-  { tab, filters, hide, text, sort }: PeopleView,
+  { tab, filters, hide, showDeleted, text, sort }: PeopleView,
   current: URLSearchParams,
 ): URLSearchParams {
   const params = new URLSearchParams(current)
@@ -70,6 +72,7 @@ export function writeView(
   params.delete("show")
   params.delete("hide")
   for (const [key, on] of hide) params.append(on ? "hide" : "show", key)
+  if (showDeleted) params.append("show", "deleted")
   return params
 }
 
