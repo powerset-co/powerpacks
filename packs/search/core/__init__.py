@@ -120,6 +120,20 @@ from .role_exclusion import (
     normalize_role_track,
     should_exclude_candidate,
 )
+from .role_routing import (
+    CSUITE_BY_ROLE_ID,
+    CSUITE_EXPANSION,
+    CSUITE_ROLE_IDS,
+    FOUNDER_ROLE_ALIASES,
+    ROLE_FUNCTION_MAP,
+    derive_role_function,
+    resolve_role_shortcut,
+)
+from .temporal import (
+    COMPANY_EXPERIENCE_MEANINGS,
+    derive_is_current_company,
+    derive_is_current_role,
+)
 from .title_filter import fetch_title_matches, glob_terms
 
 __all__ = [
@@ -130,12 +144,17 @@ __all__ = [
     "BULK_SCORING_SYSTEM_PROMPT",
     "CANADA_PROVINCE_ABBREV_TO_FULL",
     "CANONICAL_MACRO_REGIONS",
+    "COMPANY_EXPERIENCE_MEANINGS",
     "COUNTRY_ALIASES",
+    "CSUITE_BY_ROLE_ID",
+    "CSUITE_EXPANSION",
+    "CSUITE_ROLE_IDS",
     "DEFAULT_BLEND_ALPHA",
     "DEFAULT_FILTER_MAX_KEEP",
     "DEFAULT_FILTER_THRESHOLD",
     "DEFAULT_VERTICAL_WEIGHTS",
     "FILTER_QUESTION",
+    "FOUNDER_ROLE_ALIASES",
     "FilterDecision",
     "FilterOnlyOutput",
     "FilterOnlyRunResult",
@@ -152,6 +171,7 @@ __all__ = [
     "ORDINAL_CHOICES",
     "RERANK_ORDINAL_QUESTION",
     "RESCUE_PATTERNS",
+    "ROLE_FUNCTION_MAP",
     "ROLE_FUNCTION_TO_FAMILY",
     "RUBRIC_V2_POLICY",
     "RerankDecision",
@@ -186,6 +206,9 @@ __all__ = [
     "compute_person_prior",
     "compute_position_tenure_years",
     "continent_countries",
+    "derive_is_current_company",
+    "derive_is_current_role",
+    "derive_role_function",
     "effective_summary_query",
     "escape_like",
     "expand_city_variants",
@@ -226,6 +249,7 @@ __all__ = [
     "resolve_city_alias",
     "resolve_metro_alias",
     "resolve_prior_mode",
+    "resolve_role_shortcut",
     "run_filter_only_fallback",
     "run_retrieval",
     "run_verticals",

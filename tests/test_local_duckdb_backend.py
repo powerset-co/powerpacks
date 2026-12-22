@@ -1302,6 +1302,38 @@ class LocalDuckDBBackendTests(LocalDuckDBFixtureMixin, unittest.TestCase):
         ))
         self.assertIn("title_filter", {row["retrieval_mode"] for row in founder})
 
+        # Mixed founder + engineer query from _merge keeps regex retrieval enabled
+        import importlib.util
+
+        pe_spec = importlib.util.spec_from_file_location(
+            "parallel_extractors_mixed_test",
+            ROOT / "packs/search/primitives/expand_search_request/parallel_extractors.py",
+        )
+        pe_mod = importlib.util.module_from_spec(pe_spec)
+        pe_spec.loader.exec_module(pe_mod)
+        merged_mixed = pe_mod._merge(
+            {
+                "role_ids": ["founder", "software_engineer"],
+                "bm25_queries": ["Backend Engineer", "Founder"],
+            },
+            {}, {}, {}, {}, {}, {}, "founders or backend engineers",
+        )
+        self.assertIsNone(merged_mixed.get("role_function"))
+        self.assertNotIn("role_ids", merged_mixed)
+        mixed_rows = asyncio.run(local_backend._hybrid_role_rows_single(
+            {
+                **merged_mixed,
+                "bm25_queries": ["backend engin"],
+                "role_core_patterns": [{"regex": r"\bBackend Engineer\b|\bProduct Manager\b"}],
+            },
+            ("country", "Eq", "United States"),
+            top_k=1,
+            include_attributes=["base_id", "position_title"],
+        ))
+        by_title_mixed = {row["position_title"]: row for row in mixed_rows}
+        self.assertIn("Backend Engineer", by_title_mixed)
+        self.assertTrue(by_title_mixed["Backend Engineer"].get("has_core_regex"))
+
     def test_bm25_adjacency_path(self) -> None:
         rows = asyncio.run(local_backend.bm25_adjacency_rows(
             ["backend engin"],

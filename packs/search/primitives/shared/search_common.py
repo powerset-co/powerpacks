@@ -19,6 +19,15 @@ from packs.search.core.location import (
     expand_regions,
     metro_suburb_fallbacks,
 )
+from packs.search.core.role_routing import (
+    CSUITE_ROLE_IDS,
+    FOUNDER_ROLE_ALIASES,
+    resolve_role_shortcut,
+)
+from packs.search.core.temporal import (
+    derive_is_current_company,
+    derive_is_current_role,
+)
 
 
 K_RRF = 60
@@ -197,73 +206,8 @@ def bm25_queries_per_field(queries: list[str]) -> dict[str, list[str]]:
     return result
 
 
-def _trait_value(trait: Any, key: str) -> str:
-    if isinstance(trait, dict):
-        return str(trait.get(key) or "").strip().lower()
-    return str(getattr(trait, key, "") or "").strip().lower()
-
-
-def _temporal_from_traits(traits: list[Any], meaning: str) -> bool | None:
-    matching = [trait for trait in traits if _trait_value(trait, "meaning") == meaning]
-    if not matching:
-        return None
-    non_all = {_trait_value(trait, "temporal") for trait in matching if _trait_value(trait, "temporal") != "all"}
-    if non_all == {"current"}:
-        return True
-    if non_all == {"past"}:
-        return False
-    return None
-
-
-def _single_trait_temporal(traits: list[Any]) -> bool | None:
-    if len(traits) != 1:
-        return None
-    temporal = _trait_value(traits[0], "temporal")
-    if temporal == "current":
-        return True
-    if temporal == "past":
-        return False
-    return None
-
-
-def _derive_role_current_from_traits(traits: list[Any]) -> bool | None:
-    single = _single_trait_temporal(traits)
-    if single is not None:
-        return single
-    role_temporal = _temporal_from_traits(traits, "role")
-    if role_temporal is not None:
-        return role_temporal
-    company_temporal = _temporal_from_traits(traits, "company")
-    role_and_company = [trait for trait in traits if _trait_value(trait, "meaning") in {"role", "company"}]
-    if company_temporal is not None and len(role_and_company) == len([trait for trait in traits if _trait_value(trait, "meaning") == "company"]):
-        return company_temporal
-    return None
-
-
-def _derive_company_current_from_traits(traits: list[Any]) -> bool | None:
-    single = _single_trait_temporal(traits)
-    if single is not None:
-        return single
-    company_temporal = _temporal_from_traits(traits, "company")
-    if company_temporal is not None:
-        return company_temporal
-    # If any non-role trait (e.g. "Industrial automation experience: all") is all-time,
-    # do NOT copy a current role trait onto is_current_company — past companies must stay eligible.
-    if any(
-        _trait_value(trait, "meaning") not in {"role", "location"}
-        and _trait_value(trait, "temporal") == "all"
-        for trait in traits
-    ):
-        return None
-    role_temporal = _temporal_from_traits(traits, "role")
-    role_and_company = [trait for trait in traits if _trait_value(trait, "meaning") in {"role", "company"}]
-    if role_temporal is not None and len(role_and_company) == len([trait for trait in traits if _trait_value(trait, "meaning") == "role"]):
-        return role_temporal
-    return None
-
-
 def apply_trait_currentness(filters: dict[str, Any], traits: Any) -> dict[str, Any]:
-    """Derive is_current_role / is_current_company from trait temporals.
+    """Derive is_current_role / is_current_company from trait temporals via shared core.
 
     Trait temporals are the extractor's source of truth for currentness: when
     traits exist they replace any extractor-emitted is_current_* flags (the
@@ -275,8 +219,8 @@ def apply_trait_currentness(filters: dict[str, Any], traits: Any) -> dict[str, A
         return out
     out.pop("is_current_role", None)
     out.pop("is_current_company", None)
-    role_current = _derive_role_current_from_traits(traits)
-    company_current = _derive_company_current_from_traits(traits)
+    role_current = derive_is_current_role(traits)
+    company_current = derive_is_current_company(traits)
     if role_current is not None:
         out["is_current_role"] = role_current
     if company_current is not None:
@@ -344,9 +288,10 @@ def detects_founder_shortcut(payload: dict[str, Any]) -> bool:
     # role_ids only from LLM extraction and never re-detects roles from
     # keyword text, so a free-text fallback here can misread corpus-derived
     # keywords (e.g. a clustered "Founder & CEO (...)" title) as operator
-    # intent. Canonical role_ids are the only founder signal.
-    role_ids = {str(value).lower() for value in payload.get("role_ids") or []}
-    return bool(role_ids & {"founder", "cofounder", "co-founder"})
+    # intent. Canonical role_ids routed through resolve_role_shortcut are the
+    # single founder-shortcut signal.
+    is_founder, _ = resolve_role_shortcut(payload.get("role_ids") or [])
+    return is_founder
 
 
 def shortcut_role_id_filter(payload: dict[str, Any]) -> list[str]:
@@ -360,14 +305,15 @@ def shortcut_role_id_filter(payload: dict[str, Any]) -> list[str]:
     role_ids = payload.get("role_ids") or []
     if payload.get("role_ids_hard_filter"):
         return list(role_ids)
-    shortcut_ids = {"founder", "cofounder", "co-founder"}
-    # C-suite roles only gate retrieval when compilation marked the user's
-    # explicitly requested role; extraction freely adds
-    # c-suite role_ids to leaders-style queries where a hard gate is wrong.
+    is_founder, csuite_expansions = resolve_role_shortcut(role_ids)
+    if is_founder:
+        return list(role_ids)
     csuite_id = str(payload.get("csuite_shortcut_role_id") or "").lower()
+    if csuite_id and csuite_expansions:
+        return list(role_ids)
     if csuite_id:
-        shortcut_ids.add(csuite_id)
-    return [rid for rid in role_ids if str(rid).lower() in shortcut_ids]
+        return [rid for rid in role_ids if str(rid).lower() == csuite_id]
+    return []
 
 
 def location_filter_from_payload(payload: dict[str, Any], mapping: list[tuple[str, str, str]]) -> tuple | None:
@@ -487,10 +433,15 @@ def filters_from_role_payload(payload: dict[str, Any]) -> tuple | None:
     if payload.get("company_ids") and company_filter_applies_to_role_search(payload):
         filters.append(comparison("company_id", "In", payload["company_ids"]))
     current_value = None
-    if payload.get("company_ids") and payload.get("is_current_company") is not None:
+    company_scoped_filter = bool(payload.get("company_ids")) and (
+        company_filter_applies_to_role_search(payload) or is_filter_only_payload(payload)
+    )
+    if company_scoped_filter:
         current_value = payload.get("is_current_company")
-    elif is_filter_only_payload(payload) and payload.get("is_current_company") is not None:
+    elif is_filter_only_payload(payload):
         current_value = payload.get("is_current_company")
+        if current_value is None:
+            current_value = payload.get("is_current_role")
     elif payload.get("is_current_role") is not None:
         current_value = payload.get("is_current_role")
     if current_value is not None:

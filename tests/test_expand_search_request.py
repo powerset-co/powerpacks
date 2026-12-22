@@ -237,19 +237,105 @@ class ExpandSearchRequestTests(unittest.TestCase):
         self.assertEqual(plain["role_function"], "product")
 
         cto = mod._merge(
-            {"role_ids": ["chief_technology_officer", "engineering_manager"], "bm25_queries": ["CTO", "engineering leader"]},
+            {"role_ids": ["chief_technology_officer"], "bm25_queries": ["CTO"]},
             {}, {}, {}, {}, {}, {}, "CTOs at fintech startups",
         )
         self.assertEqual(cto["role_ids"], ["chief_technology_officer"])
         self.assertEqual(cto["csuite_shortcut_role_id"], "chief_technology_officer")
         self.assertEqual(cto["seniority_bands"], ["c-suite"])
-        self.assertNotIn("engineering leader", cto["bm25_queries"])
 
+        # Mixed leadership roles (C-suite + non-C-suite) stay on the non-shortcut path
+        eng_leaders = mod._merge(
+            {"role_ids": ["chief_technology_officer", "engineering_manager"],
+             "bm25_queries": ["CTO", "VP of Engineering"],
+             "departments": ["engineering"]},
+            {}, {}, {}, {}, {}, {}, "engineering leadership",
+        )
+        self.assertNotIn("role_ids", eng_leaders)
+        self.assertNotIn("csuite_shortcut_role_id", eng_leaders)
+        self.assertEqual(eng_leaders["role_agent_ids"], ["chief_technology_officer", "engineering_manager"])
+
+        # Pure founder and founder+C-suite trigger the founder shortcut
         founder = mod._merge(
-            {"role_ids": ["founder", "software_engineer"], "bm25_queries": ["founder"]},
+            {"role_ids": ["founder"], "bm25_queries": ["founder"]},
             {}, {}, {}, {}, {}, {}, "technical founders",
         )
         self.assertEqual(founder["role_ids"], ["founder"])
+
+        founder_cto = mod._merge(
+            {"role_ids": ["founder", "chief_technology_officer"], "bm25_queries": ["founder", "CTO"]},
+            {}, {}, {}, {}, {}, {}, "founders or CTOs",
+        )
+        self.assertEqual(founder_cto["role_ids"], ["founder", "chief_technology_officer"])
+        self.assertIn("CTO", founder_cto["bm25_queries"])
+
+        # Mixed founder + IC role does NOT hijack into founder-only
+        mixed_founder_ic = mod._merge(
+            {"role_ids": ["founder", "software_engineer"], "bm25_queries": ["founder", "software engineer"]},
+            {}, {}, {}, {}, {}, {}, "founders or software engineers",
+        )
+        self.assertNotIn("role_ids", mixed_founder_ic)
+        self.assertEqual(mixed_founder_ic["role_agent_ids"], ["founder", "software_engineer"])
+        self.assertNotEqual(mixed_founder_ic.get("role_function"), "founder")
+        self.assertIsNone(mixed_founder_ic.get("role_function"))
+        self.assertTrue(mixed_founder_ic.get("role_core_patterns"))
+
+        # Integration regression: downstream local DuckDB store must keep regex retrieval
+        # enabled for mixed founder + IC queries after _merge.
+        from packs.search.primitives.local.local_duckdb_store import LocalDuckDBSearchStore
+
+        store = LocalDuckDBSearchStore.__new__(LocalDuckDBSearchStore)
+        self.assertTrue(store._uses_regex_patterns(mixed_founder_ic))
+        self.assertTrue(
+            store._uses_regex_patterns({
+                "role_ids": ["founder", "software_engineer"],
+                "role_core_patterns": [{"regex": r"\b(software engineer|founder)\b"}],
+            })
+        )
+        self.assertFalse(
+            store._uses_regex_patterns({
+                "role_ids": ["founder"],
+                "role_core_patterns": [{"regex": r"\bfounder\b"}],
+            })
+        )
+
+    def test_multi_role_shortcuts_preserve_all_ids_in_local_hard_filter(self):
+        from packs.search.primitives.shared.search_common import shortcut_role_id_filter
+
+        mod = load_module()
+        # Multi-role C-suite shortcut preserves ALL selected C-suite role_ids downstream
+        multi_csuite = mod._merge(
+            {"role_ids": ["chief_technology_officer", "chief_financial_officer"],
+             "bm25_queries": ["CTO", "CFO"]},
+            {}, {}, {}, {}, {}, {}, "technology or finance chiefs",
+        )
+        self.assertEqual(
+            multi_csuite["role_ids"],
+            ["chief_technology_officer", "chief_financial_officer"],
+        )
+        self.assertEqual(
+            shortcut_role_id_filter(multi_csuite),
+            ["chief_technology_officer", "chief_financial_officer"],
+        )
+
+        # Founder + C-suite shortcut preserves both founder and C-suite role_ids downstream
+        founder_cto = mod._merge(
+            {"role_ids": ["founder", "chief_technology_officer"],
+             "bm25_queries": ["founder", "CTO"]},
+            {}, {}, {}, {}, {}, {}, "founders or CTOs",
+        )
+        self.assertEqual(
+            shortcut_role_id_filter(founder_cto),
+            ["founder", "chief_technology_officer"],
+        )
+
+        # Mixed leadership (C-suite + non-C-suite) stays off the hard shortcut filter
+        eng_leaders = mod._merge(
+            {"role_ids": ["chief_technology_officer", "engineering_manager"],
+             "bm25_queries": ["CTO", "VP of Engineering"]},
+            {}, {}, {}, {}, {}, {}, "engineering leadership",
+        )
+        self.assertEqual(shortcut_role_id_filter(eng_leaders), [])
 
     def test_positive_cto_role_survives_other_executive_exclusions(self):
         mod = load_module()
@@ -524,12 +610,43 @@ class ExpandSearchRequestTests(unittest.TestCase):
 
     def test_relationship_target_does_not_become_candidate_role_or_seniority(self):
         mod = load_module()
-        filters = mod._merge(
+        # With pure role_ids routing (no raw-query regex overrides), support roles
+        # like "executive assistant to founders" or "Executive Assistant to the CEO"
+        # stay on the non-shortcut path and never hijack into founder or C-suite.
+        for query in (
+            "Executive Assistant to the CEO in Stockholm",
+            "executive assistant to founders",
+            "chief of staff to CEO",
+            "founding engineers at AI startups",
+        ):
+            filters = mod._merge(
+                {
+                    "semantic_query": "Executive administrative support.",
+                    "bm25_queries": ["executive assistant"],
+                    "role_ids": ["admin_assistant"],
+                    "seniority": [],
+                },
+                {},
+                {"cities": ["Stockholm"]},
+                {},
+                {},
+                {"seniority_bands": []},
+                {},
+                query,
+            )
+            self.assertNotIn("role_ids", filters)
+            self.assertNotIn("csuite_shortcut_role_id", filters)
+            self.assertNotEqual(filters.get("role_function"), "founder")
+            self.assertNotIn("seniority_bands", filters)
+
+        # Even if an LLM ever emitted both admin_assistant and chief_executive_officer,
+        # the pure subset guard prevents collapsing into the C-suite shortcut.
+        mixed = mod._merge(
             {
                 "semantic_query": "Executive administrative support.",
-                "bm25_queries": ["executive assistant", "assistant to the CEO", "CEO"],
+                "bm25_queries": ["executive assistant"],
                 "role_ids": ["admin_assistant", "chief_executive_officer"],
-                "seniority": ["c_suite"],
+                "seniority": [],
             },
             {},
             {"cities": ["Stockholm"]},
@@ -539,12 +656,14 @@ class ExpandSearchRequestTests(unittest.TestCase):
             {},
             "Executive Assistant to the CEO in Stockholm",
         )
+        self.assertNotIn("role_ids", mixed)
+        self.assertNotIn("csuite_shortcut_role_id", mixed)
+        self.assertNotIn("seniority_bands", mixed)
 
-        self.assertNotIn("role_ids", filters)
-        self.assertIn("executive assistant", filters["bm25_queries"])
-        self.assertIn("assistant to the CEO", filters["bm25_queries"])
-        self.assertNotIn("CEO", filters["bm25_queries"])
-        self.assertNotIn("seniority_bands", filters)
+        # Prompt explicitly instructs role agent on support-object & founding-engineer cases
+        prompt = mod.role_agent_system_prompt()
+        self.assertIn("executive assistant to founders", prompt)
+        self.assertIn("founding engineer", prompt)
 
     def test_role_agent_seniority_and_departments_are_consumed(self):
         mod = load_module()
