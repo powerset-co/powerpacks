@@ -74,8 +74,9 @@ print(json.dumps({"binary": sys.argv[0], "args": args, "stdin": sys.stdin.read()
             support.answer_pending(repo_root=root, env_file=root / ".env")
         record = json.loads((root / support.REPORTS / f"{current['id']}.log").read_text())
         args = record["args"]
-        assert args[:-2] == ["-c", "cli_auth_credentials_store=file", "-c",
-                            "sandbox_workspace_write.network_access=true", "exec", "--skip-git-repo-check",
+        assert args[:-2] == ["-c", "cli_auth_credentials_store=file",
+                            "-c", "mcp_oauth_credentials_store=file",
+                            "-c", "sandbox_workspace_write.network_access=true", "exec", "--skip-git-repo-check",
                             "--sandbox", "workspace-write",
                             "--add-dir", str((root / ".powerpacks").resolve()),
                             "--add-dir", str(Path.home() / ".cache/uv"),

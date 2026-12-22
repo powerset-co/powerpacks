@@ -241,9 +241,13 @@ def _install_codex(repo: Path, schedule: Schedule) -> None:
 
 
 def _create_codex_thread(repo: Path) -> str:
-    with subprocess.Popen(["codex", "app-server", "--listen", "stdio://"], cwd=repo,
-                          env={**os.environ, "CODEX_HOME": str(CODEX_HOME)}, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0) as process:
+    with subprocess.Popen(
+        ["codex", "-c", "cli_auth_credentials_store=file", "-c", "mcp_oauth_credentials_store=file",
+         "app-server", "--listen", "stdio://"],
+        cwd=repo,
+        env={**os.environ, "CODEX_HOME": str(CODEX_HOME)}, stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
+    ) as process:
         def request(request_id: int, method: str, params: dict) -> dict:
             process.stdin.write((json.dumps({"id": request_id, "method": method, "params": params}) + "\n").encode())
             deadline = time.monotonic() + CODEX_TIMEOUT_SECONDS

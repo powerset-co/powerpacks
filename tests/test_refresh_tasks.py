@@ -220,11 +220,14 @@ class CodexHeartbeatTests(unittest.TestCase):
             process.stdin = io.BytesIO()
             process.stdout = io.BytesIO(b'{"id":0,"error":{"message":"Codex startup failed"}}\n')
             with self.subTest(ready=ready), patch.object(tasks, "_codex_config", return_value=None), \
-                 patch.object(tasks.subprocess, "Popen", return_value=process), \
+                 patch.object(tasks.subprocess, "Popen", return_value=process) as popen_mock, \
                  patch.object(tasks.subprocess, "run") as opened, \
                  patch.object(tasks.select, "select", return_value=([process.stdout] if ready else [], [], [])), \
                  self.assertRaisesRegex(RuntimeError, "Codex startup failed" if ready else "timed out"):
                 tasks.install("codex", self.home)
+            cmd = popen_mock.call_args.args[0]
+            self.assertEqual(cmd[:5], ["codex", "-c", "cli_auth_credentials_store=file",
+                                       "-c", "mcp_oauth_credentials_store=file"])
             process.wait.assert_called_once_with(timeout=5)
             opened.assert_not_called()
             self.assertEqual({path: path.read_bytes() for path in self.folder.iterdir()}, before)

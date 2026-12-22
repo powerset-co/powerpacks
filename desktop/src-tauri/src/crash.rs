@@ -8,6 +8,7 @@
 //! into once per version: its report under .powerpacks/desktop/crashes/ marks it done.
 
 use std::collections::hash_map::DefaultHasher;
+use std::ffi::OsString;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::Write;
@@ -16,7 +17,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::codex::{CODEX_HOME, CREDENTIALS_IN_FILE};
+use crate::codex::{CODEX_HOME, CREDENTIALS_IN_FILE, MCP_OAUTH_IN_FILE};
 use crate::paths;
 
 const DIR: &str = ".powerpacks/desktop/crashes";
@@ -65,6 +66,25 @@ fn is_error(line: &str) -> bool {
         && (name.ends_with("Error") || name.ends_with("Exception"))
 }
 
+fn repair_args(report: &Path, prompt: &str) -> Vec<OsString> {
+    vec![
+        "-c".into(),
+        CREDENTIALS_IN_FILE.into(),
+        "-c".into(),
+        MCP_OAUTH_IN_FILE.into(),
+        "-c".into(),
+        "sandbox_workspace_write.network_access=true".into(),
+        "exec".into(),
+        "--skip-git-repo-check".into(),
+        "--ephemeral".into(),
+        "--sandbox".into(),
+        "workspace-write".into(),
+        "--output-last-message".into(),
+        report.as_os_str().to_owned(),
+        prompt.into(),
+    ]
+}
+
 /// Look into `crash` with Codex, unless this version already did, and file its report. Blocks
 /// until the run ends (at most 15 minutes); true when a run happened.
 pub fn repair(root: &Path, version: &str, crash: &Crash) -> Result<bool, String> {
@@ -86,12 +106,7 @@ pub fn repair(root: &Path, version: &str, crash: &Crash) -> Result<bool, String>
     let home = root.join(CODEX_HOME);
     fs::create_dir_all(&home).map_err(|error| error.to_string())?;
     let mut child = Command::new(paths::bundled("codex")?)
-        .args(["-c", CREDENTIALS_IN_FILE])
-        .args(["-c", "sandbox_workspace_write.network_access=true"])
-        .args(["exec", "--skip-git-repo-check", "--ephemeral"])
-        .args(["--sandbox", "workspace-write", "--output-last-message"])
-        .arg(&report)
-        .arg(prompt)
+        .args(repair_args(&report, &prompt))
         .current_dir(root)
         .env("CODEX_HOME", &home)
         .stdin(Stdio::null())
@@ -205,5 +220,20 @@ mod tests {
             Crash::server(&root).summary,
             "The page server did not start."
         );
+    }
+
+    #[test]
+    fn repair_args_keep_cli_and_mcp_oauth_credentials_out_of_keychain() {
+        let args: Vec<String> = repair_args(Path::new("/tmp/report.md"), "fix it")
+            .into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["-c", CREDENTIALS_IN_FILE]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["-c", MCP_OAUTH_IN_FILE]));
+        assert_eq!(args.last().map(String::as_str), Some("fix it"));
     }
 }

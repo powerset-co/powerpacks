@@ -27,6 +27,9 @@ use crate::scopes;
 /// Where this app keeps Codex's sign-in, config and chat history, under the data folder.
 pub const CODEX_HOME: &str = ".powerpacks/desktop/codex";
 pub const CREDENTIALS_IN_FILE: &str = "cli_auth_credentials_store=file";
+/// Keep MCP OAuth lookups out of the global macOS Keychain ("Codex MCP Credentials"), whose ACL
+/// belongs to OpenAI's standalone `codex` binary and prompts on every Powerpacks build.
+pub const MCP_OAUTH_IN_FILE: &str = "mcp_oauth_credentials_store=file";
 /// How this app, and only this app, starts Codex: what to stop from an earlier run.
 const APP_SERVER_PATTERN: &str = "codex -c cli_auth_credentials_store=file app-server";
 const CLIENT_NAME: &str = "powerpacks_desktop";
@@ -94,8 +97,7 @@ impl Connection {
     fn spawn(app: &AppHandle, binary: &Path, cwd: Option<&Path>) -> Result<Self, String> {
         let mut command = Command::new(binary);
         command
-            .args(["-c", CREDENTIALS_IN_FILE, "app-server"])
-            .args(default_model_args(&own_codex_config()))
+            .args(app_server_args(&own_codex_config()))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -426,6 +428,21 @@ fn config_value(config: &str, key: &str) -> Option<String> {
         })
 }
 
+/// Arguments for the app's `codex app-server`: keep both CLI auth and MCP OAuth tokens in file
+/// storage (never macOS Keychain), preserving the `APP_SERVER_PATTERN` prefix so upgrades stop
+/// orphaned app-server processes from earlier versions.
+fn app_server_args(own_config: &str) -> Vec<String> {
+    let mut args = vec![
+        "-c".to_owned(),
+        CREDENTIALS_IN_FILE.to_owned(),
+        "app-server".to_owned(),
+        "-c".to_owned(),
+        MCP_OAUTH_IN_FILE.to_owned(),
+    ];
+    args.extend(default_model_args(own_config));
+    args
+}
+
 /// The chat's defaults, as Codex `-c` overrides: the model and effort of the user's own Codex,
 /// else Codex's model at medium effort. The page's picker still wins for a turn.
 fn default_model_args(own_config: &str) -> Vec<String> {
@@ -633,5 +650,18 @@ mod default_model_tests {
         let own = "[profiles.fast]\nmodel = \"x\"\n";
         assert_eq!(default_model_args(own).len(), 2);
         assert_eq!(config_value("model = \"a b; rm\"", "model"), None);
+    }
+
+    #[test]
+    fn app_server_keeps_cli_and_mcp_oauth_credentials_out_of_keychain_and_matches_stop_pattern() {
+        let args = app_server_args("");
+        let joined = format!("codex {}", args.join(" "));
+        assert!(joined.starts_with(APP_SERVER_PATTERN));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["-c", CREDENTIALS_IN_FILE]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["-c", MCP_OAUTH_IN_FILE]));
     }
 }
