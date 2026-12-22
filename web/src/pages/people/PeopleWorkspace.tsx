@@ -129,8 +129,11 @@ export function PeopleWorkspace({
   // The bar and the y / n / d keys act on the selection, else on the open person.
   const targets = selection.selected.size ? [...selection.selected] : openId ? [openId] : []
   const targetRows = targets.map((id) => byId.get(id) ?? (shownRow?.parent_id === id ? shownRow : undefined))
-  const hasDeletedTarget = targetRows.some((row) => row?.deleted)
-  const allDeletedTargets = targets.length > 0 && targetRows.every((row) => Boolean(row?.deleted))
+  // Unloaded select-all IDs (row === undefined) belong to the active view: deleted in showDeleted mode.
+  const hasDeletedTarget =
+    targets.length > 0 && targetRows.some((row) => (row ? row.deleted : view.showDeleted))
+  const allDeletedTargets =
+    targets.length > 0 && targetRows.every((row) => (row ? row.deleted : view.showDeleted))
   // A delete question is about the people it named: a new selection or open person drops it.
   const targetKey = targets.join("\n")
   const { cancelDelete } = decisions
@@ -165,15 +168,15 @@ export function PeopleWorkspace({
     setFocus(-1)
     table.current?.scrollToOffset(0)
   }, [clearSelection])
-  // The tab already shown keeps its selection, focus and scroll.
+  // The tab already shown keeps its selection, focus and scroll; disabled in Show deleted mode.
   const setTab = useCallback(
     (tab: Tab) => {
-      if (tab === view.tab) return
+      if (view.showDeleted || tab === view.tab) return
       pickTab(tab)
       startOver()
       recordActivity("tab_switch", tab, { surface: "people", tab })
     },
-    [view.tab, pickTab, startOver],
+    [view.showDeleted, view.tab, pickTab, startOver],
   )
   const setFilters = useCallback(
     (set: FacetSet) => {
@@ -203,8 +206,9 @@ export function PeopleWorkspace({
   )
   const toggleShowDeleted = useCallback(() => {
     pickShowDeleted(!view.showDeleted)
+    closeDrawer()
     startOver()
-  }, [pickShowDeleted, view.showDeleted, startOver])
+  }, [pickShowDeleted, view.showDeleted, closeDrawer, startOver])
   const clearFilters = useCallback(() => {
     pickClear()
     startOver()
@@ -245,6 +249,7 @@ export function PeopleWorkspace({
 
   // The search line's right end; it changes with the selection, never with j/k.
   const actions = useMemo(() => {
+    if (view.showDeleted) return null
     // Signals read messages: a selection refreshes its people with messages, and a selection of
     // only LinkedIn-only people has none to refresh. Nothing selected is All.
     const signaled = [...selection.selected].filter((id) => !byId.get(id)?.linkedin_only)
@@ -255,7 +260,7 @@ export function PeopleWorkspace({
         )}
       </>
     )
-  }, [selection.selected, byId, refresh])
+  }, [view.showDeleted, selection.selected, byId, refresh])
   const header = hideHeader ? undefined : (
     <PageHeader title="People" data-head>
       {scopePicker}
@@ -312,14 +317,13 @@ export function PeopleWorkspace({
             empty={
               <EmptyText
                 hasPeople={totals.all > 0}
-                filtered={
-                  view.filters.size > 0 ||
-                  view.text !== "" ||
-                  [...view.hide.values()].some(Boolean) ||
-                  view.showDeleted
-                }
+                filtered={view.filters.size > 0 || view.text !== "" || [...view.hide.values()].some(Boolean)}
+                showDeleted={view.showDeleted}
+                searching={view.text !== ""}
                 tab={view.tab}
                 onClear={clearFilters}
+                onClearSearch={() => setText("")}
+                onExitDeleted={toggleShowDeleted}
               />
             }
             onSort={filters.setSort}

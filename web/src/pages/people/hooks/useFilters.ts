@@ -25,7 +25,6 @@ export function useFilters(params: URLSearchParams) {
     setView((current) => ({
       ...current,
       showDeleted: on,
-      tab: on ? "all" : current.tab,
     }))
   }, [])
 

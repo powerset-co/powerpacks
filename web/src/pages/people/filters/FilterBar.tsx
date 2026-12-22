@@ -121,6 +121,7 @@ export const FilterBar = memo(
           />
           <Select
             aria-label="Decision"
+            disabled={showDeleted}
             value={tab}
             onChange={(value) => onTab(must(TABS.find((option) => option === value)))}
             options={TABS.filter((option) => option === "all" || option === tab || totals[option] > 0).map(
@@ -132,6 +133,7 @@ export const FilterBar = memo(
           />
           <Select
             aria-label="Relationship"
+            disabled={showDeleted}
             value={relationship}
             onChange={onRelationship}
             options={[
@@ -145,7 +147,11 @@ export const FilterBar = memo(
           <FiltersMenu hide={hide} onHide={onHide} showDeleted={showDeleted} onShowDeleted={onShowDeleted} />
           {notice}
           <span className="bar-count num" data-count aria-live="polite">
-            {shown === totals[tab] ? "" : countOf(shown, totals[tab], "person")}
+            {showDeleted
+              ? `${shown.toLocaleString()} deleted`
+              : shown === totals[tab]
+                ? ""
+                : countOf(shown, totals[tab], "person")}
           </span>
           <div className="bar-actions">{actions}</div>
         </section>

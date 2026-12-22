@@ -68,36 +68,35 @@ export function pageResponse(url: string, payload: PeoplePayload): Response {
   const text = (params.get("q") ?? "").trim().toLowerCase()
   const kinds = params.getAll("filter.relationship_kind")
   const id = params.get("id")
-  const matchingDeleted =
-    showDeleted && ((tab === "all" && !kinds.length) || Boolean(id))
-      ? deletedRows
-          .filter((row) => !id || cell(row, "parent_id") === id)
-          .filter(
-            (row) =>
-              !text ||
-              ["name", "title", "company", "location"]
-                .map((name) => String(cell(row, name)))
-                .join(" ")
-                .toLowerCase()
-                .includes(text),
-          )
-      : []
-  const matching = [
-    ...inTab
-      .filter((row) => !hide || !cell(row, "linkedin_only"))
-      .filter((row) => !id || cell(row, "parent_id") === id)
-      .filter((row) => !kinds.length || kinds.includes(String(cell(row, "relationship_kind"))))
-      .filter(
-        (row) =>
-          !text ||
-          ["name", "title", "company", "location"]
-            .map((name) => String(cell(row, name)))
-            .join(" ")
-            .toLowerCase()
-            .includes(text),
-      ),
-    ...matchingDeleted,
-  ].sort((a, b) => String(cell(a, "name")).localeCompare(String(cell(b, "name"))))
+  const matchingDeleted = showDeleted
+    ? deletedRows
+        .filter((row) => !id || cell(row, "parent_id") === id)
+        .filter(
+          (row) =>
+            !text ||
+            ["name", "title", "company", "location"]
+              .map((name) => String(cell(row, name)))
+              .join(" ")
+              .toLowerCase()
+              .includes(text),
+        )
+    : []
+  const matchingLive = inTab
+    .filter((row) => !hide || !cell(row, "linkedin_only"))
+    .filter((row) => !id || cell(row, "parent_id") === id)
+    .filter((row) => !kinds.length || kinds.includes(String(cell(row, "relationship_kind"))))
+    .filter(
+      (row) =>
+        !text ||
+        ["name", "title", "company", "location"]
+          .map((name) => String(cell(row, name)))
+          .join(" ")
+          .toLowerCase()
+          .includes(text),
+    )
+  const matching = (
+    showDeleted ? (id && !matchingDeleted.length ? matchingLive : matchingDeleted) : matchingLive
+  ).sort((a, b) => String(cell(a, "name")).localeCompare(String(cell(b, "name"))))
   const offset = Number(params.get("offset") ?? 0)
   const limit = Number(params.get("limit") ?? 200)
   const count = (pick: (row: PersonCell[]) => string, among: PersonCell[][]) =>

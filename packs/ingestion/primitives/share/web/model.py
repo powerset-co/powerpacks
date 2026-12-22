@@ -382,8 +382,6 @@ def _deleted_matches_query(rec: SuppressionRecord, row: SharePerson, query: Peop
     if query.person:
         all_ids = {row.parent_id, f"sup:{rec.suppression_id}", rec.suppression_id, *rec.keys.get("parent_id", ())}
         return query.person in all_ids
-    if query.tab != "all" or query.filters:
-        return False
     if query.text:
         haystack = " ".join((
             row.name,
@@ -396,23 +394,6 @@ def _deleted_matches_query(rec: SuppressionRecord, row: SharePerson, query: Peop
         )).lower()
         return query.text in haystack
     return True
-
-
-def _sort_key_for(sort: str):
-    if sort == "name":
-        return lambda p: (p.name.lower(), p.parent_id)
-    if sort == "relationship":
-        return lambda p: (p.relationship_kind or "~", p.name.lower(), p.parent_id)
-    if sort == "worth":
-        order = {"yes": 0, "no": 1}
-        return lambda p: (3 if p.deleted else order.get(p.worth, 2), p.name.lower(), p.parent_id)
-    if sort == "warmth":
-        return lambda p: (-(p.warmth if p.warmth is not None else -1.0), p.name.lower(), p.parent_id)
-    if sort == "last":
-        return lambda p: (p.recency_days if p.recency_days is not None else 1_000_000_000, p.name.lower(), p.parent_id)
-    if sort == "messages":
-        return lambda p: (-p.interactions, p.name.lower(), p.parent_id)
-    return lambda p: (p.name.lower(), p.parent_id)
 
 
 class SharePeople:
@@ -727,7 +708,7 @@ class SharePeople:
             "GROUP BY 1", tab_args).fetchall())
         matching = self.conn.execute(f"SELECT COUNT(*) FROM families WHERE {clause}", params).fetchone()[0]
         order = f"{SORTS[query.sort]} {'DESC' if query.desc else 'ASC'}, name COLLATE NOCASE, parent_id"
-        if not query.show_deleted:
+        def _live_page() -> PeoplePage:
             if query.ids:
                 ids = tuple(row[0] for row in self.conn.execute(
                     f"SELECT parent_id FROM families WHERE {clause} ORDER BY {order}", params))
@@ -737,9 +718,10 @@ class SharePeople:
                 (*params, query.limit, query.offset)))
             return PeoplePage(matching, totals, kinds, rows, (), hides)
 
-        live_rows = [_person(row) for row in self.conn.execute(
-            f"SELECT * FROM families WHERE {clause} ORDER BY {order}", params)]
-        live_ids = {p.parent_id for p in live_rows}
+        if not query.show_deleted:
+            return _live_page()
+
+        live_ids = {row[0] for row in self.conn.execute("SELECT parent_id FROM families")}
         deleted_rows: list[SharePerson] = []
         for rec in list_suppressions(self.data_root, kind="delete", active_only=True):
             synth = _deleted_person(rec)
@@ -747,12 +729,16 @@ class SharePeople:
                 continue
             if _deleted_matches_query(rec, synth, query):
                 deleted_rows.append(synth)
-        combined = live_rows + deleted_rows
-        combined.sort(key=_sort_key_for(query.sort), reverse=query.desc)
-        total_matching = len(combined)
+        if query.person and not deleted_rows:
+            return _live_page()
+        if query.sort == "name":
+            deleted_rows.sort(key=lambda p: (p.name.lower(), p.parent_id), reverse=query.desc)
+        elif query.desc:
+            deleted_rows.reverse()
+        total_matching = len(deleted_rows)
         if query.ids:
-            return PeoplePage(total_matching, totals, kinds, (), tuple(p.parent_id for p in combined), hides)
-        sliced = tuple(combined[query.offset : query.offset + query.limit])
+            return PeoplePage(total_matching, totals, kinds, (), tuple(p.parent_id for p in deleted_rows), hides)
+        sliced = tuple(deleted_rows[query.offset : query.offset + query.limit])
         return PeoplePage(total_matching, totals, kinds, sliced, (), hides)
 
     def detail(self, parent_id: str) -> PersonDetail | None:
