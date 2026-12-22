@@ -107,7 +107,7 @@ def suppressions_path(data_root: Path) -> Path:
 def open_suppressions(data_root: Path, *, read_only: bool = False) -> sqlite3.Connection:
     path = suppressions_path(data_root)
     if read_only:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0)
+        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
         conn.row_factory = sqlite3.Row
         return conn
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -911,4 +911,12 @@ def backfill_from_deleted_parents(dc_conn: sqlite3.Connection, data_root: Path) 
     if not missing:
         return 0
     snapshots = [snapshot_from_store(dc_conn, pid) for pid in missing]
-    return len(record_suppressions(data_root, snapshots, kind="delete", reason="backfill:deleted_parents"))
+    count = len(record_suppressions(data_root, snapshots, kind="delete", reason="backfill:deleted_parents"))
+    if count:
+        try:
+            from packs.indexing.lib.cloud_suppress import wake_outbox_worker
+
+            wake_outbox_worker()
+        except Exception:  # noqa: BLE001
+            pass
+    return count

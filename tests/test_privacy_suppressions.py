@@ -419,6 +419,144 @@ class PrivacySuppressionTests(unittest.TestCase):
             self.assertEqual(calls[1][0], "/v2/network-sync/unsuppress")
             self.assertEqual(calls[1][1]["kind"], "delete")
 
+    def test_cloud_suppress_chunks_by_25_and_alerts_on_consecutive_failures(self) -> None:
+        from packs.indexing.lib import cloud_suppress
+
+        self.assertEqual(cloud_suppress.BATCH_ITEMS, 25)
+        self.assertGreaterEqual(cloud_suppress.DEFAULT_TIMEOUT_SECONDS, 15.0)
+        self.assertGreaterEqual(cloud_suppress.OUTBOX_TIMEOUT_SECONDS, 30.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_root = Path(tmp)
+            data_root = repo_root / ".powerpacks"
+            snapshots = [
+                PersonIdentitySnapshot(
+                    parent_id=f"li:{i}",
+                    display_label=f"Person {i}",
+                    linkedin_slugs=(f"person-{i}",),
+                )
+                for i in range(60)
+            ]
+            record_suppressions(data_root, snapshots, kind="delete", reason="backfill:deleted_parents")
+
+            batch_sizes: list[int] = []
+
+            def chunk_poster(path: str, body: dict) -> dict:
+                batch_sizes.append(len(body["items"]))
+                return {"ok": True}
+
+            res = drain_pending_suppressions(repo_root, poster=chunk_poster)
+            self.assertEqual(res.outcome, "synced")
+            self.assertEqual(batch_sizes, [25, 25, 10])
+
+            # Queue 1 new failure and verify outbox step logs sanitized ERROR on 2nd consecutive failure
+            # and strictly honors cooldown even when error codes alternate.
+            record_suppressions(
+                data_root,
+                [PersonIdentitySnapshot(parent_id="li:stuck", display_label="Stuck", linkedin_slugs=("stuck-slug",))],
+                kind="delete",
+            )
+            state = cloud_suppress._OutboxAlertState(backfill_done=True)
+            now = [100.0]
+            errors = [
+                "TimeoutError: timed out",
+                "PermissionError: /Users/synthetic/Jordan Bravo/casey@example.com",
+                "HTTP 502",
+                "HTTP 500",
+                "HTTP 503",
+            ]
+
+            def next_failure(_root: Path) -> DrainResult:
+                return DrainResult("queued", synced=0, pending=1, error=errors.pop(0))
+
+            with self.assertNoLogs(cloud_suppress.logger, level="ERROR"):
+                cloud_suppress._outbox_step(repo_root, state, drain=next_failure, clock=lambda: now[0])
+            with self.assertLogs(cloud_suppress.logger, level="ERROR") as logs:
+                now[0] += 60.0
+                cloud_suppress._outbox_step(repo_root, state, drain=next_failure, clock=lambda: now[0])
+            joined = "\n".join(logs.output)
+            self.assertIn("2 consecutive attempts", joined)
+            self.assertIn("reason=PermissionError", joined)
+            # Raw path / name / email from exception text must never be logged in ERROR alerts.
+            self.assertNotIn("Jordan Bravo", joined)
+            self.assertNotIn("casey@example.com", joined)
+            self.assertNotIn("/Users/synthetic", joined)
+            # Strict cooldown even on alternating HTTP 502 / HTTP 500 errors.
+            with self.assertNoLogs(cloud_suppress.logger, level="ERROR"):
+                now[0] += 60.0
+                cloud_suppress._outbox_step(repo_root, state, drain=next_failure, clock=lambda: now[0])
+                now[0] += 60.0
+                cloud_suppress._outbox_step(repo_root, state, drain=next_failure, clock=lambda: now[0])
+            # Re-alerts once cooldown expires.
+            with self.assertLogs(cloud_suppress.logger, level="ERROR") as logs2:
+                now[0] += cloud_suppress.ALERT_COOLDOWN_SECONDS + 1.0
+                cloud_suppress._outbox_step(repo_root, state, drain=next_failure, clock=lambda: now[0])
+            self.assertIn("reason=HTTP 503", "\n".join(logs2.output))
+
+            # Default drain call forwards OUTBOX_TIMEOUT_SECONDS.
+            with mock.patch.object(
+                cloud_suppress,
+                "drain_pending_suppressions",
+                return_value=DrainResult("synced", synced=1),
+            ) as drain_mock:
+                cloud_suppress._outbox_step(repo_root, state, clock=lambda: now[0])
+            drain_mock.assert_called_once_with(repo_root, timeout=cloud_suppress.OUTBOX_TIMEOUT_SECONDS)
+
+    def test_startup_backfill_handles_special_uri_paths_wakes_worker_and_retries_after_lock(self) -> None:
+        from packs.indexing.lib import cloud_suppress
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Include '?' and '#' in path to verify URI percent-encoding.
+            repo_root = Path(tmp) / "dir?with#chars"
+            data_root = repo_root / ".powerpacks"
+            store_path = data_root / "deep-context" / "deep-context-v2.sqlite"
+            conn = open_store(store_path)
+            try:
+                queries.upsert_candidates(conn, [("c1", "Jordan Legacy", 0, "{}", NOW)])
+                conn.execute(
+                    "INSERT INTO candidate_parent (candidate_id, parent_id, reason, verdict_ref, created_at) "
+                    "VALUES ('c1', 'p:legacy', 'human', NULL, ?)",
+                    (NOW,),
+                )
+                conn.execute("INSERT INTO candidate_sources VALUES ('c1', 'gmail_msgvault')")
+                conn.execute(
+                    "INSERT INTO candidate_identifiers VALUES ('c1', 'email', 'legacy@example.com', 'legacy@example.com')"
+                )
+                _write_facts(conn, "c1", "Jordan Legacy")
+                conn.execute("INSERT INTO deleted_parents (parent_id, deleted_at) VALUES ('p:legacy', ?)", (NOW,))
+                conn.commit()
+            finally:
+                conn.close()
+
+            # Remove suppressions.sqlite to simulate upgrading from a version prior to the suppression ledger.
+            sup_path = data_root / "privacy" / "suppressions.sqlite"
+            if sup_path.exists():
+                sup_path.unlink()
+
+            # Transient lock failure returns False so _outbox_step retries on the next tick.
+            state = cloud_suppress._OutboxAlertState()
+            with mock.patch.object(
+                cloud_suppress.sqlite3,
+                "connect",
+                side_effect=cloud_suppress.sqlite3.OperationalError("locked"),
+            ):
+                self.assertIsNone(cloud_suppress._outbox_step(repo_root, state))
+            self.assertFalse(state.backfill_done)
+
+            # Next tick succeeds, wakes outbox worker, backfills the legacy deletion, and marks backfill_done.
+            with mock.patch.object(cloud_suppress, "wake_outbox_worker") as wake_mock:
+                res = cloud_suppress._outbox_step(
+                    repo_root,
+                    state,
+                    drain=lambda _r: DrainResult("synced", synced=1),
+                )
+            self.assertTrue(state.backfill_done)
+            self.assertEqual(res, DrainResult("synced", synced=1))
+            wake_mock.assert_called_once()
+            pending = pending_cloud_records(data_root)
+            self.assertEqual(len(pending), 1)
+            self.assertIn("legacy@example.com", pending[0].keys.get("email", ()))
+
     def test_duckdb_query_time_filter_local_person_detail_and_validator_honor_suppressions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             data_root = Path(tmp) / ".powerpacks"
