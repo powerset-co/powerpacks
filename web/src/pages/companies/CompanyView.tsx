@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 
 import {
   buildOperatorAttribution,
@@ -14,8 +14,10 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useOperatorAccounts } from "@/hooks/useOperatorAccounts"
+import { recordActivity } from "@/lib/activity"
 import { fetchCompanyAttribution, searchCompanies } from "@/lib/api/companies"
 import { errorText } from "@/lib/api/http"
+import { useFeedbackScope, type FeedbackFocus } from "@/lib/feedbackContext"
 import { LinkedInLink } from "@/pages/searches/run/LinkedInLink"
 import type { Company, CompanyPerson, CompanyScope } from "@/types/companies"
 
@@ -56,13 +58,31 @@ export function CompanyView({
   const selected = selection?.scope === scope && selection.companyId === company.id ? selection.person : null
   const accountsDirectory = useOperatorAccounts()
 
+  const companyFocus = useMemo<FeedbackFocus>(
+    () => ({
+      kind: "company",
+      label: company.name,
+      detail: location(company) || undefined,
+      company: {
+        id: company.id,
+        name: company.name,
+        scope,
+        people_query: settledQuery || null,
+      },
+    }),
+    [company, scope, settledQuery],
+  )
+  useFeedbackScope("company", companyFocus)
+
   useEffect(() => {
     const timer = setTimeout(() => {
-      setSettledQuery(query.trim())
+      const next = query.trim()
+      setSettledQuery(next)
       setPage(0)
+      if (next) recordActivity("search", next, { surface: "company_people", company: company.name, scope })
     }, TYPING_MS)
     return () => clearTimeout(timer)
-  }, [query])
+  }, [query, company.name, scope])
 
   const people_page = useQuery({
     queryKey: ["company-people", scope, company.id, settledQuery, page],
@@ -266,6 +286,7 @@ export function CompanyView({
         scope={scope}
         selected={selectedTarget}
         operators={selectedAttribution?.operators ?? []}
+        company={{ id: company.id, name: shown.name }}
         onClose={() => setSelection(null)}
       />
     </>

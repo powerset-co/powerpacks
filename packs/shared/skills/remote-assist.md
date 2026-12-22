@@ -12,7 +12,10 @@ repair, and start the app's own workflows. Do the thing; do not hand back a chec
   SQLite files `mode=ro`.
 - Read `.powerpacks/install/server.log`, `.powerpacks/install/install.log`,
   `.powerpacks/install/manifest.json` (`steps` and `action.details.error`),
-  `.powerpacks/refresh/run-<id>.log`, `.powerpacks/desktop/source-version`, and
+  `.powerpacks/refresh/run-<id>.log`, `.powerpacks/desktop/feedback.jsonl`
+  (user-submitted feedback notes with active UI context),
+  `.powerpacks/desktop/activity.jsonl` (recent semantic UI actions),
+  `.powerpacks/desktop/source-version`, and
   `.powerpacks/desktop/test-commit.json`, and inspect the Deep Context store read-only
   (`.powerpacks/deep-context/deep-context-v2.sqlite`).
 - Useful read-only endpoints on `http://127.0.0.1:8765`: `GET /healthz`,

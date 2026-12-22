@@ -1,7 +1,9 @@
-import { useCallback, useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 
+import { recordActivity } from "@/lib/activity"
 import type { DecideRequest, RetargetRequest } from "@/lib/api/review"
+import { useFeedbackScope, type FeedbackFocus } from "@/lib/feedbackContext"
 import { TOAST } from "@/lib/review/copy"
 import { must } from "@/lib/must"
 import { displayName } from "@/lib/review/person"
@@ -11,13 +13,10 @@ import type { LinkedinCardPayload, LinkedinDecision, ReviewCandidate } from "@/t
 import { DecisionCard } from "../shared/DecisionCard"
 import { PersonCard } from "../shared/PersonCard"
 import { ScrollRegion } from "../shared/ScrollRegion"
-import { DECISION, feedbackContext, OPTIONS_INTRO, QUESTION } from "./copy"
-import { FeedbackPopover } from "./FeedbackPopover"
+import { DECISION, OPTIONS_INTRO, QUESTION } from "./copy"
 import { GuidanceForm } from "./GuidanceForm"
 import { LinkedinOption } from "./LinkedinOption"
-import { PersonMenu } from "./PersonMenu"
 import { CARD, type CardPhase } from "./phase"
-import { popoverPlace, type PopoverPlace } from "./place"
 
 interface LinkedinCardProps {
   card: NonNullable<LinkedinCardPayload["card"]>
@@ -50,15 +49,34 @@ function CardContents({ card, phase, onDecide, onRetarget }: LinkedinCardProps) 
   const several = candidates.length > 1
   const { locked } = CARD[phase]
 
-  const menu = useRef<HTMLDivElement>(null)
   const guidance = useRef<HTMLTextAreaElement>(null)
   const [guidanceOpen, setGuidanceOpen] = useState(false)
-  /** Where the feedback popover sits; null while it is shut. */
-  const [feedbackAt, setFeedbackAt] = useState<PopoverPlace | null>(null)
-  const closeFeedback = useCallback(() => setFeedbackAt(null), [])
+  const name = displayName(person, first, several)
 
-  const decide = (candidate: ReviewCandidate, decision: LinkedinDecision, message: string) =>
+  const reviewFocus = useMemo<FeedbackFocus>(
+    () => ({
+      kind: "review_card",
+      label: name,
+      detail: "Check LinkedIn",
+      review: {
+        parent_slug: person.slug,
+        candidate_key: first.row_key,
+        person_name: name,
+        pending_linkedin_urls: candidates.map((candidate) => candidate.url).filter(Boolean),
+      },
+    }),
+    [name, person.slug, first.row_key, candidates],
+  )
+  useFeedbackScope("review", reviewFocus)
+
+  const decide = (candidate: ReviewCandidate, decision: LinkedinDecision, message: string) => {
+    recordActivity("action", name, {
+      action: `review_${decision}`,
+      parent_slug: person.slug,
+      candidate_key: candidate.row_key,
+    })
     onDecide({ pub: candidate.row_key, decision, parent_slug: person.slug }, message)
+  }
   const skip = () => decide(first, "detach", TOAST.skipped)
 
   // "No" / "None of these": the right profile is not here, so the box opens with the caret in it.
@@ -69,11 +87,6 @@ function CardContents({ card, phase, onDecide, onRetarget }: LinkedinCardProps) 
 
   return (
     <>
-      <PersonMenu
-        anchor={menu}
-        disabled={locked}
-        onFeedback={() => setFeedbackAt(popoverPlace(must(menu.current, "the person menu")))}
-      />
       <ScrollRegion>
         <PersonCard person={person} candidate={first} personOnly={several} />
         {several ? (
@@ -134,25 +147,19 @@ function CardContents({ card, phase, onDecide, onRetarget }: LinkedinCardProps) 
           onToggle={setGuidanceOpen}
           field={guidance}
           disabled={locked}
-          onFix={(url) =>
+          onFix={(url) => {
+            recordActivity("action", name, { action: "review_fix", parent_slug: person.slug })
             onDecide(
               { pub: first.row_key, decision: "fix", new_url: url, parent_slug: person.slug },
               TOAST.applied,
             )
-          }
-          onRetarget={(text) => onRetarget({ pub: first.row_key, parent_slug: person.slug, guidance: text })}
+          }}
+          onRetarget={(text) => {
+            recordActivity("action", name, { action: "review_retarget", parent_slug: person.slug })
+            onRetarget({ pub: first.row_key, parent_slug: person.slug, guidance: text })
+          }}
         />
       </div>
-      {feedbackAt ? (
-        <FeedbackPopover
-          anchor={menu}
-          place={feedbackAt}
-          context={feedbackContext(displayName(person, first, several))}
-          pub={first.row_key}
-          slug={person.slug}
-          onClose={closeFeedback}
-        />
-      ) : null}
     </>
   )
 }

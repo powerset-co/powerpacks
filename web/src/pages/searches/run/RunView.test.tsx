@@ -267,11 +267,11 @@ describe("RunView", () => {
     expect(jordan.getByText("Backend depth:")).toBeTruthy()
   })
 
-  it("gives a plain run's rows the feedback flag, no Score, no Labels and no review bar", () => {
+  it("gives a plain run's rows no inline feedback flag, no Score, no Labels and no review bar", () => {
     renderRun(null, NOT_STOPPED, QUICK_RUN)
     const jordan = row("p-jordan")
     expect(jordan.queryByRole("button", { name: /^Score / })).toBeNull()
-    expect(jordan.getByRole("button", { name: "Send feedback about Jordan Bravo" })).toBeTruthy()
+    expect(jordan.queryByRole("button", { name: "Send feedback about Jordan Bravo" })).toBeNull()
     // Nobody here carries a judge's label, so there is nothing for Labels to hide.
     expect(screen.queryByRole("button", { name: "Labels" })).toBeNull()
     fireEvent.click(main("p-jordan"))
@@ -332,7 +332,7 @@ describe("RunView", () => {
     expect(header.queryByText("Search complete")).toBeNull()
     expect(header.getByText("6 people")).toBeTruthy()
     expect(header.getByText("$1.25")).toBeTruthy()
-    expect(header.getByRole("button", { name: "Send feedback about Backend Engineer" })).toBeTruthy()
+    expect(header.queryByRole("button", { name: "Send feedback about Backend Engineer" })).toBeNull()
     expect([...document.querySelectorAll("[data-pond] .pond-count")].map((pond) => pond.textContent)).toEqual(
       ["Kept 3 of 40", "2 new · Kept 3 of 80"],
     )
@@ -443,21 +443,12 @@ describe("RunView", () => {
     expect(row("p-casey").queryByRole("button", { name: /^Warmth breakdown/ })).toBeNull()
   })
 
-  it("flags a candidate from the drawer", () => {
-    const { submit } = renderEveryPond()
+  it("keeps the candidate drawer free of inline feedback flags (handled by the persistent button)", () => {
+    renderEveryPond()
     fireEvent.click(main("p-jordan"))
-    fireEvent.click(
-      within(drawer() ?? document.body).getByRole("button", { name: "Send feedback about Jordan Bravo" }),
-    )
-    expect(screen.getByRole("dialog", { name: "Candidate feedback" })).toBeTruthy()
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Wrong seniority" } })
-    fireEvent.click(screen.getByRole("button", { name: "Send" }))
-    expect(submit).toHaveBeenCalledWith({
-      run_id: RUN_ID,
-      person_id: "p-jordan",
-      comment: "Wrong seniority",
-      human_judgment: null,
-    })
+    expect(
+      within(drawer() ?? document.body).queryByRole("button", { name: "Send feedback about Jordan Bravo" }),
+    ).toBeNull()
     expect(drawerOpen()).toBe("true")
   })
 

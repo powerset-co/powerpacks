@@ -5,11 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { Sidebar } from "./Sidebar"
 
-const auth = vi.hoisted(() => ({ fetchAccount: vi.fn(), signIn: vi.fn(), sendAppFeedback: vi.fn() }))
+const auth = vi.hoisted(() => ({ fetchAccount: vi.fn(), signIn: vi.fn() }))
 const accountsApi = vi.hoisted(() => ({ fetchAccounts: vi.fn() }))
 vi.mock("@/lib/api/account", () => ({ ...auth, ACCOUNT_KEY: ["account"] }))
 vi.mock("@/lib/api/accounts", () => accountsApi)
-vi.mock("@/lib/api/feedback", () => ({ signIn: auth.signIn, sendAppFeedback: auth.sendAppFeedback }))
+vi.mock("@/lib/api/feedback", () => ({ signIn: auth.signIn }))
 vi.mock("@/lib/desktop", () => ({ isDesktop: () => true }))
 vi.mock("@/lib/api/update", () => ({
   dismissedVersion: () => null,

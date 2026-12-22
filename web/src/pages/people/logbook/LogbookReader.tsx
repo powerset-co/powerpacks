@@ -6,8 +6,10 @@ import { EmptyState, SearchField, SourcePill } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { isTyping, useKeys } from "@/hooks/useKeys"
+import { recordActivity } from "@/lib/activity"
 import { toChannels } from "@/lib/channels"
 import { plural } from "@/lib/copy"
+import { useFeedbackScope, type FeedbackFocus } from "@/lib/feedbackContext"
 import type { Page } from "@/lib/nav"
 import { LOGBOOK } from "@/lib/people/copy"
 import {
@@ -70,11 +72,35 @@ function Reader({ scope }: { scope: string[] }) {
     detail.data?.conversations.find((row) => row.path === selectedPath) ?? detail.data?.conversations[0]
   const open = detail.data && conversation ? { slug: detail.data.slug, conversation } : null
   const pick = ({ conversation }: Picked) => {
+    recordActivity("link_open", conversation.path, {
+      surface: "logbook",
+      channel: conversation.channel,
+      slug: entrySlug,
+    })
     const next = new URLSearchParams(params)
     next.set("conversation", conversation.path)
     setParams(next, { replace: true, state: allState })
   }
   const openEntry = shown.find((entry) => entry.slug === open?.slug) ?? null
+
+  const openSlug = open?.slug ?? null
+  const openConvPath = open?.conversation.path ?? null
+  const openConvChannel = open?.conversation.channel ?? null
+  const logbookFocus = useMemo<FeedbackFocus | null>(() => {
+    if (!openSlug || !openConvPath || !openEntry) return null
+    return {
+      kind: "logbook",
+      label: openEntry.name,
+      detail: openConvChannel ?? undefined,
+      logbook: {
+        slug: openSlug,
+        name: openEntry.name,
+        conversation_path: openConvPath,
+        channel: openConvChannel,
+      },
+    }
+  }, [openSlug, openConvPath, openConvChannel, openEntry])
+  useFeedbackScope("logbook", logbookFocus)
 
   // The list's filter: conversation names, and the channels picked (none: every channel).
   const [text, setText] = useState("")

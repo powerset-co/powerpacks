@@ -20,7 +20,7 @@ const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-black/60",
+      "fixed inset-0 z-[80] bg-black/60",
       "data-[state=open]:animate-[fade-in_var(--t-med)_var(--ease-out)]",
       "data-[state=closed]:animate-[fade-out_var(--t-exit)_var(--ease-in)_forwards]",
       className,
@@ -39,7 +39,7 @@ const DialogContent = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <DialogPrimitive.Portal>
     <DialogOverlay />
-    <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="pointer-events-none fixed inset-0 z-[80] flex items-center justify-center p-4">
       <DialogPrimitive.Content
         ref={ref}
         className={cn(

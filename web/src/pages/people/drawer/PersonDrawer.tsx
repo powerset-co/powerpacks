@@ -1,8 +1,10 @@
-import { useMemo } from "react"
+import { useEffect, useMemo, useRef } from "react"
 
 import { Drawer } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { useDrawerSwap } from "@/hooks/useDrawerSwap"
+import { recordActivity } from "@/lib/activity"
+import { useFeedbackScope, type FeedbackFocus } from "@/lib/feedbackContext"
 import type { Person } from "@/types/people"
 
 import type { DetailState } from "../hooks/usePersonDetail"
@@ -12,7 +14,6 @@ import { DetailFailed, DetailLoading } from "./DetailStatus"
 import { RefreshSignals } from "../head/RefreshSignals"
 import { LogbookButton } from "./DrawerActions"
 import { DrawerHeader } from "./DrawerHeader"
-import { PersonFeedback } from "./PersonFeedback"
 import type { SectionState } from "./sections"
 
 interface PersonDrawerProps {
@@ -38,6 +39,52 @@ export function PersonDrawer(props: PersonDrawerProps) {
   const { row, detail } = swap.content
 
   const ready = !row?.deleted && detail.status === "ready" ? detail.detail : null
+  const activeRow = open ? props.row : null
+  const focus = useMemo<FeedbackFocus | null>(() => {
+    if (!activeRow) return null
+    return {
+      kind: "person",
+      label: activeRow.name,
+      detail: [activeRow.title, activeRow.company].filter(Boolean).join(" · ") || undefined,
+      person: {
+        parent_id: activeRow.parent_id,
+        name: activeRow.name,
+        public_identifier: activeRow.public_identifier,
+        linkedin_url: ready?.linkedin_url.length ? ready.linkedin_url : null,
+        title: activeRow.title,
+        company: activeRow.company,
+        worth: activeRow.worth,
+        worth_source: activeRow.worth_source,
+        reason: activeRow.reason,
+        labels: activeRow.labels,
+        confidence: activeRow.confidence,
+        channels: activeRow.channels,
+        interactions: activeRow.interactions,
+        logbook: activeRow.logbook?.length ? activeRow.logbook : null,
+      },
+    }
+  }, [activeRow, ready?.linkedin_url])
+  useFeedbackScope("drawer", focus)
+
+  const loggedId = useRef<string | null>(null)
+  useEffect(() => {
+    const id = activeRow?.parent_id ?? null
+    if (id === loggedId.current) return
+    loggedId.current = id
+    if (!activeRow) return
+    recordActivity("drawer_open", activeRow.name, {
+      drawer: "person",
+      person_id: activeRow.parent_id,
+      worth: activeRow.worth,
+    })
+  }, [activeRow])
+
+  const closeWithLog = () => {
+    if (activeRow) {
+      recordActivity("drawer_close", activeRow.name, { drawer: "person", person_id: activeRow.parent_id })
+    }
+    onClose()
+  }
   return (
     <Drawer
       open={open}
@@ -48,13 +95,7 @@ export function PersonDrawer(props: PersonDrawerProps) {
     >
       {row ? (
         <>
-          <DrawerHeader
-            row={row}
-            detail={ready}
-            action={row.deleted ? null : <PersonFeedback row={row} />}
-            onClose={onClose}
-            onRefresh={onRetry}
-          />
+          <DrawerHeader row={row} detail={ready} onClose={closeWithLog} onRefresh={onRetry} />
           {row.deleted ? (
             <div className="dsec">
               <p className="dim">

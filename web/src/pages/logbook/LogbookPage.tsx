@@ -13,6 +13,7 @@ import {
 } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { useInert } from "@/hooks/useInert"
+import { recordActivity } from "@/lib/activity"
 import type { LogbookEntry } from "@/lib/api/logbook"
 import { toChannels } from "@/lib/channels"
 import { countOf } from "@/lib/copy"
@@ -61,6 +62,7 @@ export function LogbookPage() {
   const dismiss = useCallback(() => setToast(null), [])
   const open = useCallback(
     (slugs: readonly string[]) => {
+      recordActivity("link_open", slugs.join(","), { surface: "logbook" })
       const state: ReaderState = { fromList: true }
       void navigate(readerHref(slugs, LOGBOOK_READ_PATH), { state })
     },

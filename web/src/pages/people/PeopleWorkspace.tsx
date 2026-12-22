@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom"
 import { EmptyState, PageHeader, Toast } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { useSelection } from "@/hooks/useSelection"
+import { recordActivity } from "@/lib/activity"
 import { fetchPeopleIds, fetchPeoplePage } from "@/lib/api/people"
 import { HIDES, type FacetSet, type HideKey } from "@/lib/people/facets"
 import { LOGBOOK } from "@/lib/people/copy"
@@ -163,6 +164,7 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
       if (tab === view.tab) return
       pickTab(tab)
       startOver()
+      recordActivity("tab_switch", tab, { surface: "people", tab })
     },
     [view.tab, pickTab, startOver],
   )
@@ -170,6 +172,8 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
     (set: FacetSet) => {
       pickFilters(set)
       startOver()
+      const kind = set.relationship_kind?.[0] ?? ""
+      recordActivity("search", kind || "all", { surface: "people_relationship", relationship: kind || "all" })
     },
     [pickFilters, startOver],
   )
@@ -177,13 +181,16 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
     (text: string) => {
       pickText(text)
       startOver()
+      if (text.trim()) recordActivity("search", text.trim(), { surface: "people" })
     },
     [pickText, startOver],
   )
   const toggleHide = useCallback(
     (key: HideKey) => {
-      pickHide(key, !hidden.has(key))
+      const next = !hidden.has(key)
+      pickHide(key, next)
       startOver()
+      recordActivity("tab_switch", key, { surface: "people_hide", hidden: next })
     },
     [pickHide, hidden, startOver],
   )
@@ -320,7 +327,13 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
             saving={decisions.saving}
             building={logbook.building}
             onLogbook={() => {
-              if (openId) void logbook.build([openId])
+              if (openId) {
+                recordActivity("action", shownRow?.name ?? openId, {
+                  action: "build_logbook",
+                  person_id: openId,
+                })
+                void logbook.build([openId])
+              }
             }}
             onView={onView}
             onClose={drawer.close}
@@ -337,15 +350,34 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
             }
             building={logbook.building}
             logbook={hasDeletedTarget ? null : barLogbook}
-            onLogbook={() => (barLogbook === "view" ? onView(saved) : void logbook.build(messaged))}
-            onKeep={() => void keep(targets)}
-            onSkip={() => void skip(targets)}
+            onLogbook={() => {
+              recordActivity("action", barLogbook === "view" ? "view_logbook" : "build_logbook", {
+                action: barLogbook === "view" ? "view_logbook" : "build_logbook",
+                count: messaged.length,
+              })
+              if (barLogbook === "view") onView(saved)
+              else void logbook.build(messaged)
+            }}
+            onKeep={() => {
+              recordActivity("action", barLabel ?? "keep", { action: "keep", count: targets.length })
+              void keep(targets)
+            }}
+            onSkip={() => {
+              recordActivity("action", barLabel ?? "skip", { action: "skip", count: targets.length })
+              void skip(targets)
+            }}
             scrubbingLabel={decisions.scrubbingLabel}
             restoreOnly={allDeletedTargets}
-            onRestore={() => void restore(targets)}
+            onRestore={() => {
+              recordActivity("action", barLabel ?? "restore", { action: "restore", count: targets.length })
+              void restore(targets)
+            }}
             question={decisions.question}
             onDelete={() => decisions.askDelete(targets)}
-            onConfirmDelete={decisions.confirmDelete}
+            onConfirmDelete={() => {
+              recordActivity("action", barLabel ?? "delete", { action: "delete", count: targets.length })
+              decisions.confirmDelete()
+            }}
             onCancelDelete={decisions.cancelDelete}
             onClear={selection.selected.size ? clearSelection : closeDrawer}
           />

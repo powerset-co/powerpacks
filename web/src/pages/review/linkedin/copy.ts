@@ -1,6 +1,5 @@
-// The LinkedIn stage's own words: the card and its options, the person menu, the guidance box,
-// the feedback popover and the finished panel. Words other stages share live in
-// lib/review/copy.ts.
+// The LinkedIn stage's own words: the card and its options, the guidance box, and the finished
+// panel. Words other stages share live in lib/review/copy.ts.
 
 /** "Is this the right profile? Or Skip?": the Skip in the middle is the link. */
 export const QUESTION = { usual: "Is this the right profile?", or: " Or ", after: "?" } as const
@@ -29,23 +28,6 @@ export const GUIDANCE = {
   placeholder: "Paste a LinkedIn URL to apply it directly, or describe the right person to re-research",
   submit: "Retarget",
 } as const
-
-export const MENU = { toggle: "More actions", mark: "⋯", feedback: "Leave feedback" } as const
-
-export const FEEDBACK = {
-  placeholder: 'e.g. "Wrong person — this is actually Jane Smith"',
-  hint: "↵ ⌘+Enter",
-  skip: "Skip",
-  send: "Send feedback",
-  thanks: "Got it, thanks! 🙏",
-  signIn: "Sign in to Powerset",
-  waiting: "Waiting for sign-in…",
-  signInOpened: "Sign-in opened in your browser — finish there, then Send again.",
-} as const
-
-export function feedbackContext(name: string): string {
-  return `Feedback on ${name} — wrong or missing info?`
-}
 
 export const FINISHED = {
   title: "Review Complete",

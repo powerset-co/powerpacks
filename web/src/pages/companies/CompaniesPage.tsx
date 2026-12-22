@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { CompanyLogo, EmptyState, Page, SearchField } from "@/components/shared"
 import { ScopePicker } from "@/components/shared/ScopePicker"
 import { defaultScope, useSearchScope } from "@/lib/agent/useSearchScope"
+import { recordActivity } from "@/lib/activity"
 import { searchCompanies } from "@/lib/api/companies"
 import { errorText } from "@/lib/api/http"
 import { must } from "@/lib/must"
@@ -65,11 +66,14 @@ export function CompaniesPage() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      setName(text.trim())
+      const next = text.trim()
+      setName(next)
       setPage(0)
+      if (next)
+        recordActivity("search", next, { surface: "companies", scope: scope ? scopeOf(scope) : undefined })
     }, TYPING_MS)
     return () => clearTimeout(timer)
-  }, [text])
+  }, [text, scope])
 
   const list = useQuery({
     queryKey: ["companies", scope && scopeOf(scope), name, sort, page],
@@ -110,6 +114,10 @@ export function CompaniesPage() {
           onChange={(next) => {
             setPicked(next)
             setPage(0)
+            recordActivity("tab_switch", "set_id" in next ? next.set_id : "local", {
+              surface: "companies",
+              scope: scopeOf(next),
+            })
           }}
           className="h-8 w-auto max-w-[280px] gap-2 rounded-sm border-line-strong bg-background pl-2.5 pr-2 text-[13px] text-foreground"
         />
@@ -131,7 +139,15 @@ export function CompaniesPage() {
           sort={sort}
           onSort={sortBy}
           onPage={setPage}
-          onOpen={(company) => setOpened({ company, scope: scopeOf(must(scope)) })}
+          onOpen={(company) => {
+            const currentScope = scopeOf(must(scope))
+            recordActivity("link_open", company.name, {
+              surface: "companies",
+              company_id: company.id,
+              scope: currentScope,
+            })
+            setOpened({ company, scope: currentScope })
+          }}
         />
       ) : null}
     </Page>

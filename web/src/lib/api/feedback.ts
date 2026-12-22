@@ -1,15 +1,16 @@
-// POST /searches/feedback on the Python review server (results_web/server.py _save_feedback),
-// POST /api/feedback for the People drawer's flag and the side nav's Send feedback
-// (shared/web/feedback.py), and POST
-// /searches/auth/login, which runs `$powerset login` on this machine when Powerset answers that
-// it needs a sign-in. In the desktop app the app opens the login's page in the default browser
-// instead: /auth/login/start hands over its URL, /auth/login/finish its outcome.
+// POST /searches/feedback on the Python review server (results_web/server.py _save_feedback) for
+// ranked 1-5 candidate scoring, POST /api/feedback for the unified persistent Feedback button
+// (packs/shared/web/feedback.py), and POST /searches/auth/login, which runs `$powerset login` on
+// this machine when Powerset answers that it needs a sign-in. In the desktop app the app opens
+// the login's page in the default browser instead: /auth/login/start hands over its URL,
+// /auth/login/finish its outcome.
 
+import { drainPendingActivity } from "@/lib/activity"
 import { body, failure } from "@/lib/api/http"
 import { focusApp, openExternal } from "@/lib/api/install"
 import { isDesktop } from "@/lib/desktop"
+import type { FeedbackContextPayload } from "@/lib/feedbackContext"
 import { formValues } from "@/lib/searches/feedback"
-import type { Person } from "@/types/people"
 import type { FeedbackRecord, FeedbackReply } from "@/types/searches"
 
 const LOGIN = "/searches/auth/login"
@@ -25,36 +26,24 @@ export async function postFeedback(record: FeedbackRecord): Promise<FeedbackRepl
   return body<FeedbackReply>(response)
 }
 
-/** A note about one person for the Powerset team, with who they are and the worth call the
- *  drawer showed; throws why it did not go out. */
-export async function sendPersonFeedback(comment: string, row: Person): Promise<void> {
-  const person = {
-    parent_id: row.parent_id,
-    name: row.name,
-    public_identifier: row.public_identifier,
-    title: row.title,
-    company: row.company,
-    worth: row.worth,
-    worth_source: row.worth_source,
-    reason: row.reason,
-    labels: row.labels,
-    confidence: row.confidence,
+/** Sends one feedback note with the active focus context, client environment, and any buffered
+ *  semantic activity events not yet flushed to `/api/activity`; throws why it did not go out. */
+export async function sendFeedback(comment: string, context: FeedbackContextPayload): Promise<void> {
+  const activity = drainPendingActivity()
+  const client = {
+    surface: isDesktop() ? "desktop" : "browser",
+    ...(typeof window !== "undefined" ? { viewport: `${window.innerWidth}x${window.innerHeight}` } : {}),
   }
   const response = await fetch("/api/feedback", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ comment, person }),
-  })
-  if (!response.ok) throw await failure(response, "Couldn't send feedback. Try again.")
-}
-
-/** A note about the app for the Powerset team, with the page it was sent from; throws why it did
- *  not go out. */
-export async function sendAppFeedback(comment: string, page: string): Promise<void> {
-  const response = await fetch("/api/feedback", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ comment, page }),
+    body: JSON.stringify({
+      comment,
+      page: context.url,
+      context,
+      client,
+      ...(activity.length > 0 ? { activity } : {}),
+    }),
   })
   if (!response.ok) throw await failure(response, "Couldn't send feedback. Try again.")
 }

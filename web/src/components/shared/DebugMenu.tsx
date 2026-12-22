@@ -71,7 +71,7 @@ function DesktopDebugMenu() {
   }
 
   return (
-    <div className="fixed bottom-4 right-4 z-[60] flex flex-col items-end gap-2">
+    <div className="fixed bottom-14 right-4 z-[75] flex flex-col items-end gap-2">
       {open && (
         <div
           ref={panel}

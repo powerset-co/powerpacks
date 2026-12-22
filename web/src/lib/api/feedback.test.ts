@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { recordActivity, resetActivityForTest } from "@/lib/activity"
 import { buildSearchFeedback } from "@/lib/searches/feedback"
-import { must } from "@/lib/must"
-import { PAYLOAD } from "@/testing/people-fixture"
 
-import { postFeedback, sendPersonFeedback } from "./feedback"
-import { decodePeople } from "./people"
+import { postFeedback, sendFeedback } from "./feedback"
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  resetActivityForTest()
+})
 
 describe("postFeedback", () => {
   it("posts the record as form fields and returns the reply", async () => {
@@ -36,32 +37,41 @@ describe("postFeedback", () => {
   })
 })
 
-describe("sendPersonFeedback", () => {
-  it("posts the note with who the person is and the calls shown, not the whole row", async () => {
+describe("sendFeedback", () => {
+  it("posts the note with active context and any buffered activity events", async () => {
     const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
       Promise.resolve(new Response(JSON.stringify({ status: "submitted" }))),
     )
     vi.stubGlobal("fetch", fetchMock)
-    const jordan = must(decodePeople(PAYLOAD)[0])
-    await sendPersonFeedback("Should be shared.", jordan)
+    recordActivity("drawer_open", "Jordan Bravo", { drawer: "person", person_id: "p1" }, "/people")
+    const context = {
+      kind: "person" as const,
+      page: "/people",
+      url: "/people?person=p1",
+      label: "Jordan Bravo",
+      person: {
+        parent_id: "p1",
+        name: "Jordan Bravo",
+        public_identifier: "jordan-bravo",
+        title: "Engineer",
+        company: "Acme",
+        worth: "yes",
+        worth_source: "model",
+        reason: "would_vouch",
+        labels: ["coworker"],
+        confidence: 0.55,
+      },
+    }
+    await sendFeedback("Should be shared.", context)
     const [url, init] = fetchMock.mock.calls[0] ?? []
     expect(url).toBe("/api/feedback")
     const sent: unknown = JSON.parse(typeof init?.body === "string" ? init.body : "null")
-    const { parent_id, name, public_identifier, title, company } = jordan
-    const { worth, worth_source, reason, labels, confidence } = jordan
-    const person = {
-      parent_id,
-      name,
-      public_identifier,
-      title,
-      company,
-      worth,
-      worth_source,
-      reason,
-      labels,
-      confidence,
-    }
-    expect(sent).toEqual({ comment: "Should be shared.", person })
+    expect(sent).toMatchObject({
+      comment: "Should be shared.",
+      page: "/people?person=p1",
+      context,
+      activity: [{ kind: "drawer_open", target: "Jordan Bravo" }],
+    })
   })
 })
 

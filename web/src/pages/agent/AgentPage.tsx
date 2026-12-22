@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 
 import { EmptyState, PowersetMark, ResizeHandle, Spinner } from "@/components/shared"
 import { useStoredSize } from "@/hooks/useStoredSize"
+import { recordActivity } from "@/lib/activity"
 import { useFullAccessTip } from "@/lib/agent/fullAccessTip"
 import { answer, send, setFullAccess, stop, useAgent } from "@/lib/agent/store"
 import { chatRun } from "@/lib/agent/searchRun"
@@ -10,6 +11,7 @@ import { useCodexAccount } from "@/lib/agent/useCodexAccount"
 import { useSearchScope } from "@/lib/agent/useSearchScope"
 import { useThreads } from "@/lib/agent/useThreads"
 import { isDesktop } from "@/lib/desktop"
+import { useFeedbackScope, type FeedbackFocus } from "@/lib/feedbackContext"
 import { readStored, writeStored } from "@/lib/storage"
 import { useCatalog } from "@/pages/searches/hooks/useCatalog"
 import { searchRunKey } from "@/pages/searches/hooks/useSearchRun"
@@ -140,7 +142,14 @@ function Conversation({
       <Composer
         running={agent.running}
         fullAccess={agent.fullAccess}
-        onSend={(text) => void send(text)}
+        onSend={(text) => {
+          recordActivity("search", text.slice(0, 160), {
+            surface: "chat",
+            thread_id: agent.threadId ?? undefined,
+            scope: agent.scope ? ("set_id" in agent.scope ? agent.scope.set_id : "local") : undefined,
+          })
+          void send(text)
+        }}
         onStop={() => void stop()}
         onFullAccess={fullAccess}
         draft={draft}
@@ -177,16 +186,29 @@ function SignedInAgent() {
   return <Workspace />
 }
 
+function lastEntryText(
+  entries: ReturnType<typeof useAgent>["entries"],
+  kind: "user" | "error",
+): string | null {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]
+    if (entry?.kind === kind) return entry.text.trim().slice(0, 300)
+  }
+  return null
+}
+
 /** The open chat, and the search it ran beside it (a quick search is one pond); the side nav lists
  *  the chats. */
 function Workspace() {
   const agent = useAgent()
+  const threads = useThreads()
   const catalog = useCatalog(agent.running)
   const client = useQueryClient()
   const listed = useMemo(() => new Set(catalog.data?.map(({ run_id }) => run_id)), [catalog.data])
   const runId = chatRun(agent.entries, listed) ?? agent.searchRun
   const card = catalog.data?.find((item) => item.run_id === runId)
   const runTitle = card?.title ?? null
+  const threadTitle = runTitle ?? threads.data?.find(({ id }) => id === agent.threadId)?.title ?? "New chat"
   const runRunning = card?.status === "running"
   // The run last seen running; only that same run leaving "running" is re-read.
   const lastRunning = useRef(runRunning ? runId : null)
@@ -218,8 +240,49 @@ function Workspace() {
   } | null>(null)
   const openArtifact =
     artifactState?.threadId === agent.threadId && artifactState.runId === runId ? artifactState.path : null
-  const setOpenArtifact = (path: string | null) =>
+  const setOpenArtifact = (path: string | null) => {
+    if (path)
+      recordActivity("link_open", path, { surface: "chat_artifact", thread_id: agent.threadId ?? undefined })
     setArtifactState(path ? { threadId: agent.threadId, runId, path } : null)
+  }
+
+  const chatScope = agent.scope ? ("set_id" in agent.scope ? agent.scope.set_id : "local") : null
+  const lastUserPrompt = lastEntryText(agent.entries, "user")
+  const lastChatError = lastEntryText(agent.entries, "error")
+  const chatFocus = useMemo<FeedbackFocus>(
+    () => ({
+      kind: "chat",
+      label: threadTitle,
+      detail: openArtifact ? `Artifact: ${openArtifact}` : undefined,
+      chat: {
+        thread_id: agent.threadId,
+        title: threadTitle,
+        run_id: runId,
+        artifact_path: openArtifact,
+        scope: chatScope,
+        model: agent.model,
+        effort: agent.effort,
+        full_access: agent.fullAccess,
+        running: agent.running,
+        last_user_prompt: lastUserPrompt,
+        last_error: lastChatError,
+      },
+    }),
+    [
+      threadTitle,
+      openArtifact,
+      agent.threadId,
+      runId,
+      chatScope,
+      agent.model,
+      agent.effort,
+      agent.fullAccess,
+      agent.running,
+      lastUserPrompt,
+      lastChatError,
+    ],
+  )
+  useFeedbackScope("chat", chatFocus)
 
   const hasSearch = runId !== null && listed.has(runId)
   const showing = openArtifact !== null || hasSearch

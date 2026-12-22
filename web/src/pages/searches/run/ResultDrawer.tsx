@@ -1,10 +1,13 @@
+import { useEffect, useMemo, useRef } from "react"
+
 import { ProxiedLinkedinAvatar, Drawer, DrawerClose } from "@/components/shared"
 import { useDrawerSwap } from "@/hooks/useDrawerSwap"
+import { recordActivity } from "@/lib/activity"
+import { useFeedbackScope, type FeedbackFocus } from "@/lib/feedbackContext"
 import { teamLikeness } from "@/lib/searches/copy"
-import { currentRole, roleLine, shownHeadline, withProfile } from "@/lib/searches/person"
+import { currentRole, shownHeadline, withProfile } from "@/lib/searches/person"
 import type { ResultRow } from "@/lib/searches/ranking"
 
-import { SearchFeedbackDialog } from "../dialogs/SearchFeedbackDialog"
 import { Career } from "./Career"
 import { Evidence } from "./Evidence"
 import { JudgeBadges } from "./JudgeBadges"
@@ -34,6 +37,47 @@ interface ResultDrawerProps {
 export function ResultDrawer({ result, open, ranked, labels, context, onClose }: ResultDrawerProps) {
   const swap = useDrawerSwap(result?.key ?? null, result, open)
   const shown = swap.content
+  const active = open ? result : null
+  const focus = useMemo<FeedbackFocus | null>(() => {
+    if (!active) return null
+    const role = currentRole(active.row)
+    return {
+      kind: "search_candidate",
+      label: active.row.name,
+      detail: [role.title, role.company].filter(Boolean).join(" · ") || context.runTitle || undefined,
+      run_id: context.runId,
+      run_title: context.runTitle,
+      person_id: active.row.person_id,
+      candidate_name: active.row.name,
+      linkedin_url: active.row.linkedin_url || undefined,
+    }
+  }, [active, context.runId, context.runTitle])
+  useFeedbackScope("drawer", focus)
+
+  const loggedKey = useRef<string | null>(null)
+  useEffect(() => {
+    const key = active ? `${context.runId}:${active.row.person_id}` : null
+    if (key === loggedKey.current) return
+    loggedKey.current = key
+    if (!active) return
+    recordActivity("drawer_open", active.row.name, {
+      drawer: "search_candidate",
+      run_id: context.runId,
+      person_id: active.row.person_id,
+    })
+  }, [active, context.runId])
+
+  const closeWithLog = () => {
+    if (active) {
+      recordActivity("drawer_close", active.row.name, {
+        drawer: "search_candidate",
+        run_id: context.runId,
+        person_id: active.row.person_id,
+      })
+    }
+    onClose()
+  }
+
   return (
     <Drawer
       open={open}
@@ -43,7 +87,7 @@ export function ResultDrawer({ result, open, ranked, labels, context, onClose }:
       onTransitionEnd={swap.onTransitionEnd}
     >
       {shown ? (
-        <DrawerBody result={shown} ranked={ranked} labels={labels} context={context} onClose={onClose} />
+        <DrawerBody result={shown} ranked={ranked} labels={labels} context={context} onClose={closeWithLog} />
       ) : null}
     </Drawer>
   )
@@ -62,7 +106,6 @@ function DrawerBody({ result, ranked, labels, context, onClose }: DrawerBodyProp
   const profile = usePersonProfile(context.runId, result.row.person_id)
   const row = profile.data ? withProfile(result.row, profile.data.profile) : result.row
   const current = currentRole(row)
-  const role = roleLine(current)
   const headline = shownHeadline(row, current)
   const similarity = candidate?.team_similarity
   const mutuals = useMutuals(row.linkedin_url)
@@ -83,15 +126,6 @@ function DrawerBody({ result, ranked, labels, context, onClose }: DrawerBodyProp
           {row.linkedin_url ? <MutualsLine mutuals={mutuals} /> : null}
         </div>
         <span className="review-tools">
-          {candidate ? (
-            <SearchFeedbackDialog
-              runId={context.runId}
-              title={role}
-              candidate={candidate}
-              submit={context.submit}
-              onToast={context.onToast}
-            />
-          ) : null}
           <DrawerClose onClose={onClose} />
         </span>
       </div>

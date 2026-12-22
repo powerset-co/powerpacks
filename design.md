@@ -91,10 +91,12 @@ select hides an option with nothing behind it (no "Maybe · 0"). An empty state
 says what to do next in one sentence.
 
 A drawer header is the picture, then the name and its lines at full width. Close
-and the feedback flag float over the top right corner and take no column; only
-the name line stops short of them. Actions on the person (Refresh signals,
-Logbook) are labeled pill buttons on one row under the header, not icon rings
-beside Close.
+floats over the top right corner and takes no column; only the name line stops
+short of it. Actions on the person (Refresh signals, Logbook) are labeled pill
+buttons on one row under the header, not icon rings beside Close. Product
+feedback lives in one persistent square button at the bottom-right corner
+(`web/src/components/shared/FeedbackButton.tsx`), above open drawers, carrying
+the active page/drawer context and recent semantic activity trail.
 
 ## Tables and interactions
 
@@ -160,8 +162,8 @@ signals at its right end (Share network only behind the `share` feature switch).
 chips. The decision words are Keep and Skip (the field underneath is still `worth`). Logbook
 belongs inside People, not another top-level tab: a labeled pill under the drawer header (View
 once saved, Build otherwise) and the selection bar's button; the reader lists every saved
-logbook, and Refresh logbook lives there. A flag beside Close sends the Powerset team a note
-about that person, as a search's drawer does for a candidate. The drawer's sections read
+logbook, and Refresh logbook lives there. Feedback about a person or page goes through the
+persistent bottom-right Feedback button, which picks up the open drawer's context automatically. The drawer's sections read
 Decision (folded), Facts and Timeline (open), Relationship, Topics, Dossier, Label confidence.
 The account menu at the side nav's foot ends with the app's version.
 

@@ -1,6 +1,7 @@
 import { useEffect } from "react"
 
 import { usePresence } from "@/hooks/usePresence"
+import { recordActivity } from "@/lib/activity"
 import { cn } from "@/lib/utils"
 
 import { Kbd } from "./Kbd"
@@ -34,6 +35,7 @@ export function Toast({ toast, onDismiss, className }: ToastProps) {
 
   useEffect(() => {
     if (!toast) return
+    if (toast.error) recordActivity("error", toast.message, { source: "toast" })
     const timer = window.setTimeout(onDismiss, toast.error ? HIDE_ERROR_AFTER_MS : HIDE_AFTER_MS)
     return () => window.clearTimeout(timer)
   }, [toast, onDismiss])
@@ -42,7 +44,7 @@ export function Toast({ toast, onDismiss, className }: ToastProps) {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-5 right-5 z-[100] max-w-[min(380px,calc(100vw-40px))]"
+      className="fixed bottom-14 right-4 z-[100] max-w-[min(380px,calc(100vw-40px))]"
     >
       {mounted && shown ? (
         <div

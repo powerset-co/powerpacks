@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
+import { flushActivity, recordActivity } from "@/lib/activity"
 import { invoke, isDesktop } from "@/lib/desktop"
 
 interface Props {
@@ -23,6 +24,8 @@ export class ErrorBoundary extends Component<Props, { failed: boolean }> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
+    recordActivity("error", `${error.name}: ${error.message}`, { source: "error_boundary" })
+    void flushActivity({ beacon: true })
     if (!isDesktop()) return
     const detail = [window.location.pathname, error.stack ?? "", info.componentStack ?? ""].join("\n")
     invoke("report_crash", { summary: `${error.name}: ${error.message}`, detail }).catch(() => undefined)

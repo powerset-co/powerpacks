@@ -25,7 +25,7 @@ import traceback
 from pathlib import Path
 
 from packs.powerset.primitives.send_feedback.send_feedback import Artifact, FeedbackRequest, SendFeedback, default_set_id
-from packs.shared.web import account
+from packs.shared.web import account, activity
 
 # The checkout's version, which the report names; a root without one (a test folder) sends nothing.
 RELEASE_MANIFEST = Path(".release-please-manifest.json")
@@ -52,6 +52,9 @@ def _log_tails(root: Path) -> list[Artifact]:
         if path.is_file():
             lines = path.read_text(encoding="utf-8", errors="replace").splitlines()[-TAIL_LINES:]
             artifacts.append(_artifact(name, scrub("\n".join(lines))))
+    trail, _ = activity.pack_artifact(root, scrub_pii=True)
+    if trail is not None:
+        artifacts.append(trail)
     return artifacts
 
 

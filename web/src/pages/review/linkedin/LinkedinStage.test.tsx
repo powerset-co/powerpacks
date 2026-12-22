@@ -553,83 +553,10 @@ describe("LinkedinStage: review history", () => {
   })
 })
 
-describe("LinkedinStage: the person menu and feedback (L13)", () => {
-  const items = () => must(document.querySelector<HTMLElement>(".person-menu-items"))
-  const popovers = () => document.querySelectorAll(".feedback-popover")
-  /** Lets the popover start listening for outside clicks (it waits out its opening click). */
-  const settle = () => act(() => new Promise<void>((resolve) => window.setTimeout(resolve, 0)))
-
-  it("opens and shuts the menu from its toggle", async () => {
+describe("LinkedinStage: feedback moves to the persistent button", () => {
+  it("renders the card without an inline person menu or feedback popover", async () => {
     await open()
-    expect(article().firstElementChild?.className).toBe("card-menu person-menu")
-    expect(button("More actions").textContent).toBe("⋯")
-    expect(items().hidden).toBe(true)
-    fireEvent.click(button("More actions"))
-    expect(items().hidden).toBe(false)
-    expect(labels(".person-menu-items")).toEqual(["Leave feedback"])
-    fireEvent.click(button("More actions"))
-    expect(items().hidden).toBe(true)
-  })
-
-  it("shuts an open menu on a click anywhere else", async () => {
-    await open()
-    fireEvent.click(button("More actions"))
-    fireEvent.click(screen.getByRole("heading", { level: 2 }))
-    expect(items().hidden).toBe(true)
-    expect(popovers()).toHaveLength(0)
-  })
-
-  it("opens the feedback popover in the card, on the person, and shuts the menu", async () => {
-    await open()
-    fireEvent.click(button("More actions"))
-    fireEvent.click(button("Leave feedback"))
-    expect(items().hidden).toBe(true)
-    expect(popovers()).toHaveLength(1)
-    expect(article().lastElementChild?.className).toBe("feedback-popover")
-    expect(document.querySelector(".feedback-context")?.textContent).toBe(
-      "Feedback on Jordan Bravo — wrong or missing info?",
-    )
-    await settle()
-    expect(popovers()).toHaveLength(1)
-  })
-
-  it("files the feedback on the card's first candidate", async () => {
-    server.answer("POST /feedback", { ok: true })
-    await open(severalCard([reviewCandidate(), syntheticCandidate()]))
-    fireEvent.click(button("More actions"))
-    fireEvent.click(button("Leave feedback"))
-    fireEvent.change(must(document.querySelector(".feedback-popover textarea")), {
-      target: { value: "Neither is right" },
-    })
-    fireEvent.click(button("Send feedback"))
-    expect(await screen.findByText("Got it, thanks! 🙏")).toBeTruthy()
-    expect(server.posts("/feedback")).toEqual([
-      { pub: "jordan-bravo-1", parent_slug: "jordan-bravo", comment: "Neither is right", action: "general" },
-    ])
-  })
-
-  it("keeps one popover at a time: the toggle is outside it", async () => {
-    await open()
-    fireEvent.click(button("More actions"))
-    fireEvent.click(button("Leave feedback"))
-    await settle()
-    fireEvent.click(button("More actions"))
-    expect(popovers()).toHaveLength(0)
-    expect(items().hidden).toBe(false)
-    fireEvent.click(button("Leave feedback"))
-    expect(popovers()).toHaveLength(1)
-  })
-
-  it("shuts the popover on a decision and starts the next card without one", async () => {
-    server.answer(`POST ${DECIDE}`, decideResult({ next: caseyCard() }))
-    await open()
-    fireEvent.click(button("More actions"))
-    fireEvent.click(button("Leave feedback"))
-    await settle()
-    fireEvent.click(button("Use this profile"))
-    expect(popovers()).toHaveLength(0)
-    await waitFor(() => expect(name()).toBe("Casey Delta"))
-    expect(popovers()).toHaveLength(0)
-    expect(items().hidden).toBe(true)
+    expect(document.querySelector(".person-menu")).toBeNull()
+    expect(document.querySelector(".feedback-popover")).toBeNull()
   })
 })
