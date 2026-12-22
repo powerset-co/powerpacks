@@ -481,18 +481,24 @@ describe("PeoplePage", () => {
     expect(drawer.getAttribute("data-open")).toBe("false")
     expect(deleteSent).toEqual([{ ids: ["p4"] }])
 
-    // Enable Show deleted people in Filters popover: deleted row appears with Deleted badge & Restore action.
+    // Enable Show deleted people in Filters popover: shows ONLY deleted rows with Deleted badge & Restore action.
     fireEvent.click(screen.getByRole("button", { name: "Filters" }))
     fireEvent.click(await screen.findByRole("checkbox", { name: "Show deleted people" }))
-    await waitFor(() => expect(container.querySelectorAll(".row")).toHaveLength(4))
+    await waitFor(() => expect(container.querySelectorAll(".row")).toHaveLength(1))
     expect(new URLSearchParams(must(at()).split("?")[1]).getAll("show")).toContain("deleted")
+    expect(screen.getByText("1 deleted")).toBeTruthy()
+    expect(screen.getByRole("combobox", { name: "Decision" }).hasAttribute("disabled")).toBe(true)
+    expect(screen.getByRole("combobox", { name: "Relationship" }).hasAttribute("disabled")).toBe(true)
     const deletedRow = must(container.querySelector<HTMLElement>('.row[data-id="p4"]'))
     expect(deletedRow.getAttribute("data-deleted")).toBe("true")
     expect(within(deletedRow).getByText("Deleted")).toBeTruthy()
 
-    // Select deleted row -> BulkBar shows Restore instead of Keep/Skip/Delete.
+    // Select deleted row -> BulkBar shows Restore instead of Keep/Skip/Delete, and 1/2/3 tab shortcuts are ignored.
     fireEvent.click(must(deletedRow.querySelector<HTMLElement>("input[type=checkbox]")))
     const restoreBar = must(container.querySelector<HTMLElement>("[data-action-bar]"))
+    fireEvent.keyDown(document.body, { key: "2" })
+    expect(new URLSearchParams(must(at()).split("?")[1]).get("tab")).toBe("all")
+    expect(within(restoreBar).getByText("1 selected")).toBeTruthy()
     expect(within(restoreBar).getByRole("button", { name: "Restore" })).toBeTruthy()
     expect(within(restoreBar).queryByRole("button", { name: "Keep Y" })).toBeNull()
     fireEvent.click(within(restoreBar).getByRole("button", { name: "Restore" }))
@@ -500,6 +506,59 @@ describe("PeoplePage", () => {
       expect(screen.getByText("Restored 1 person locally and in Powerset cloud.")).toBeTruthy(),
     )
     expect(unsuppressSent).toEqual([{ ids: ["p4"] }])
+    // After restoring the only deleted person, Show deleted people shows the dedicated empty state & exit button.
+    expect(await screen.findByText(/No deleted people\./)).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Back to active people" }))
+    await waitFor(() => expect(container.querySelectorAll(".row")).toHaveLength(4))
+    expect(screen.getByRole("combobox", { name: "Decision" }).hasAttribute("disabled")).toBe(false)
+  })
+
+  it("enables Restore on Select All in Show deleted people even when rows beyond the first slice are unloaded", async () => {
+    const manyDeletedIds = Array.from({ length: 201 }, (_, i) => `p-del-${i}`)
+    const sampleRow = [...must(PAYLOAD.rows[0])]
+    const at = (name: string) => PAYLOAD.columns.indexOf(name)
+    sampleRow[at("parent_id")] = "p-del-0"
+    sampleRow[at("name")] = "Deleted Contact 0"
+    sampleRow[at("worth")] = ""
+    sampleRow[at("reason")] = "deleted"
+    sampleRow[at("deleted")] = true
+    const unsuppressSent: unknown[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url.endsWith("/unsuppress")) {
+          unsuppressSent.push(JSON.parse(typeof init?.body === "string" ? init.body : "{}"))
+          return Promise.resolve(respond({ restored: 201, cloud_sync: "synced" }))
+        }
+        if (
+          url.includes("/page?") &&
+          new URL(url, "http://local").searchParams.getAll("show").includes("deleted")
+        ) {
+          const isIds = new URL(url, "http://local").searchParams.get("ids") === "1"
+          return Promise.resolve(
+            respond({
+              matching: 201,
+              totals: { yes: 4 },
+              kinds: {},
+              columns: PAYLOAD.columns,
+              rows: isIds ? [] : [sampleRow],
+              ids: isIds ? manyDeletedIds : [],
+              hidden: [],
+            }),
+          )
+        }
+        return serve(url, init)
+      }),
+    )
+    const { container } = renderPage("/people?tab=all&show=deleted")
+    expect(await screen.findByText("Deleted Contact 0")).toBeTruthy()
+    await selectAll(container)
+    const bar = must(container.querySelector<HTMLElement>("[data-action-bar]"))
+    expect(within(bar).getByText("201 selected")).toBeTruthy()
+    expect(within(bar).getByRole("button", { name: "Restore" })).toBeTruthy()
+    expect(within(bar).queryByRole("button", { name: "Keep Y" })).toBeNull()
+    fireEvent.click(within(bar).getByRole("button", { name: "Restore" }))
+    await waitFor(() => expect(unsuppressSent).toEqual([{ ids: manyDeletedIds }]))
   })
 
   it("opens the drawer on a row click and closes it on the next", async () => {

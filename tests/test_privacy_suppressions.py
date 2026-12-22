@@ -487,14 +487,24 @@ class PrivacySuppressionTests(unittest.TestCase):
             data_root = Path(tmp) / ".powerpacks"
             conn = open_store(data_root / "deep-context" / "deep-context-v2.sqlite")
             try:
-                queries.upsert_candidates(conn, [("c1", "Jordan Bravo", 0, "{}", NOW)])
+                queries.upsert_candidates(conn, [
+                    ("c1", "Jordan Bravo", 0, "{}", NOW),
+                    ("c2", "Casey Active", 0, "{}", NOW),
+                ])
                 conn.execute(
                     "INSERT INTO candidate_parent (candidate_id, parent_id, reason, verdict_ref, created_at) VALUES ('c1', 'p:a', 'human', NULL, ?)",
                     (NOW,),
                 )
+                conn.execute(
+                    "INSERT INTO candidate_parent (candidate_id, parent_id, reason, verdict_ref, created_at) VALUES ('c2', 'p:b', 'human', NULL, ?)",
+                    (NOW,),
+                )
                 conn.execute("INSERT INTO candidate_sources VALUES ('c1', 'gmail_msgvault')")
+                conn.execute("INSERT INTO candidate_sources VALUES ('c2', 'gmail_msgvault')")
                 conn.execute("INSERT INTO candidate_identifiers VALUES ('c1', 'email', 'jordan@example.com', 'jordan@example.com')")
+                conn.execute("INSERT INTO candidate_identifiers VALUES ('c2', 'email', 'casey@example.com', 'casey@example.com')")
                 _write_facts(conn, "c1", "Jordan Bravo")
+                _write_facts(conn, "c2", "Casey Active")
                 conn.commit()
                 Realize(conn, data_root).execute()
 
@@ -511,20 +521,32 @@ class PrivacySuppressionTests(unittest.TestCase):
                     self.assertTrue(routes.post(h, urlparse(path)))
                     return h.response_status, json.loads(h.wfile.getvalue())
 
-                # Delete p:a
+                # Delete p:a (leave p:b active)
                 status, body = call_post("/api/people/delete", {"ids": ["p:a"]})
                 self.assertEqual(status, 200)
                 self.assertEqual(body["deleted"], 1)
 
-                # Default page hides deleted rows.
+                # Default page hides deleted rows (only active p:b appears).
                 status, page_default = call_get("/api/people/page?tab=all")
-                self.assertEqual((status, page_default["matching"]), (200, 0))
+                self.assertEqual((status, page_default["matching"]), (200, 1))
+                active_row = dict(zip(page_default["columns"], page_default["rows"][0]))
+                self.assertEqual(active_row["parent_id"], "p:b")
 
-                # show=deleted synthesizes deleted row from suppressions.sqlite!
-                status, page_del = call_get("/api/people/page?tab=all&show=deleted")
+                # show=deleted filters to ONLY deleted rows (excludes active p:b), even from non-all tabs/filters!
+                status, page_del = call_get("/api/people/page?tab=yes&filter.relationship_kind=friend&show=deleted")
                 self.assertEqual((status, page_del["matching"]), (200, 1))
                 row = dict(zip(page_del["columns"], page_del["rows"][0]))
                 self.assertEqual((row["parent_id"], row["name"], row["deleted"]), ("p:a", "Jordan Bravo", True))
+
+                # ids=1 under show=deleted returns ONLY deleted parent_ids (so Select All restores cleanly).
+                status, page_del_ids = call_get("/api/people/page?tab=all&show=deleted&ids=1")
+                self.assertEqual((status, page_del_ids["ids"]), (200, ["p:a"]))
+
+                # Live-id fallback under show=deleted preserves ids=1 and pre-pagination matching count.
+                status, page_live_id_ids = call_get("/api/people/page?tab=all&show=deleted&id=p:b&ids=1")
+                self.assertEqual((status, page_live_id_ids["matching"], page_live_id_ids["ids"]), (200, 1, ["p:b"]))
+                status, page_live_id_off = call_get("/api/people/page?tab=all&show=deleted&id=p:b&offset=1")
+                self.assertEqual((status, page_live_id_off["matching"], page_live_id_off["rows"]), (200, 1, []))
 
                 # GET /api/people/suppressed lists active suppressions.
                 status, sup_list = call_get("/api/people/suppressed?kind=delete")
@@ -535,7 +557,9 @@ class PrivacySuppressionTests(unittest.TestCase):
                 status, restored = call_post("/api/people/unsuppress", {"ids": ["p:a"]})
                 self.assertEqual((status, restored["restored"]), (200, 1))
                 status, page_after = call_get("/api/people/page?tab=all")
-                self.assertEqual((status, page_after["matching"]), (200, 1))
+                self.assertEqual((status, page_after["matching"]), (200, 2))
+                status, page_del_empty = call_get("/api/people/page?tab=all&show=deleted")
+                self.assertEqual((status, page_del_empty["matching"]), (200, 0))
 
                 # POST /api/people/suppress handles legacy cloud-only contact (no local family match).
                 cloud_uuid = "11111111-2222-3333-4444-555555555555"
