@@ -11,12 +11,15 @@
 /* The whole pane, and the container the table's columns respond to as the window narrows. */
 .people-main {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   container: people / inline-size;
   width: auto;
   min-height: 0;
   margin: 0;
   padding: 0;
+}
+.people-main[data-has-header="true"] {
+  grid-template-rows: auto auto minmax(0, 1fr);
 }
 
 /* The search line's right end: Refresh signals and Share network. */
@@ -39,6 +42,9 @@
 }
 .bar-search {
   flex: 0 1 300px;
+}
+.bar-search-wide {
+  flex: 0 1 360px;
 }
 .bar-notice {
   display: inline-flex;

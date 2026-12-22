@@ -158,6 +158,13 @@ it("searches all people in a set and opens a profile drawer with current and pas
     target: { value: "rag" },
   })
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes("search=rag"))).toBe(true))
+  const summary = screen.getByTitle(/Showing 1–1 of 1 matching “rag”/)
+  expect(summary.className).toContain("overflow-hidden")
+  expect(summary.className).toContain("text-ellipsis")
+  const table = screen.getByRole("table", { name: "Set people" })
+  expect(table.className).toContain("set-people-table")
+  expect(table.querySelector(".set-people-head")).toBeTruthy()
+  expect(table.querySelector(".set-people-row")).toBeTruthy()
 
   fireEvent.click(screen.getByRole("button", { name: "Raghavendra Prabhu" }))
   expect(await screen.findByText("CTO / Head of Engineering")).toBeTruthy()
@@ -308,6 +315,9 @@ it("shows Skip and Delete with confirmation in the Set People drawer only for ow
   fireEvent.click(await screen.findByRole("button", { name: "Ada Own" }))
   expect(await screen.findByText("In your network")).toBeTruthy()
   expect(screen.getByRole("button", { name: "Skip" })).toBeTruthy()
+  const detailCallsBeforeDelete = fetchMock.mock.calls.filter(([url]) =>
+    url.startsWith("/api/set-people/person"),
+  ).length
   fireEvent.click(screen.getByRole("button", { name: "Delete" }))
   expect(screen.getByText(/Delete Ada Own from your network and Powerset cloud/)).toBeTruthy()
   fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }))
@@ -315,6 +325,11 @@ it("shows Skip and Delete with confirmation in the Set People drawer only for ow
   await waitFor(() =>
     expect(screen.getByText("Deleted and scrubbed 1 person locally and from Powerset cloud.")).toBeTruthy(),
   )
+  // Deleting closes the drawer without refetching the deleted person's detail endpoint (no 404).
+  const detailCallsAfterDelete = fetchMock.mock.calls.filter(([url]) =>
+    url.startsWith("/api/set-people/person"),
+  ).length
+  expect(detailCallsAfterDelete).toBe(detailCallsBeforeDelete)
   expect(suppressCalls).toEqual([
     {
       action: "delete",

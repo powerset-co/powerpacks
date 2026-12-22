@@ -51,3 +51,12 @@ it("offers your personal set when there is no local index", async () => {
   expect(options()).toEqual(["Team · 40,795", "Personal network · 15"])
   expect(screen.queryByText("This Mac")).toBeNull()
 })
+
+it("overrides SelectTrigger line-clamp so long set names truncate before their count", async () => {
+  vi.mocked(fetchSearchScope).mockResolvedValue(SCOPE)
+  setup()
+  const trigger = await screen.findByRole("combobox", { name: "Search in" })
+  expect(trigger.className).toContain("[&>span]:line-clamp-none")
+  const inner = trigger.querySelector("span")
+  expect(inner?.className).toContain("!flex")
+})

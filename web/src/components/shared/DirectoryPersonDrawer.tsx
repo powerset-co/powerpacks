@@ -150,6 +150,7 @@ function DrawerContent({
         scope,
         publicIdentifier: person.public_identifier,
       }),
+    enabled: open,
     staleTime: 60_000,
     retry: false,
   })

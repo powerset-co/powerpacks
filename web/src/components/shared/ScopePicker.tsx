@@ -7,6 +7,7 @@ import {
   SelectTrigger,
 } from "@/components/ui/select"
 import { offeredSets, setName, useSearchScope } from "@/lib/agent/useSearchScope"
+import { cn } from "@/lib/utils"
 import type { ChatScope, SearchSet } from "@/types/searches"
 
 const LOCAL = "local"
@@ -28,6 +29,8 @@ interface ScopePickerProps {
   placeholder?: string
   disabled?: boolean
   title?: string
+  /** Dropdown alignment relative to the trigger. */
+  align?: "start" | "end"
   /** The trigger's face: the chat's pill, a page's field. */
   className?: string
 }
@@ -40,6 +43,7 @@ export function ScopePicker({
   placeholder = "Pick a set",
   disabled,
   title,
+  align = "start",
   className,
 }: ScopePickerProps) {
   const scope = useSearchScope()
@@ -58,14 +62,18 @@ export function ScopePicker({
   }
   return (
     <Select value={selected} onValueChange={choose} disabled={disabled}>
-      <SelectTrigger aria-label="Search in" title={title} className={className}>
-        {/* A long name gives way before its count does. */}
-        <span className="flex min-w-0">
+      <SelectTrigger
+        aria-label="Search in"
+        title={title}
+        className={cn("[&>span]:line-clamp-none", className)}
+      >
+        {/* A long name gives way before its count does. Override SelectTrigger's line-clamp box. */}
+        <span className="!flex min-w-0 items-center">
           <span className="truncate">{shown}</span>
           {picked && <span className="shrink-0 whitespace-pre">{people(picked)}</span>}
         </span>
       </SelectTrigger>
-      <SelectContent align="start">
+      <SelectContent align={align}>
         {sets.length > 0 && (
           <SelectGroup>
             <SelectLabel>Powerset</SelectLabel>

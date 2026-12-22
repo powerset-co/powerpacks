@@ -1242,3 +1242,72 @@ it("renders hydrated work experience, about, and education consistently in the l
   expect(within(drawer).getByText("Built distributed systems and robotics orgs.")).toBeTruthy()
   expect(within(drawer).getByText("State University")).toBeTruthy()
 })
+
+it("keeps the full-width People header and ScopePicker mounted when switching to a cloud set", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/search/scope") {
+        return Promise.resolve(
+          respond({
+            sets: [
+              {
+                set_id: "set-team",
+                name: "Team Network",
+                is_personal: false,
+                owned: false,
+                person_count: 1200,
+              },
+            ],
+            local_db: "/idx/local-search.duckdb",
+          }),
+        )
+      }
+      if (url.startsWith("/api/set-people?")) {
+        return Promise.resolve(
+          respond({
+            totalCount: 1,
+            resultsReturned: 1,
+            hasMore: false,
+            leads: [
+              {
+                person_id: "p-cloud-1",
+                name: "Taylor Cloud",
+                title: "Founder at Example Cloud",
+                company: "Example Cloud",
+                location: "San Francisco, CA",
+                linkedin_url: "https://www.linkedin.com/in/taylor-cloud/",
+                profile_picture_url: null,
+                interaction_level: null,
+                operators: [],
+              },
+            ],
+          }),
+        )
+      }
+      if (url === "/api/companies/attribution") {
+        return Promise.resolve(respond({ attribution: {} }))
+      }
+      if (url === "/api/team/leaderboard") {
+        return Promise.resolve(respond({ sources: [], entries: [], summary: {}, generated_at: "" }))
+      }
+      return serve(url, init)
+    }),
+  )
+
+  const { container } = renderPage("/people")
+  await waitFor(() => expect(container.querySelectorAll(".row").length).toBeGreaterThan(0))
+  const headBefore = must(container.querySelector<HTMLElement>("[data-head]"))
+  const pickerBefore = await screen.findByRole("combobox", { name: "Search in" })
+  expect(picked("Search in")).toBe("Local index")
+
+  pick("Search in", "Team Network · 1,200")
+  expect(await screen.findByText("Taylor Cloud")).toBeTruthy()
+
+  // Same header + ScopePicker node stays mounted (no unmount mid-select) and no max-w-[960px] cap.
+  expect(container.querySelector("[data-head]")).toBe(headBefore)
+  expect(screen.getByRole("combobox", { name: "Search in" })).toBe(pickerBefore)
+  expect(headBefore.className).not.toContain("max-w-[960px]")
+  expect(container.querySelector(".people-page-list [data-people]")).toBeTruthy()
+  expect(container.querySelector("[data-set-people-grid]")).toBeTruthy()
+})

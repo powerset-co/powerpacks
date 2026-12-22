@@ -1,12 +1,12 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useCallback, useEffect, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import {
   buildOperatorAttribution,
   DirectoryPersonDrawer,
   EmptyState,
   OperatorBadges,
-  Page,
+  PageHeader,
   ProxiedLinkedinAvatar,
   SearchField,
   Toast,
@@ -19,12 +19,13 @@ import { fetchCompanyAttribution } from "@/lib/api/companies"
 import { errorText } from "@/lib/api/http"
 import { suppressDirectoryPerson } from "@/lib/api/people"
 import { fetchSetPeople, type SetPersonRow } from "@/lib/api/setPeople"
-import { PageTable, Pager } from "@/pages/companies/parts"
-import { CARD, WIDE_ONLY } from "@/pages/companies/table"
+import { Pager } from "@/pages/companies/parts"
 import { LinkedInLink } from "@/pages/searches/run/LinkedInLink"
 
 import { deleteToastMessage, skipToastMessage } from "./hooks/useDecisions"
 import { PEOPLE_QUERY_KEY } from "./hooks/usePeopleList"
+import { PeopleShell } from "./PeopleShell"
+import "./styles/table.css"
 
 const PAGE_SIZE = 50
 const TYPING_MS = 200
@@ -35,7 +36,15 @@ function linkedinSlugFromUrl(url: string | null | undefined): string {
   return match?.[1]?.toLowerCase() ?? ""
 }
 
-export function SetPeopleView({ setId, scopePicker }: { setId: string; scopePicker: ReactNode }) {
+export function SetPeopleView({
+  setId,
+  scopePicker,
+  hideHeader = false,
+}: {
+  setId: string
+  scopePicker?: ReactNode
+  hideHeader?: boolean
+}) {
   const queryClient = useQueryClient()
   const [text, setText] = useState("")
   const [query, setQuery] = useState("")
@@ -43,6 +52,7 @@ export function SetPeopleView({ setId, scopePicker }: { setId: string; scopePick
   const [selected, setSelected] = useState<SetPersonRow | null>(null)
   const [busyLabel, setBusyLabel] = useState<string | null>(null)
   const [toast, setToast] = useState<ToastMessage | null>(null)
+  const viewportRef = useRef<HTMLDivElement>(null)
   const accountsDirectory = useOperatorAccounts()
 
   useEffect(() => {
@@ -54,6 +64,10 @@ export function SetPeopleView({ setId, scopePicker }: { setId: string; scopePick
     }, TYPING_MS)
     return () => clearTimeout(timer)
   }, [text, setId])
+
+  useEffect(() => {
+    if (viewportRef.current) viewportRef.current.scrollTop = 0
+  }, [page, query])
 
   const list = useQuery({
     queryKey: ["set-people", setId, query, page],
@@ -112,13 +126,18 @@ export function SetPeopleView({ setId, scopePicker }: { setId: string; scopePick
           location: target.location ?? "",
           avatar_url: target.profile_picture_url ?? "",
         })
+        // Close the drawer and mark cached details stale without triggering an active refetch on
+        // the person we just removed (which would 404).
+        setSelected(null)
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["set-people", setId] }),
           queryClient.invalidateQueries({ queryKey: ["set-people-attribution", setId] }),
-          queryClient.invalidateQueries({ queryKey: ["directory-person-detail"] }),
+          queryClient.invalidateQueries({
+            queryKey: ["directory-person-detail"],
+            refetchType: "none",
+          }),
           queryClient.invalidateQueries({ queryKey: PEOPLE_QUERY_KEY }),
         ])
-        setSelected(null)
         setToast({
           message:
             action === "delete"
@@ -137,136 +156,178 @@ export function SetPeopleView({ setId, scopePicker }: { setId: string; scopePick
     [selected, busyLabel, queryClient, setId],
   )
 
+  const countText = !data
+    ? null
+    : leads.length > 0
+      ? `Showing ${start + 1}–${start + leads.length} of ${total.toLocaleString()}${query ? ` matching “${query}”` : ""}`
+      : `${total.toLocaleString()} ${total === 1 ? "person" : "people"}`
+
   return (
-    <>
-      <Page title="People" actions={scopePicker}>
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchField
-            className="w-full sm:w-[360px]"
-            placeholder="Search by name, headline, handle, or company:name"
-            aria-label="Search people in set"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
-          {data ? (
-            <span className="ml-auto text-[13px] text-muted-foreground">
-              {total.toLocaleString()} {total === 1 ? "person" : "people"}
-            </span>
-          ) : null}
-        </div>
+    <PeopleShell
+      header={
+        hideHeader ? undefined : (
+          <PageHeader title="People" data-head>
+            {scopePicker}
+          </PageHeader>
+        )
+      }
+      main={
+        <>
+          <section className="bar" data-bar>
+            <SearchField
+              className="bar-search bar-search-wide"
+              placeholder="Search by name, headline, handle, or company:name"
+              aria-label="Search people in set"
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+            />
+            {countText ? (
+              <span className="bar-count min-w-0 max-w-full overflow-hidden text-ellipsis" title={countText}>
+                {countText}
+              </span>
+            ) : null}
+          </section>
 
-        {list.error ? <p className="m-0 text-[13px] text-bad">{errorText(list.error)}</p> : null}
-
-        <section
-          className={`${CARD} ${list.isPlaceholderData ? "pointer-events-none opacity-60" : ""}`}
-          aria-label="Set people"
-        >
-          {list.isPending && !data ? (
-            <EmptyState className="my-6">Loading people…</EmptyState>
-          ) : !leads.length ? (
-            <EmptyState className="my-6">
-              {query ? `No people matched “${query}”.` : "No people in this set yet."}
-            </EmptyState>
-          ) : (
-            <>
-              <p className="m-0 px-5 pt-3 text-xs text-muted-foreground">
-                Showing {start + 1}–{start + leads.length} of {total.toLocaleString()}
-                {query ? ` matching “${query}”` : ""}
+          <section className="set-people-grid" data-set-people-grid aria-label="Set people">
+            {list.error ? (
+              <p className="m-0 shrink-0 border-b border-line px-5 py-2.5 text-[13px] text-bad">
+                {errorText(list.error)}
               </p>
-              <PageTable
-                label="Set people"
-                columns={[
-                  { label: "Name", className: "font-medium" },
-                  { label: "Headline", className: "break-words" },
-                  { label: "Location", className: `text-muted-foreground ${WIDE_ONLY}` },
-                  { label: "Connected", className: WIDE_ONLY },
-                  { label: "Warmth", className: `text-right tabular-nums ${WIDE_ONLY}` },
-                ]}
-                grid="grid-cols-[minmax(0,1.15fr)_minmax(0,1.35fr)_minmax(0,0.95fr)_minmax(120px,0.75fr)_88px] max-[680px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
-                rowClassName="relative hover:bg-secondary"
-                items={leads}
-                getKey={(person) => person.person_id}
-                cells={(person) => {
-                  const attr = attributionQuery.data?.attribution[person.person_id] ?? null
-                  const { operators, topWarmth } = buildOperatorAttribution(
-                    attr,
-                    person.operators,
-                    accountsDirectory,
-                  )
-                  return [
-                    <span key="name" className="inline-flex min-w-0 max-w-full items-center gap-2">
-                      <ProxiedLinkedinAvatar
-                        name={person.name}
-                        src={person.profile_picture_url ?? undefined}
-                        size={26}
-                      />
-                      <button
-                        type="button"
-                        className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-medium text-foreground after:absolute after:inset-0 hover:underline"
-                        onClick={() => setSelected(person)}
-                      >
-                        {person.name}
-                      </button>
-                      {person.linkedin_url ? (
-                        <span className="relative z-10 shrink-0">
-                          <LinkedInLink row={{ name: person.name, linkedin_url: person.linkedin_url }} />
-                        </span>
-                      ) : null}
-                    </span>,
-                    <span key="title" className="line-clamp-2 break-words text-muted-foreground">
-                      {person.title ?? "—"}
-                    </span>,
-                    <span
-                      key="loc"
-                      className="block truncate text-muted-foreground"
-                      title={person.location ?? undefined}
-                    >
-                      {person.location ?? "—"}
-                    </span>,
-                    <OperatorBadges key="connected" operators={operators} personName={person.name} />,
-                    attributionQuery.isPending && topWarmth === null ? (
-                      <span key="warmth" className="block text-right text-muted-foreground">
-                        …
-                      </span>
-                    ) : (
-                      <WarmthCell
-                        key="warmth"
-                        warmth={topWarmth}
-                        operators={operators}
-                        personName={person.name}
-                      />
-                    ),
-                  ]
-                }}
-              />
-              <Pager
-                page={page}
-                pages={pages}
-                hasNext={data?.hasMore ?? start + leads.length < total}
-                disabled={list.isPlaceholderData}
-                onPage={setPage}
-              />
-            </>
-          )}
-        </section>
-      </Page>
-      <DirectoryPersonDrawer
-        scope={setId}
-        selected={selected}
-        operators={selectedAttribution?.operators ?? []}
-        onClose={() => setSelected(null)}
-        ownNetworkActions={
-          selected && isOwnContact
-            ? {
-                onSkip: () => void handleOwnNetworkAction("skip"),
-                onDelete: () => void handleOwnNetworkAction("delete"),
-                busy: busyLabel !== null,
-                busyLabel,
-              }
-            : undefined
-        }
-      />
-      <Toast toast={toast} onDismiss={() => setToast(null)} className="toast leading-[1.45]" />
-    </>
+            ) : null}
+
+            {list.isPending && !data ? (
+              <div className="grid-viewport flex-1">
+                <EmptyState className="my-10">Loading people…</EmptyState>
+              </div>
+            ) : !leads.length ? (
+              <div className="grid-viewport flex-1">
+                <EmptyState className="my-10">
+                  {query ? `No people matched “${query}”.` : "No people in this set yet."}
+                </EmptyState>
+              </div>
+            ) : (
+              <>
+                <div
+                  ref={viewportRef}
+                  className="set-people-table"
+                  role="table"
+                  aria-label="Set people"
+                  aria-rowcount={leads.length + 1}
+                >
+                  <div className="set-people-head" role="row">
+                    <span role="columnheader">Name</span>
+                    <span role="columnheader">Headline</span>
+                    <span role="columnheader" className="c-loc">
+                      Location
+                    </span>
+                    <span role="columnheader" className="c-conn">
+                      Connected
+                    </span>
+                    <span role="columnheader" className="c-warmth right">
+                      Warmth
+                    </span>
+                  </div>
+                  <div
+                    role="rowgroup"
+                    className={list.isPlaceholderData ? "pointer-events-none opacity-60" : undefined}
+                  >
+                    {leads.map((person) => {
+                      const attr = attributionQuery.data?.attribution[person.person_id] ?? null
+                      const { operators, topWarmth } = buildOperatorAttribution(
+                        attr,
+                        person.operators,
+                        accountsDirectory,
+                      )
+                      return (
+                        <div
+                          key={person.person_id}
+                          role="row"
+                          data-open={selected?.person_id === person.person_id ? "true" : undefined}
+                          className="set-people-row"
+                        >
+                          <div role="cell" className="min-w-0 font-medium">
+                            <span className="inline-flex min-w-0 max-w-full items-center gap-2">
+                              <ProxiedLinkedinAvatar
+                                name={person.name}
+                                src={person.profile_picture_url ?? undefined}
+                                size={26}
+                              />
+                              <button
+                                type="button"
+                                className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-medium text-foreground after:absolute after:inset-0 hover:underline"
+                                onClick={() => setSelected(person)}
+                              >
+                                {person.name}
+                              </button>
+                              {person.linkedin_url ? (
+                                <span className="relative z-10 shrink-0">
+                                  <LinkedInLink
+                                    row={{ name: person.name, linkedin_url: person.linkedin_url }}
+                                  />
+                                </span>
+                              ) : null}
+                            </span>
+                          </div>
+                          <div role="cell" className="min-w-0 break-words">
+                            <span className="line-clamp-2 break-words text-muted-foreground">
+                              {person.title ?? "—"}
+                            </span>
+                          </div>
+                          <div role="cell" className="c-loc min-w-0 text-muted-foreground">
+                            <span className="block truncate" title={person.location ?? undefined}>
+                              {person.location ?? "—"}
+                            </span>
+                          </div>
+                          <div role="cell" className="c-conn min-w-0">
+                            <OperatorBadges operators={operators} personName={person.name} />
+                          </div>
+                          <div role="cell" className="c-warmth right min-w-0 tabular-nums">
+                            {attributionQuery.isPending && topWarmth === null ? (
+                              <span className="block text-right text-muted-foreground">…</span>
+                            ) : (
+                              <WarmthCell warmth={topWarmth} operators={operators} personName={person.name} />
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+                <div className="shrink-0">
+                  <Pager
+                    page={page}
+                    pages={pages}
+                    hasNext={data?.hasMore ?? start + leads.length < total}
+                    disabled={list.isPlaceholderData}
+                    onPage={setPage}
+                  />
+                </div>
+              </>
+            )}
+          </section>
+        </>
+      }
+      overlays={
+        <>
+          <DirectoryPersonDrawer
+            scope={setId}
+            selected={selected}
+            operators={selectedAttribution?.operators ?? []}
+            onClose={() => setSelected(null)}
+            ownNetworkActions={
+              selected && isOwnContact
+                ? {
+                    onSkip: () => void handleOwnNetworkAction("skip"),
+                    onDelete: () => void handleOwnNetworkAction("delete"),
+                    busy: busyLabel !== null,
+                    busyLabel,
+                  }
+                : undefined
+            }
+          />
+          <Toast toast={toast} onDismiss={() => setToast(null)} className="toast leading-[1.45]" />
+        </>
+      }
+    />
   )
 }
