@@ -627,8 +627,6 @@ def has_company_constraint(payload: dict[str, Any]) -> bool:
         "sector_types",
         "entity_types",
         "technology_types",
-        "customer_types",
-        "customer_type",
         "company_locations",
         "company_cities",
         "company_states",
@@ -696,13 +694,44 @@ def search_mode_for_payload(payload: dict[str, Any]) -> str:
         return explicit
     if not has_company_constraint(payload):
         return SEARCH_ONLY
-    if is_founder_payload(payload):
-        return COMPANY_INTERSECTION
-    if has_role_constraint(payload) and has_company_domain_intent(payload):
-        return COMPANY_UNION
     if not has_role_constraint(payload):
-        if payload.get("company_ids") and len([key for key in ["company_ids", "company_names", "current_company_names"] if payload.get(key)]) == 1:
-            return COMPANY_UNION
+        return COMPANY_INTERSECTION if has_hard_company_filters(payload) else COMPANY_UNION
+    has_soft_company = bool(
+        payload.get("company_semantic_queries")
+        or payload.get("sector_types")
+        or payload.get("entity_types")
+        or payload.get("technology_types")
+    )
+    has_named_company = bool(
+        payload.get("company_names")
+        or payload.get("current_company_names")
+        or (
+            payload.get("company_ids")
+            and not has_soft_company
+            and not has_company_domain_intent(payload)
+            and not has_hard_company_filters(payload)
+        )
+    )
+    has_numeric_company = any(
+        payload.get(k) is not None
+        for k in (
+            "funding_amount_min",
+            "funding_amount_max",
+            "headcount_min",
+            "headcount_max",
+            "employee_count_min",
+            "employee_count_max",
+            "valuation_min",
+            "valuation_max",
+            "founded_year_min",
+            "founded_year_max",
+            "last_funding_before",
+            "last_funding_after",
+        )
+    )
+    if has_named_company or has_hard_company_filters(payload) or has_numeric_company:
+        return COMPANY_INTERSECTION
+    if has_company_domain_intent(payload) or has_soft_company:
         return COMPANY_UNION
     if is_filter_only_payload(payload):
         # Pure company + hard-filter queries (e.g. "who worked at Meta after 2020")
@@ -712,11 +741,18 @@ def search_mode_for_payload(payload: dict[str, Any]) -> str:
 
 
 HARD_COMPANY_FILTER_KEYS = (
+    "funding_stage",
+    "funding_stages",
+    "stages",
+    "company_stages",
+    "stage",
     "funding_stage_min",
     "funding_stage_max",
     "investors",
     "investor_names",
     "yc_batches",
+    "accelerators",
+    "company_locations",
     "company_cities",
     "company_states",
     "company_countries",

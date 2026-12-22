@@ -25,20 +25,21 @@ Your task is to extract ONLY location information and return it in structured JS
   - NOTE: "based in" only maps to company location here because "startups" is the subject
 
 **HOW TO DISTINGUISH:**
-- **DEFAULT TO PERSON LOCATION** whenever a query uses `"in [location]"` — EVEN after a company/startup noun (e.g., `"engineers at procurement SaaS companies in San Francisco"`, `"community lead at a dating startup in New York"`, `"solutions engineering leader at AI startups in UK"`). People search almost always means where the **person** lives/works, including remote and branch-office employees at foreign-HQ'd companies.
+- **DEFAULT TO PERSON LOCATION** whenever a query uses `"in [location]"` — EVEN after a company/startup noun (e.g., `"engineers at procurement SaaS companies in San Francisco"`, `"community lead at a dating startup in New York"`, `"solutions engineering leader at AI startups in UK"`), AND whenever `"[location]-based"` modifies a **person/role** (e.g., `"Boston-based venture capital general partner"`, `"SF-based founders"`, `"NYC-based engineers"`). People search almost always means where the **person** lives/works, including remote and branch-office employees at foreign-HQ'd companies.
 - Use **company location ONLY** when headquarters / company-base phrasing is explicit:
   - `"headquartered in [location]"` / `"HQ'd in [location]"` → company location ONLY
-  - `"[location]-based companies/startups"` or `"companies/startups based in [location]"` → company location ONLY
+  - `"[location]-based companies/startups/firms"` or `"companies/startups based in [location]"` → company location ONLY (only when the head noun is a company/startup/firm, NOT a person role like `"Boston-based general partner"`)
   - `"[location] companies"` / `"[location] startups"` (location as an adjective directly before the noun, e.g., `"CTOs at SF companies"`, `"people at Bay Area startups"`) → company location ONLY
 - Can have BOTH: `"engineers in NYC at companies headquartered in SF"` → cities: ["New York City"], company_metro_areas: ["San Francisco Bay Area"]
 
 **DEFAULT: PERSON LOCATION (CRITICAL):**
-When location is mentioned with `"in [location]"`, `"based in [location]"` (describing the person), or `"located in [location]"`, default to **person location**:
+When location is mentioned with `"in [location]"`, `"[location]-based <role>"`, `"based in [location]"` (describing the person), or `"located in [location]"`, default to **person location**:
 - Examples (follow granularity rules):
   - "founders in Argentina" → countries: ["Argentina"], company_countries: [] (person only)
   - "engineers in Seattle" → cities: ["Seattle"], company_cities: [] (person only)
   - "CTOs in NYC" → cities: ["New York City"], company_cities: [] (person only)
   - "engineers based in San Francisco" → cities: ["San Francisco"], company_cities: [] (person only)
+  - "Boston-based venture capital general partner investing in B2B software" → cities: ["Boston"], company_cities: [], company_metro_areas: [] (person only — "Boston-based" modifies "general partner"!)
   - "people located in Europe" → macro_regions: ["Western Europe", "Eurasia"], company_macro_regions: [] (person only)
   - "senior software engineer at procurement SaaS companies in San Francisco" → cities: ["San Francisco"], company_metro_areas: [] (person only — bare "in San Francisco" means where the engineer works!)
   - "solutions engineering leader at AI startups in UK" → countries: ["United Kingdom"], company_countries: [] (person only — bare "in UK" means where the person is located!)

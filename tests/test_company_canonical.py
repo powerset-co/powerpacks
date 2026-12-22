@@ -238,6 +238,53 @@ class CompanyCanonicalUnificationTests(unittest.TestCase):
         self.assertIn(("country", "In", ["Hong Kong", "Hong Kong SAR"]), hk_city_and_country[1][0][1])
         self.assertEqual(hk_city_and_country[1][1], ("country", "In", ["Hong Kong", "Hong Kong SAR"]))
 
+        # Founder queries with soft/domain company filters use COMPANY_UNION, while
+        # named companies or hard structural company filters stay COMPANY_INTERSECTION.
+        self.assertEqual(
+            search_common.search_mode_for_payload(
+                {
+                    "role_ids": ["founder"],
+                    "sector_types": ["fintech"],
+                    "company_ids": ["resolved-1"],
+                    "has_domain_intent": True,
+                }
+            ),
+            "COMPANY_UNION",
+        )
+        self.assertEqual(
+            search_common.search_mode_for_payload(
+                {
+                    "role_ids": ["founder"],
+                    "company_names": ["Stripe"],
+                    "company_ids": ["stripe-1"],
+                    "has_domain_intent": True,
+                }
+            ),
+            "COMPANY_INTERSECTION",
+        )
+        self.assertEqual(
+            search_common.search_mode_for_payload(
+                {
+                    "role_ids": ["founder"],
+                    "sector_types": ["fintech"],
+                    "accelerators": ["Techstars"],
+                    "company_ids": ["resolved-1"],
+                }
+            ),
+            "COMPANY_INTERSECTION",
+        )
+        # Company-only query with hard filters must also use COMPANY_INTERSECTION
+        # so apply_prefilters + execute_role_search don't drop matched base_candidate_ids.
+        self.assertEqual(
+            search_common.search_mode_for_payload(
+                {
+                    "company_ids": ["resolved-1"],
+                    "accelerators": ["Techstars"],
+                }
+            ),
+            "COMPANY_INTERSECTION",
+        )
+
     def test_rapidapi_zero_company_id_is_no_id(self) -> None:
         first = {"company_name": "Powertronix", "company_key": "rapidapi:0", "rapidapi_company_id": "0"}
         second = {"company_name": "Freelance", "company_key": "rapidapi:0", "rapidapi_company_id": "0"}
