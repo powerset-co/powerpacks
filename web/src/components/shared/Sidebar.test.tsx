@@ -66,6 +66,10 @@ it("lists the pages, Searches heading the chats instead of a page link", async (
   await waitFor(() => expect(screen.getByRole("link", { name: "People" })).toBeTruthy())
   expect(screen.queryByRole("link", { name: "Searches" })).toBeNull()
   expect(screen.queryByRole("link", { name: "Setup" })).toBeNull()
+  const navOrder = Array.from(document.querySelectorAll("nav a[data-nav]")).map((el) =>
+    el.getAttribute("data-nav"),
+  )
+  expect(navOrder).toEqual(["people", "companies", "sets", "tasks", "logbook", "accounts"])
 })
 
 it("shows the import while it runs, with no dismiss, opening the Import screen", async () => {

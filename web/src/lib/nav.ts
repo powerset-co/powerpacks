@@ -28,11 +28,11 @@ export const HOME: Page = { key: "people", label: "People", href: "/people" }
 const BROWSER_PAGES: readonly Page[] = [
   { key: "searches", label: "Searches", href: "/searches" },
   HOME,
-  { key: "logbook", label: "Logbook", href: "/logbook" },
   { key: "companies", label: "Companies", href: "/companies" },
-  { key: "accounts", label: "Accounts", href: "/accounts" },
   { key: "sets", label: "Sets", href: "/sets" },
   { key: "tasks", label: "Scheduled tasks", href: "/tasks" },
+  { key: "logbook", label: "Logbook", href: "/logbook" },
+  { key: "accounts", label: "Accounts", href: "/accounts" },
   // The Powerset team only (Sidebar hides these otherwise).
   { key: "leaderboard", label: "Leaderboard", href: "/leaderboard" },
   { key: "team", label: "Team", href: "/team" },
