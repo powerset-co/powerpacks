@@ -8,11 +8,11 @@ import { writeStored } from "@/lib/storage"
 
 import { SidebarFooter } from "./SidebarFooter"
 
-const auth = vi.hoisted(() => ({ fetchAccount: vi.fn(), signIn: vi.fn(), sendAppFeedback: vi.fn() }))
+const auth = vi.hoisted(() => ({ fetchAccount: vi.fn(), signIn: vi.fn() }))
 const accountsApi = vi.hoisted(() => ({ fetchAccounts: vi.fn() }))
 vi.mock("@/lib/api/account", () => ({ ...auth, ACCOUNT_KEY: ["account"] }))
 vi.mock("@/lib/api/accounts", () => accountsApi)
-vi.mock("@/lib/api/feedback", () => ({ signIn: auth.signIn, sendAppFeedback: auth.sendAppFeedback }))
+vi.mock("@/lib/api/feedback", () => ({ signIn: auth.signIn }))
 const desktop = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }))
 vi.mock("@/lib/desktop", () => ({ isDesktop: () => true, invoke: desktop.invoke, listen: desktop.listen }))
 vi.mock("@/lib/api/relay", () => ({ connectRelay: vi.fn() }))
@@ -124,23 +124,16 @@ it.each([false, true])("keeps reauthentication reachable with stored identity, r
   expect(screen.queryByRole("menu")).toBeNull()
 })
 
-it("opens Settings and sends feedback about the app from the account menu", async () => {
+it("opens Settings from the account menu without a duplicate Send feedback item", async () => {
   auth.fetchAccount.mockResolvedValue({
     signed_in: true,
     email: "casey@example.com",
     name: "Casey",
     picture: null,
   })
-  auth.sendAppFeedback.mockResolvedValue(undefined)
   mount()
   fireEvent.click(await screen.findByRole("button", { name: "Account" }))
-  fireEvent.click(screen.getByRole("menuitem", { name: "Send feedback" }))
-  fireEvent.change(await screen.findByRole("textbox"), { target: { value: "The picker is slow." } })
-  fireEvent.click(screen.getByRole("button", { name: "Send" }))
-  expect(await screen.findByText("Sent. Thank you.")).toBeTruthy()
-  expect(auth.sendAppFeedback).toHaveBeenCalledWith("The picker is slow.", "/agent")
-  fireEvent.click(screen.getByRole("button", { name: "Done" }))
-  fireEvent.click(screen.getByRole("button", { name: "Account" }))
+  expect(screen.queryByRole("menuitem", { name: "Send feedback" })).toBeNull()
   fireEvent.click(screen.getByRole("menuitem", { name: "Settings" }))
   expect(await screen.findByText("Settings page")).toBeTruthy()
 })

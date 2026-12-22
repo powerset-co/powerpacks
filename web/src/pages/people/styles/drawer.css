@@ -17,8 +17,8 @@
 .drawer-top .sub.sources a:hover {
   text-decoration: underline;
 }
-/* Feedback and Close sit over the header's top right corner and take no column: only the name
-   line stops short of them; the lines under it run the full width. */
+/* Close sits over the header's top right corner and takes no column: only the name line stops
+   short of it; the lines under it run the full width. */
 .person-top {
   position: relative;
 }
@@ -30,7 +30,7 @@
   gap: 6px;
 }
 .person-top .who .name-row {
-  padding-right: 72px;
+  padding-right: 38px;
 }
 .drawer-actions {
   display: flex;

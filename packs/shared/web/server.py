@@ -67,7 +67,7 @@ from typing import Any
 
 from packs.powerset.primitives.install.controller import InstallController, permission_app
 from packs.powerset.primitives.install.status import InstallStatus
-from packs.shared.web import account, artifacts, features, feedback, hillclimb, providers, search_scope, set_people
+from packs.shared.web import account, activity, artifacts, features, feedback, hillclimb, providers, search_scope, set_people
 from packs.shared.web.app import AppRoutes
 
 PRIMITIVE = "reconcile_review_web"  # the health identity every Powerpacks page has answered with
@@ -75,7 +75,8 @@ DEFAULT_PORT = 8765
 START_TIMEOUT_SECONDS = 10
 MAX_FEATURE_REQUEST_BYTES = 1024
 MAX_PROVIDER_REQUEST_BYTES = 4096
-MAX_FEEDBACK_REQUEST_BYTES = 32_768  # as much as results_web's _save_feedback reads
+MAX_FEEDBACK_REQUEST_BYTES = 131_072
+MAX_ACTIVITY_REQUEST_BYTES = 65_536
 MAX_TEAM_REQUEST_BYTES = 160 * 1024
 # The Sets page's writes, each one Powerset API call (search_scope.py): a new set, a delete, an invite link.
 SET_ACTIONS = ("/api/search/sets", "/api/search/set/delete", "/api/search/set/invite")  # support text, including UTF-8 and JSON escaping
@@ -521,12 +522,22 @@ def persistent_handler(root: Path) -> type[BaseHTTPRequestHandler]:
             parsed = urllib.parse.urlparse(self.path)
             if self._team(parsed):
                 return
-            if parsed.path in ("/api/features", "/api/feedback", "/api/search/scope", "/api/settings/providers",
-                               "/api/linkedin/mutuals", *SET_ACTIONS):
+            if parsed.path in ("/api/features", "/api/feedback", "/api/activity", "/api/search/scope",
+                               "/api/settings/providers", "/api/linkedin/mutuals", *SET_ACTIONS):
                 origin = self.headers.get("Origin")
                 if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
                     self._json({"error": "cross-origin request rejected"}, HTTPStatus.FORBIDDEN)
                     return
+            if parsed.path == "/api/activity":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= MAX_ACTIVITY_REQUEST_BYTES:
+                        raise ValueError("invalid request size")
+                    count = activity.append(root, activity.parse_batch(self.rfile.read(length)))
+                    self._json({"ok": True, "count": count})
+                except ValueError as error:
+                    self._json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+                return
             if parsed.path == "/api/feedback":
                 try:
                     length = int(self.headers.get("Content-Length", "0"))

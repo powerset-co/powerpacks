@@ -14,6 +14,7 @@ import {
   type ToastMessage,
 } from "@/components/shared"
 import { useOperatorAccounts } from "@/hooks/useOperatorAccounts"
+import { recordActivity } from "@/lib/activity"
 import { fetchCompanyAttribution } from "@/lib/api/companies"
 import { errorText } from "@/lib/api/http"
 import { suppressDirectoryPerson } from "@/lib/api/people"
@@ -46,11 +47,13 @@ export function SetPeopleView({ setId, scopePicker }: { setId: string; scopePick
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      setQuery(text.trim())
+      const next = text.trim()
+      setQuery(next)
       setPage(0)
+      if (next) recordActivity("search", next, { surface: "set_people", scope: setId })
     }, TYPING_MS)
     return () => clearTimeout(timer)
-  }, [text])
+  }, [text, setId])
 
   const list = useQuery({
     queryKey: ["set-people", setId, query, page],

@@ -1,12 +1,14 @@
 import { useQuery } from "@tanstack/react-query"
 import { ArrowUpRight } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useInRouterContext } from "react-router-dom"
 
 import { Button } from "@/components/ui/button"
 import { useDrawerSwap } from "@/hooks/useDrawerSwap"
+import { recordActivity } from "@/lib/activity"
 import { errorText } from "@/lib/api/http"
 import { fetchSetPersonDetail, hasLocalRelationshipContent, type SetPersonDetail } from "@/lib/api/setPeople"
+import { useFeedbackScope, type FeedbackFocus } from "@/lib/feedbackContext"
 import type { OperatorAttributionItem } from "@/lib/operatorAttribution"
 import { cn } from "@/lib/utils"
 import { LinkedInLink } from "@/pages/searches/run/LinkedInLink"
@@ -42,6 +44,7 @@ export interface DirectoryPersonDrawerProps {
   scope: string
   selected: DirectoryPersonTarget | null
   operators: readonly OperatorAttributionItem[]
+  company?: { id: string; name: string }
   onClose: () => void
   /** Passed only from Set People for contacts belonging to the signed-in user's own network. */
   ownNetworkActions?: OwnNetworkActions
@@ -55,6 +58,7 @@ export function DirectoryPersonDrawer({
   scope,
   selected,
   operators,
+  company,
   onClose,
   ownNetworkActions,
 }: DirectoryPersonDrawerProps) {
@@ -63,6 +67,31 @@ export function DirectoryPersonDrawer({
   const swap = useDrawerSwap(selected?.person_id ?? null, next, open)
   const shown = swap.content.selected
   const shownOps = swap.content.operators
+
+  const loggedKey = useRef<string | null>(null)
+  useEffect(() => {
+    const key = selected ? `${scope}:${selected.person_id}` : null
+    if (key === loggedKey.current) return
+    loggedKey.current = key
+    if (!selected) return
+    recordActivity("drawer_open", selected.name, {
+      drawer: "directory_person",
+      person_id: selected.person_id,
+      scope,
+      company: company?.name,
+    })
+  }, [selected, scope, company?.name])
+
+  const closeWithLog = () => {
+    if (selected) {
+      recordActivity("drawer_close", selected.name, {
+        drawer: "directory_person",
+        person_id: selected.person_id,
+        scope,
+      })
+    }
+    onClose()
+  }
 
   useEffect(() => {
     if (!open) return
@@ -84,10 +113,12 @@ export function DirectoryPersonDrawer({
       {shown ? (
         <DrawerContent
           key={`${scope}:${shown.person_id}:${shown.public_identifier ?? ""}`}
+          open={open}
           scope={scope}
           person={shown}
           operators={shownOps}
-          onClose={onClose}
+          company={company}
+          onClose={closeWithLog}
           ownNetworkActions={ownNetworkActions}
         />
       ) : null}
@@ -96,15 +127,19 @@ export function DirectoryPersonDrawer({
 }
 
 function DrawerContent({
+  open,
   scope,
   person,
   operators,
+  company,
   onClose,
   ownNetworkActions,
 }: {
+  open: boolean
   scope: string
   person: DirectoryPersonTarget
   operators: readonly OperatorAttributionItem[]
+  company?: { id: string; name: string }
   onClose: () => void
   ownNetworkActions?: OwnNetworkActions
 }) {
@@ -141,6 +176,44 @@ function DrawerContent({
   const localPeopleHref = localContext?.parent_id
     ? `/people?person=${encodeURIComponent(localContext.parent_id)}`
     : ""
+
+  const focus = useMemo<FeedbackFocus | null>(() => {
+    if (!open) return null
+    return {
+      kind: "directory_person",
+      label: name,
+      detail: [headline, company?.name].filter(Boolean).join(" · ") || undefined,
+      directory_person: {
+        scope,
+        person_id: person.person_id,
+        name,
+        title: headline || null,
+        location: location || null,
+        linkedin_url: linkedin || null,
+        public_identifier: person.public_identifier ?? null,
+        company_id: company?.id ?? null,
+        company_name: company?.name ?? null,
+        active_tab: activeTab,
+        local_parent_id: localContext?.parent_id ?? null,
+        operator_count: operators.length,
+      },
+    }
+  }, [
+    open,
+    name,
+    headline,
+    location,
+    linkedin,
+    scope,
+    person.person_id,
+    person.public_identifier,
+    company?.id,
+    company?.name,
+    activeTab,
+    localContext?.parent_id,
+    operators.length,
+  ])
+  useFeedbackScope("drawer", focus)
 
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-5 overflow-hidden">
@@ -206,6 +279,7 @@ function DrawerContent({
                   size="sm"
                   onClick={() => {
                     setConfirmingDelete(false)
+                    recordActivity("action", name, { action: "delete", person_id: person.person_id, scope })
                     ownNetworkActions.onDelete()
                   }}
                 >
@@ -220,7 +294,14 @@ function DrawerContent({
             <>
               <span className="text-xs text-muted-foreground">In your network</span>
               <div className="flex items-center gap-1.5">
-                <Button shape="pill" size="sm" onClick={ownNetworkActions.onSkip}>
+                <Button
+                  shape="pill"
+                  size="sm"
+                  onClick={() => {
+                    recordActivity("action", name, { action: "skip", person_id: person.person_id, scope })
+                    ownNetworkActions.onSkip()
+                  }}
+                >
                   Skip
                 </Button>
                 <Button variant="bad" shape="pill" size="sm" onClick={() => setConfirmingDelete(true)}>
@@ -244,7 +325,10 @@ function DrawerContent({
             id="drawer-tab-profile"
             aria-selected={activeTab === "profile"}
             aria-controls="drawer-panel-profile"
-            onClick={() => setTab("profile")}
+            onClick={() => {
+              setTab("profile")
+              recordActivity("tab_switch", "Profile", { drawer: "directory_person", tab: "profile" })
+            }}
             className={cn(
               "cursor-pointer whitespace-nowrap rounded-[var(--radius-s)] border px-3 py-1.5 text-center text-xs transition-colors duration-fast",
               activeTab === "profile"
@@ -260,7 +344,13 @@ function DrawerContent({
             id="drawer-tab-relationship"
             aria-selected={activeTab === "relationship"}
             aria-controls="drawer-panel-relationship"
-            onClick={() => setTab("relationship")}
+            onClick={() => {
+              setTab("relationship")
+              recordActivity("tab_switch", "Relationship & timeline", {
+                drawer: "directory_person",
+                tab: "relationship",
+              })
+            }}
             className={cn(
               "inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius-s)] border px-3 py-1.5 text-xs transition-colors duration-fast",
               activeTab === "relationship"

@@ -1,11 +1,11 @@
 import type { ToastMessage } from "@/components/shared"
+import { recordActivity } from "@/lib/activity"
 import { yourScore, type QueuedScore } from "@/lib/searches/feedback"
 import type { ResultRow } from "@/lib/searches/ranking"
 import { isPinned, PIN_TAG } from "@/lib/searches/tags"
 import type { Candidate, FeedbackRecord, Ratings } from "@/types/searches"
 
 import { ScoreDialog } from "../dialogs/ScoreDialog"
-import { SearchFeedbackDialog } from "../dialogs/SearchFeedbackDialog"
 import type { Feedback } from "../hooks/useFeedback"
 import type { SearchTags } from "../hooks/useSearchTags"
 import { TagEditor } from "../toolbar/TagEditor"
@@ -15,6 +15,7 @@ import { PinButton } from "./PinButton"
  *  when it changes (a tag edit, a queued score), not on the page's other renders. */
 export interface RowContext {
   runId: string
+  runTitle: string
   rubric: Ratings["rubric"]
   tags: SearchTags
   queued: ReadonlyMap<string, QueuedScore>
@@ -45,14 +46,29 @@ export function RowTags({ candidate, context }: RowTagsProps) {
         tags={tags.tagged.tags}
         applied={applied}
         disabled={tags.loading}
-        onToggle={(tag) => tags.toggle(id, tag)}
+        onToggle={(tag) => {
+          recordActivity("action", candidate.name, {
+            action: "tag",
+            tag,
+            run_id: context.runId,
+            person_id: id,
+          })
+          tags.toggle(id, tag)
+        }}
         onRemove={tags.remove}
       />
       <PinButton
         name={candidate.name}
         pinned={isPinned(tags.tagged, id)}
         disabled={tags.loading}
-        onToggle={() => tags.toggle(id, PIN_TAG)}
+        onToggle={() => {
+          recordActivity("action", candidate.name, {
+            action: isPinned(tags.tagged, id) ? "unpin" : "pin",
+            run_id: context.runId,
+            person_id: id,
+          })
+          tags.toggle(id, PIN_TAG)
+        }}
       />
     </>
   )
@@ -74,30 +90,17 @@ export function RowScore({ result, candidate, context }: RowScoreProps) {
       rubric={context.rubric}
       score={score?.score ?? null}
       note={score?.note ?? ""}
-      onSaved={context.onSaved}
+      onSaved={(record) => {
+        recordActivity("action", candidate.name, {
+          action: "score",
+          run_id: context.runId,
+          person_id: candidate.person_id,
+          score: record.human_judgment?.score ?? null,
+        })
+        context.onSaved(record)
+      }}
       submit={context.submit}
       onToast={context.onToast}
-    />
-  )
-}
-
-interface RowFlagProps {
-  candidate: Candidate
-  context: RowContext
-}
-
-// A plain run's rows take no score: the feedback flag sits after the tag editor and the pin,
-// styled like the pin, shown on the row's hover (or while focused), and sends a note about the
-// person.
-export function RowFlag({ candidate, context }: RowFlagProps) {
-  return (
-    <SearchFeedbackDialog
-      runId={context.runId}
-      title={[candidate.title, candidate.company].filter(Boolean).join(" · ")}
-      candidate={candidate}
-      submit={context.submit}
-      onToast={context.onToast}
-      className="size-7 min-h-0 min-w-0 shrink-0 border-0 bg-transparent p-0 text-muted-foreground opacity-0 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100 group-data-[open=true]/row:opacity-100"
     />
   )
 }

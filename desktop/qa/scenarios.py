@@ -948,7 +948,65 @@ def accounts_sidebar_attention(app: App) -> None:
         app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
 
 
+def feedback_button(app: App) -> None:
+    """The persistent bottom-right Feedback button sits above open drawers, auto-detects the open
+    person context, accepts typing without triggering page shortcuts, and posts context + activity."""
+    people_open(app)
+    name = app.js("document.querySelector('.name-pencil')?.closest('h2')?.innerText.trim() || ''")
+    if not name:
+        raise Failed("could not read open person name from drawer")
+    if app.shows({"css": f"[aria-label='Send feedback about {name}']"}):
+        raise Failed("legacy inline person feedback flag still present in drawer")
+    app.click({"css": "[data-feedback-button]"})
+    app.wait_for({"css": "[role='dialog']"}, CLICK, "feedback dialog opens above the open drawer")
+    app.wait_for(
+        f"document.querySelector('[role=\"dialog\"]')?.textContent.includes({name!r})",
+        CLICK,
+        "feedback dialog auto-detects the open person",
+    )
+    app.picture("feedback-button")
+    app.js(
+        """(() => {
+            window.__qaFeedbackPost = null;
+            window.__qaFetch = window.fetch;
+            window.fetch = async (input, init) => {
+                const url = typeof input === 'string' ? input : input.url;
+                if (url === '/api/feedback') {
+                    window.__qaFeedbackPost = JSON.parse(String(init?.body || 'null'));
+                    return new Response(JSON.stringify({ status: 'submitted', feedback_id: 'qa-1' }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    });
+                }
+                return window.__qaFetch(input, init);
+            };
+            return true;
+        })()"""
+    )
+    try:
+        app.click({"css": "[role='dialog'] textarea"})
+        app.type("Wrong company shown (jkyd test)")
+        app.click({"css": "[role='dialog'] button[type='submit']"})
+        app.wait_for(
+            "document.querySelector('[role=\"dialog\"]')?.textContent.includes('Sent. Thank you.')",
+            WRITE,
+            "feedback form submits and confirms",
+        )
+        sent = app.js("window.__qaFeedbackPost")
+        if not isinstance(sent, dict) or sent.get("context", {}).get("kind") != "person":
+            raise Failed(f"expected person feedback context, got: {sent!r}")
+        if sent.get("context", {}).get("person", {}).get("name") != name:
+            raise Failed(f"expected context person {name!r}, got: {sent.get('context')!r}")
+        if not sent.get("activity"):
+            raise Failed("expected buffered semantic activity trail on feedback payload")
+        app.click({"css": "[role='dialog'] button", "text": "Done"})
+        app.wait_for("!document.querySelector('[role=\"dialog\"]')", CLICK, "feedback dialog closes")
+    finally:
+        app.js("(window.__qaFetch && (window.fetch = window.__qaFetch), true)")
+
+
 SCENARIOS = {
+    "feedback-button": feedback_button,
     "people-open": people_open,
     "people-menus": people_menus,
     "people-keep-skip": people_keep_skip,

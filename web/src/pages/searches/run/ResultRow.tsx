@@ -10,7 +10,7 @@ import { LinkedInLink } from "./LinkedInLink"
 import { NetworkSources } from "./NetworkSources"
 import { Sparkles } from "lucide-react"
 
-import { RowFlag, RowScore, RowTags, type RowContext } from "./RowActions"
+import { RowScore, RowTags, type RowContext } from "./RowActions"
 import { ScoreCell } from "./ScoreCell"
 
 interface ResultRowProps {
@@ -79,7 +79,6 @@ export const ResultRow = memo(function ResultRow({
                 {candidate ? (
                   <span className="result-tags">
                     <RowTags candidate={candidate} context={context} />
-                    {ranked ? null : <RowFlag candidate={candidate} context={context} />}
                   </span>
                 ) : null}
                 <NetworkSources attribution={candidate?.network_attribution ?? null} name={row.name} />

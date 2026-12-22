@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Check, Pencil, X } from "lucide-react"
 
 import { ProxiedLinkedinAvatar, DrawerClose, LinkedinLink, SourcePill, Tip } from "@/components/shared"
@@ -14,8 +14,6 @@ import { patchPeople, refetchPeople } from "../hooks/usePeopleList"
 interface DrawerHeaderProps {
   row: Person
   detail: PersonDetail | null
-  // The icon actions beside Close.
-  action: ReactNode
   onClose: () => void
   onRefresh: () => void
 }
@@ -174,7 +172,7 @@ function ContactLine({ row }: { row: Person }) {
 
 // Who this is and how to reach them: the row draws it at once; the detail adds the headline,
 // picture, LinkedIn link, and the emails and numbers.
-export function DrawerHeader({ row, detail, action, onClose, onRefresh }: DrawerHeaderProps) {
+export function DrawerHeader({ row, detail, onClose, onRefresh }: DrawerHeaderProps) {
   const avatar = orNone(detail?.avatar_url) ?? (row.avatar_url || undefined)
   const headline = orNone(detail?.headline) ?? [row.title, row.company].filter(Boolean).join(" · ")
   const channels = toChannels(row.channels)
@@ -207,7 +205,6 @@ export function DrawerHeader({ row, detail, action, onClose, onRefresh }: Drawer
         <ContactLine row={row} />
       </div>
       <span className="drawer-top-actions">
-        {action}
         <DrawerClose onClose={onClose} />
       </span>
     </div>

@@ -1,7 +1,7 @@
 import { Fragment, useEffect } from "react"
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom"
 
-import { DebugMenu, ErrorBoundary, Sidebar } from "@/components/shared"
+import { ActivityTracker, DebugMenu, ErrorBoundary, FeedbackButton, Sidebar } from "@/components/shared"
 import { BrokenPage } from "@/components/shared/DebugMenu"
 import { routeExternalLinks } from "@/lib/externalLinks"
 import { isDesktop } from "@/lib/desktop"
@@ -103,6 +103,8 @@ export function App() {
             <Route path="*" element={<Navigate to={HOME.href} replace />} />
           </Route>
         </Routes>
+        <ActivityTracker />
+        <FeedbackButton />
         <DebugMenu />
       </AccountProvider>
     </BrowserRouter>

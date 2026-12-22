@@ -1,17 +1,32 @@
 // The one place responses become values: the review server's error shape and its JSON bodies.
 
+import { recordActivity } from "@/lib/activity"
 import { isRecord } from "@/lib/utils"
+
+function endpointOf(url: string): string | undefined {
+  if (!url) return undefined
+  try {
+    return new URL(url, typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1").pathname
+  } catch {
+    return undefined
+  }
+}
 
 /** The server's message: a JSON `{error}` body, else the plain text, else the page's fallback copy. */
 export async function failure(response: Response, fallback: string): Promise<Error> {
   const text = await response.text()
+  let message = text || fallback
   try {
-    const body: unknown = JSON.parse(text)
-    if (isRecord(body) && typeof body.error === "string") return new Error(body.error)
+    const parsed: unknown = JSON.parse(text)
+    if (isRecord(parsed) && typeof parsed.error === "string") message = parsed.error
   } catch {
     // Not JSON: the text is the message.
   }
-  return new Error(text || fallback)
+  const endpoint = endpointOf(response.url)
+  if (endpoint !== "/api/activity") {
+    recordActivity("error", message, { source: "api", status: response.status, endpoint })
+  }
+  return new Error(message)
 }
 
 /** A caught value's words: an Error's message, else the value as text. */

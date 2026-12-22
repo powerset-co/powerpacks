@@ -1,15 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 
 import type { ToastMessage } from "@/components/shared"
+import { recordActivity } from "@/lib/activity"
 import { isDesktop } from "@/lib/desktop"
+import { useFeedbackScope, type FeedbackFocus } from "@/lib/feedbackContext"
 import { exportScoreOf, queuedScores, withScore } from "@/lib/searches/feedback"
 import { filterRows, keptRows, labelsShown, NO_FILTERS, type ResultFilters } from "@/lib/searches/filters"
 import { panelSections, pondRows, rankResults } from "@/lib/searches/ranking"
 import type { FeedbackRecord, SearchRunPayload } from "@/types/searches"
 
 import { FeedbackStatus } from "../dialogs/FeedbackStatus"
-import { SearchFeedbackDialog } from "../dialogs/SearchFeedbackDialog"
 import type { Feedback } from "../hooks/useFeedback"
 import { searchRunKey, useBadResults } from "../hooks/useSearchRun"
 import { useSearchTags } from "../hooks/useSearchTags"
@@ -90,10 +91,30 @@ export function RunView({ payload, status, feedback, onToast }: RunViewProps) {
     [queryClient, runId],
   )
 
+  const searchFocus = useMemo<FeedbackFocus>(
+    () => ({
+      kind: "search_run",
+      label: search.title || runId,
+      detail: search.company || undefined,
+      run_id: runId,
+      run_title: search.title,
+      pond_index: pondOnly ?? pondAt,
+      show_bad: showBad,
+      filter_text: filters.text.trim() || null,
+    }),
+    [runId, search.title, search.company, pondOnly, pondAt, showBad, filters.text],
+  )
+  useFeedbackScope("search", searchFocus)
+
+  useEffect(() => {
+    recordActivity("search", search.title || runId, { surface: "search_run", run_id: runId })
+  }, [runId, search.title])
+
   const refined = (search.steps.find((step) => step.id === search.current_step)?.parent ?? null) !== null
   const rowContext = useMemo<RowContext>(
     () => ({
       runId,
+      runTitle: search.title,
       rubric: ratings.rubric,
       tags,
       queued,
@@ -102,7 +123,7 @@ export function RunView({ payload, status, feedback, onToast }: RunViewProps) {
       onSaved: saved,
       onToast,
     }),
-    [runId, ratings.rubric, tags, queued, refined, feedback.submit, saved, onToast],
+    [runId, search.title, ratings.rubric, tags, queued, refined, feedback.submit, saved, onToast],
   )
 
   return (
@@ -112,8 +133,22 @@ export function RunView({ payload, status, feedback, onToast }: RunViewProps) {
       mode={results.mode}
       pondAt={pondAt}
       pondOnly={pondOnly}
-      onPond={setPond}
-      onPondOnly={(index: number) => setPondOnly((current) => (current === index ? null : index))}
+      onPond={(index) => {
+        setPond(index)
+        recordActivity("tab_switch", `pond_${index + 1}`, {
+          surface: "search_run",
+          run_id: runId,
+          pond: index + 1,
+        })
+      }}
+      onPondOnly={(index: number) => {
+        setPondOnly((current) => (current === index ? null : index))
+        recordActivity("tab_switch", `pond_${index + 1}`, {
+          surface: "search_run",
+          run_id: runId,
+          pond: index + 1,
+        })
+      }}
       people={people}
       sections={shownSections}
       filtered={shown.length < people}
@@ -136,26 +171,32 @@ export function RunView({ payload, status, feedback, onToast }: RunViewProps) {
           exportScore={exportScoreOf(queued)}
           bad={
             search.bad_count > 0
-              ? { count: search.bad_count, shown: showBad, onToggle: setShowBad }
+              ? {
+                  count: search.bad_count,
+                  shown: showBad,
+                  onToggle: (next) => {
+                    setShowBad(next)
+                    recordActivity("tab_switch", next ? "bad_results" : "results", {
+                      surface: "search_run",
+                      run_id: runId,
+                      tab: next ? "bad" : "good",
+                    })
+                  },
+                }
               : undefined
           }
-          onFiltersChange={setFilters}
+          onFiltersChange={(next) => {
+            setFilters(next)
+            if (next.text.trim() && next.text !== filters.text) {
+              recordActivity("search", next.text.trim(), { surface: "search_results", run_id: runId })
+            }
+          }}
           onUntag={tags.untag}
           onClearTags={tags.clear}
           onAnnounce={onToast}
         />
       }
-      headerActions={
-        <>
-          <FeedbackStatus runId={runId} feedback={feedback} onToast={onToast} />
-          <SearchFeedbackDialog
-            runId={runId}
-            title={search.title}
-            submit={feedback.submit}
-            onToast={onToast}
-          />
-        </>
-      }
+      headerActions={<FeedbackStatus runId={runId} feedback={feedback} onToast={onToast} />}
       trail={
         isDesktop() ? (
           <ChatStepTrail search={search} status={status} />

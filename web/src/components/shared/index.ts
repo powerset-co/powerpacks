@@ -1,4 +1,5 @@
 export { ActionBar, ActionBarRule } from "./ActionBar"
+export { ActivityTracker } from "./ActivityTracker"
 export { Appear } from "./Appear"
 export { Avatar } from "./Avatar"
 export { ProxiedImage, ProxiedLinkedinAvatar, type AvatarSize } from "./ProxiedLinkedinAvatar"
@@ -18,6 +19,7 @@ export { HydratedProfileSections, type HydratedProfileSectionsProps } from "./Hy
 export { LocalRelationshipSections } from "./LocalRelationshipSections"
 export { EmptyState } from "./EmptyState"
 export { ErrorBoundary } from "./ErrorBoundary"
+export { FeedbackButton } from "./FeedbackButton"
 export { FeedbackFooter } from "./FeedbackFooter"
 export { FeedbackForm } from "./FeedbackForm"
 export { CHIP, ReadRow, Row, TraitChips } from "./FilterRows"

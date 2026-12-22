@@ -29,7 +29,6 @@ import { useDismiss } from "@/hooks/useDismiss"
 import { cn } from "@/lib/utils"
 
 import { Button } from "../ui/button"
-import { AppFeedback } from "./AppFeedback"
 import { Avatar } from "./Avatar"
 import { CheckIcon, CLOSE_MARK } from "./icons/actions"
 import { CirclePlus, TrendingUp } from "lucide-react"
@@ -441,7 +440,6 @@ function Profile({ rail }: { rail: boolean }) {
     onSettled: () => client.invalidateQueries({ queryKey: ACCOUNT_KEY }),
   })
   const [menu, setMenu] = useState(false)
-  const [feedback, setFeedback] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const close = useCallback(() => setMenu(false), [])
@@ -500,14 +498,6 @@ function Profile({ rail }: { rail: boolean }) {
           Hill climb
         </MenuItem>
       )}
-      <MenuItem
-        onClick={() => {
-          close()
-          setFeedback(true)
-        }}
-      >
-        Send feedback
-      </MenuItem>
       <div className="my-1.5 border-t border-line" />
       <MenuItem
         disabled={busy || data === undefined}
@@ -543,7 +533,6 @@ function Profile({ rail }: { rail: boolean }) {
             {problem}
           </span>
         )}
-        <AppFeedback open={feedback} onOpenChange={setFeedback} />
       </div>
     )
   }
@@ -586,7 +575,6 @@ function Profile({ rail }: { rail: boolean }) {
         </Button>
       )}
       {items}
-      <AppFeedback open={feedback} onOpenChange={setFeedback} />
     </div>
   )
 }
