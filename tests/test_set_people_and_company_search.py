@@ -29,13 +29,23 @@ class TemporalAndPeopleSearchTests(unittest.TestCase):
         self.assertIs(filters.get("is_current_role"), True)
         self.assertNotIn("is_current_company", filters)
 
-    def test_role_only_current_trait_still_sets_both_current_flags(self) -> None:
+    def test_role_only_current_trait_does_not_cross_copy_onto_company(self) -> None:
+        # Role and company temporal flags are strictly independent — a role trait
+        # never cross-copies onto is_current_company.
         filters = apply_trait_currentness(
             {"company_names": ["Stripe"]},
             [{"value": "Software engineer", "temporal": "current", "meaning": "role"}],
         )
         self.assertIs(filters.get("is_current_role"), True)
-        self.assertIs(filters.get("is_current_company"), True)
+        self.assertNotIn("is_current_company", filters)
+
+        # Explicit company temporal sets is_current_company without cross-copying onto role.
+        company_cur = apply_trait_currentness(
+            {"company_names": ["Stripe"]},
+            [{"value": "Works at Stripe", "temporal": "current", "meaning": "company"}],
+        )
+        self.assertNotIn("is_current_role", company_cur)
+        self.assertIs(company_cur.get("is_current_company"), True)
 
     def test_local_company_people_query_filters_current_and_past_before_paging(self) -> None:
         class FakeStore:

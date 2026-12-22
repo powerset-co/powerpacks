@@ -24,6 +24,8 @@ _ROOT = Path(__file__).resolve().parents[4]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))  # for packs.search.core
 
+from packs.search.core.role_routing import resolve_role_shortcut  # noqa: E402
+
 K_RRF = 60
 # network-search-api's people TurboPufferHybridConfig banding values.
 ROLE_BAND_SIZE = 30
@@ -1395,11 +1397,12 @@ class LocalDuckDBSearchStore:
 
     def _uses_regex_patterns(self, payload: dict[str, Any]) -> bool:
         role_function = str(payload.get("role_function") or "").strip().lower()
-        role_ids = {str(value).strip().lower() for value in payload.get("role_ids") or [] if value}
+        is_founder_shortcut, _ = resolve_role_shortcut(payload.get("role_ids") or [])
         # network-search-api disables regex pattern execution for the founder
         # shortcut; mirror that before adding local regex rows so founder title
-        # filters do not get misleading regex provenance.
-        if role_function == "founder" or "founder" in role_ids:
+        # filters do not get misleading regex provenance, while keeping regex
+        # matching enabled for mixed queries like ["founder", "software_engineer"].
+        if role_function == "founder" or is_founder_shortcut:
             return False
         return bool(payload.get("role_core_patterns") or payload.get("role_adjacent_patterns"))
 

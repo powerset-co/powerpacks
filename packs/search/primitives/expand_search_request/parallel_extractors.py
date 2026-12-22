@@ -38,6 +38,13 @@ from packs.search.core.location import (  # noqa: E402
     metro_vocabulary,
     unambiguous_metro_areas_for_city,
 )
+from packs.search.core.role_routing import (  # noqa: E402
+    CSUITE_BY_ROLE_ID,
+    CSUITE_EXPANSION,
+    CSUITE_ROLE_IDS,
+    derive_role_function as _derive_role_function,
+    resolve_role_shortcut as _resolve_role_shortcut,
+)
 from packs.search.primitives.deep_search.location_scope import (  # noqa: E402
     prefer_metro_area_filters,
 )
@@ -58,48 +65,7 @@ FOUNDER_SEMANTIC_QUERY = (
     "member, owns equity as a founder, made early strategic decisions, hired initial team, raised funding or "
     "bootstrapped"
 )
-CSUITE_EXPANSION = {
-    "ceo": {
-        "display": "Chief Executive Officer",
-        "role_id": "chief_executive_officer",
-        "bm25": ["CEO", "Chief Executive Officer", "president", "managing director"],
-    },
-    "cto": {
-        "display": "Chief Technology Officer",
-        "role_id": "chief_technology_officer",
-        "bm25": ["CTO", "Chief Technology Officer", "SVP Engineering"],
-    },
-    "cfo": {
-        "display": "Chief Financial Officer",
-        "role_id": "chief_financial_officer",
-        "bm25": ["CFO", "Chief Financial Officer", "head of finance"],
-    },
-    "cmo": {
-        "display": "Chief Marketing Officer",
-        "role_id": "chief_marketing_officer",
-        "bm25": ["CMO", "Chief Marketing Officer", "VP Marketing"],
-    },
-    "coo": {
-        "display": "Chief Operating Officer",
-        "role_id": "chief_operating_officer",
-        "bm25": ["COO", "Chief Operating Officer", "head of operations"],
-    },
-    "cpo": {
-        "display": "Chief Product Officer",
-        "role_id": "chief_product_officer",
-        "bm25": ["CPO", "Chief Product Officer", "VP Product"],
-    },
-    "cro": {
-        "display": "Chief Revenue Officer",
-        "role_id": "chief_revenue_officer",
-        "bm25": ["CRO", "Chief Revenue Officer", "head of revenue"],
-    },
-    "ciso": {
-        "display": "Chief Information Security Officer",
-        "role_id": "chief_information_security_officer",
-        "bm25": ["CISO", "Chief Information Security Officer"],
-    },
-}
+
 ROLE_ID_TITLE_INJECTIONS = {
     "researcher": ["Research Fellow", "Postdoctoral Fellow"],
     "ai_researcher": ["Research Scientist", "Research Fellow"],
@@ -193,6 +159,11 @@ Select the best combination of:
 - Parse the candidate population separately from any person or organization they support, report to,
   sell to, recruit for, advise, or build for. A role or level in that relationship's object is context,
   not another candidate role: never add it to role_ids, bm25_queries, departments, or seniority.
+  - "executive assistant to founders" or "executive assistant to CEO" → role_ids=[admin_assistant] (NOT founder or chief_executive_officer)
+  - "chief of staff to CEO" or "chief of staff supporting founders" → role_ids=[chief_of_staff] (NOT chief_executive_officer or founder)
+  - "lawyers advising founders" → role_ids=[attorney] (NOT founder)
+  - "CEOs who previously worked as an executive assistant" → role_ids=[chief_executive_officer] (the candidate's target role IS CEO)
+  - "founding engineer" or "founding engineers" → role_ids=[software_engineer], seniority=[senior, staff, principal] (NOT founder — founding engineer is an early engineering hire, not a company founder)
 - For an explicitly hybrid query, preserve both sides. Include the named occupation and at most one
   conventional occupation whose titles are direct evidence of the second capability. This is not
   permission to add generic adjacent roles; every included role must evidence an explicit side of the
@@ -551,42 +522,6 @@ def _normalize_seniority_bands(items: list[Any]) -> list[str]:
         if item not in (None, "")
     ]
     return _dedupe_strings([_SENIORITY_CANONICAL.get(item, item) for item in collapsed])
-
-
-def _relationship_target_csuite_ids(query: str) -> set[str]:
-    """Find C-suite titles that name a relationship target, not the candidate."""
-    q_lower = " ".join(query.lower().split())
-    markers = (
-        r"assistant(?:s)?(?:\s+or\s+\w+)?\s+to",
-        r"support(?:s|ed|ing)?",
-        r"report(?:s|ed|ing)?\s+to",
-        r"sell(?:s|ing)?\s+to",
-        r"recruit(?:s|ed|ing)?\s+for",
-        r"advis(?:e|es|ed|ing)",
-        r"build(?:s|ing)?\s+for",
-    )
-    prefix = r"(?:" + "|".join(markers) + r")\s+(?:the\s+|an?\s+)?"
-    targets: set[str] = set()
-    for abbrev, spec in CSUITE_EXPANSION.items():
-        terms = (re.escape(abbrev), re.escape(str(spec["display"]).lower()))
-        if re.search(prefix + r"(?:" + "|".join(terms) + r")s?\b", q_lower):
-            targets.add(str(spec["role_id"]))
-    return targets
-
-
-def _detect_csuite_expansions(query: str) -> list[dict[str, Any]]:
-    q_lower = query.lower().strip()
-    relationship_targets = _relationship_target_csuite_ids(query)
-    words: set[str] = set()
-    for word in re.findall(r"[a-z]+", q_lower):
-        words.add(word)
-        if word.endswith("s") and len(word) > 3:
-            words.add(word[:-1])
-    return [
-        spec for abbrev, spec in CSUITE_EXPANSION.items()
-        if str(spec["role_id"]) not in relationship_targets
-        and (abbrev in words or spec["display"].lower() in q_lower)
-    ]
 
 
 _LEADERSHIP_SENIORITY_BANDS = frozenset({"manager", "director", "vice-president", "c-suite"})
@@ -1002,82 +937,18 @@ def role_core_patterns_from_bm25(queries: list[str]) -> list[dict[str, Any]]:
     return [{"regex": "\\b(" + "|".join(escaped) + ")\\b", "examples": examples[:15]}]
 
 
-# network-search-api api_v2/routes/search_v3.py _ROLE_FUNCTION_MAP.
-_ROLE_FUNCTION_MAP = {
-    "founder": "founder",
-    "executive": "founder",
-    "engineer": "engineer",
-    "software_engineer": "engineer",
-    "backend_engineer": "engineer",
-    "frontend_engineer": "engineer",
-    "fullstack_engineer": "engineer",
-    "mobile_engineer": "engineer",
-    "embedded_engineer": "engineer",
-    "devops_engineer": "engineer",
-    "sre": "engineer",
-    "platform_engineer": "engineer",
-    "infrastructure_engineer": "engineer",
-    "security_engineer": "engineer",
-    "data_scientist": "data_ml",
-    "ml_engineer": "data_ml",
-    "data_engineer": "data_ml",
-    "data_analyst": "data_ml",
-    "ai_researcher": "data_ml",
-    "product_manager": "product",
-    "product_designer": "product",
-    "ux_designer": "product",
-    "marketing_manager": "marketing",
-    "growth_marketer": "marketing",
-    "content_marketer": "marketing",
-    "sales_representative": "sales",
-    "account_executive": "sales",
-    "sales_manager": "sales",
-}
-
-
-def _derive_role_function(role_ids: list[str], departments: list[str]) -> str | None:
-    """Cloud's _derive_role_function: role_function from agent role ids, then department."""
-    if not role_ids:
-        return None
-    if "founder" in role_ids:
-        return "founder"
-    for role_id in role_ids:
-        if role_id in _ROLE_FUNCTION_MAP:
-            return _ROLE_FUNCTION_MAP[role_id]
-    if departments and departments[0] != "general":
-        return departments[0]
-    return None
-
-
 def _apply_role_expansion_parity(filters: dict[str, Any], query: str) -> None:
     """Apply prod-compatible deterministic role expansion to local query output.
 
-    This covers the parts of prod role expansion that can be unit-tested without
-    live TurboPuffer/title-clustering access: founder and C-suite short-circuits,
-    canonical role_ids, BM25 aliases, role function, and regex preview patterns.
+    Drives founder and C-suite shortcuts purely from Phase-1 LLM `role_ids`
+    (matching Cloud's `entity_mapper_v2._resolve_role_shortcut` with zero raw-query
+    regex overrides), plus canonical BM25 aliases, role function, and regex preview
+    patterns.
     """
-    relationship_targets = _relationship_target_csuite_ids(query)
-    if relationship_targets:
-        filters["role_ids"] = [
-            role_id for role_id in filters.get("role_ids") or []
-            if str(role_id) not in relationship_targets
-        ]
-        target_aliases = {
-            str(alias).lower()
-            for spec in CSUITE_EXPANSION.values()
-            if str(spec["role_id"]) in relationship_targets
-            for alias in spec["bm25"]
-        }
-        filters["bm25_queries"] = [
-            phrase for phrase in filters.get("bm25_queries") or []
-            if str(phrase).lower() not in target_aliases
-        ]
     role_ids = _dedupe_strings(filters.get("role_ids") or [])
-    role_ids_lower = {role_id.lower() for role_id in role_ids}
-    csuite_expansions = [spec for spec in _detect_csuite_expansions(query)
-                         if spec["role_id"] in role_ids_lower]
+    is_founder, csuite_expansions = _resolve_role_shortcut(role_ids)
+    is_csuite = bool(csuite_expansions) and not is_founder
 
-    is_founder = bool(role_ids_lower & {"founder", "cofounder", "co-founder"})
     if is_founder:
         csuite_bm25 = [bm25 for spec in csuite_expansions for bm25 in spec["bm25"]]
         # Cloud: founder role_id plus any C-suite ids named (founder CEOs whose
@@ -1088,7 +959,7 @@ def _apply_role_expansion_parity(filters: dict[str, Any], query: str) -> None:
             filters["semantic_query"] = FOUNDER_SEMANTIC_QUERY
         filters["role_function"] = "founder"
         filters.pop("seniority_bands", None)
-    elif csuite_expansions:
+    elif is_csuite:
         display_values = [spec["display"] for spec in csuite_expansions]
         filters["csuite_shortcut_role_id"] = csuite_expansions[0]["role_id"]
         filters["role_ids"] = _dedupe_strings([spec["role_id"] for spec in csuite_expansions])

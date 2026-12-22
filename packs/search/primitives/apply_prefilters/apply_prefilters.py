@@ -161,8 +161,13 @@ def company_people_payload(
     people_payload["search_mode"] = "COMPANY_INTERSECTION"
     if base_candidate_ids:
         people_payload["base_candidate_ids"] = base_candidate_ids
+    # Company-people / company-adjacency queries are scoped by is_current_company
+    # only — never inherit is_current_role=True when company temporal is all-time.
+    people_payload.pop("is_current_role", None)
     if payload.get("is_current_company") is not None:
-        people_payload["is_current_role"] = bool(payload.get("is_current_company"))
+        people_payload["is_current_company"] = bool(payload.get("is_current_company"))
+    else:
+        people_payload.pop("is_current_company", None)
     if not include_role_filters:
         for key in ["role_ids", "role_tracks", "semantic_query", "bm25_queries"]:
             people_payload.pop(key, None)
