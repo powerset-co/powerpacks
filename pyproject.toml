@@ -1,6 +1,6 @@
 [project]
 name = "powerpacks"
-version = "3.85.0"
+version = "3.86.0"
 description = "Portable people-search skills, primitives, schemas, and contracts for agent runtimes."
 readme = "README.md"
 license = "MIT"

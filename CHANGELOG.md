@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.86.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.85.0...powerpacks-v3.86.0) (2026-12-22)
+
+
+### Features
+
+* **indexing,search:** expand curated company canon to 9,822 companies and normalize local customer_types aliases ([#1361](https://github.com/powerset-co/powerpacks/issues/1361)) ([c9c96da](https://github.com/powerset-co/powerpacks/commit/c9c96dad1e50c5a7b7002732d108da5b15991030))
+* **privacy,people:** restore Skip vs Delete, durable suppression ledger, real-time scrub, and Show deleted filter ([#1366](https://github.com/powerset-co/powerpacks/issues/1366)) ([6303dd5](https://github.com/powerset-co/powerpacks/commit/6303dd59c5303c89394ec1da2805e1b33599b77f))
+* **web,feedback:** unify feedback button with activity log ([#1365](https://github.com/powerset-co/powerpacks/issues/1365)) ([a8fe032](https://github.com/powerset-co/powerpacks/commit/a8fe032df62c3f694de60563dd84623fb686f64d))
+
+
+### Bug Fixes
+
+* **search:** align local founder COMPANY_UNION mode with Cloud and route &lt;City&gt;-based roles to person location ([#1364](https://github.com/powerset-co/powerpacks/issues/1364)) ([a9c6e34](https://github.com/powerset-co/powerpacks/commit/a9c6e34ddfe42bc97024d4dd88bce4446bd6aed3))
+* **search:** disable customer_types filtering, fix location/seniority extraction and city-state/metro fallbacks ([#1363](https://github.com/powerset-co/powerpacks/issues/1363)) ([8038739](https://github.com/powerset-co/powerpacks/commit/8038739150d4605ea866999929d6143a86656b06))
+
 ## [3.85.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.84.0...powerpacks-v3.85.0) (2026-12-21)
 
 
