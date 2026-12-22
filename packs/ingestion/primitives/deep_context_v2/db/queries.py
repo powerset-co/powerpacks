@@ -110,16 +110,25 @@ def channels_present(conn: sqlite3.Connection) -> set[str]:
     return channels
 
 
-def candidates_to_collect(conn: sqlite3.Connection, limit: int) -> list[Person]:
-    """Every non-owner candidate as a Person: its normalized emails and phones (the keys the message
-    readers match on) and its channels (which stores to open). Nobody builds a dossier on the operator."""
+def candidates_to_collect(
+    conn: sqlite3.Connection,
+    limit: int,
+    *,
+    excluded_candidate_ids: frozenset[str] = frozenset(),
+) -> list[Person]:
+    """Every non-owner, non-deleted candidate as a Person: its normalized emails and phones (the keys the message
+    readers match on) and its channels (which stores to open). Nobody builds a dossier on the operator or a deleted person."""
     people: list[Person] = []
     for row in conn.execute(
         "SELECT candidate_id, display_name FROM candidates WHERE is_owner = 0 AND candidate_id IN "
-        "(SELECT candidate_id FROM candidate_sources WHERE source != 'linkedin') ORDER BY candidate_id LIMIT ?",
+        "(SELECT candidate_id FROM candidate_sources WHERE source != 'linkedin') "
+        "AND candidate_id NOT IN (SELECT p.candidate_id FROM current_parent p JOIN deleted_parents d USING (parent_id)) "
+        "ORDER BY candidate_id LIMIT ?",
         (limit,),
     ):
         candidate_id: str = row["candidate_id"]
+        if candidate_id in excluded_candidate_ids:
+            continue
         emails: list[str] = []
         phones: list[str] = []
         for identifier in conn.execute(

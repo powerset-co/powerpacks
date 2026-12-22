@@ -4,6 +4,7 @@ import { body, failure } from "@/lib/api/http"
 import { lastBucket, warmthBucket } from "@/lib/people/facets"
 import {
   PERSON_COLUMNS,
+  type CloudSyncOutcome,
   type NameResult,
   type PeoplePage,
   type PeoplePagePayload,
@@ -102,23 +103,28 @@ export async function fetchPersonDetail(id: string, signal?: AbortSignal): Promi
   return body<PersonDetail>(response)
 }
 
-/** Deletes each parent's family from the store for good; returns how many were deleted. */
-export async function deletePeople(ids: readonly string[]): Promise<number> {
+export interface DeletePeopleResponse {
+  deleted: number
+  cloud_sync?: CloudSyncOutcome
+}
+
+/** Deletes each parent's family permanently, scrubbing local search and Powerset cloud. */
+export async function deletePeople(ids: readonly string[]): Promise<DeletePeopleResponse> {
   const response = await fetch(`${API}delete`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ids }),
   })
   if (!response.ok) throw await failure(response, "Try again.")
-  return (await body<{ deleted: number }>(response)).deleted
+  return body<DeletePeopleResponse>(response)
 }
 
 export interface WriteWorthResponse {
   rows: WorthResult[]
-  deleted?: number
+  cloud_sync?: CloudSyncOutcome
 }
 
-/** Writes the human's worth call for each parent; Skip ('no') soft-deletes them and returns `deleted`. */
+/** Writes the human's worth call ('yes' = Keep, 'no' = Skip) for each parent. */
 export async function writeWorth(ids: readonly string[], worth: Worth): Promise<WriteWorthResponse> {
   const response = await fetch(`${API}worth`, {
     method: "POST",
@@ -127,4 +133,54 @@ export async function writeWorth(ids: readonly string[], worth: Worth): Promise<
   })
   if (!response.ok) throw await failure(response, "Try again.")
   return body<WriteWorthResponse>(response)
+}
+
+export interface UnsuppressResponse {
+  restored: number
+  cloud_sync?: CloudSyncOutcome
+}
+
+/** Restores deleted (or skipped) people by parent_id or suppression_id. */
+export async function unsuppressPeople(ids: readonly string[]): Promise<UnsuppressResponse> {
+  const response = await fetch(`${API}unsuppress`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  })
+  if (!response.ok) throw await failure(response, "Couldn't restore.")
+  return body<UnsuppressResponse>(response)
+}
+
+export interface SuppressDirectoryPersonInput {
+  action: "delete" | "skip"
+  person_id?: string
+  public_identifier?: string
+  parent_id?: string
+  name?: string
+  headline?: string
+  company?: string
+  location?: string
+  avatar_url?: string
+  emails?: readonly string[]
+  phones?: readonly string[]
+}
+
+export interface SuppressDirectoryPersonResponse {
+  action: "delete" | "skip"
+  matched_parent_id: string | null
+  suppressed: boolean
+  cloud_sync?: CloudSyncOutcome
+}
+
+/** Skips or deletes an own-network contact from the Set People drawer. */
+export async function suppressDirectoryPerson(
+  input: SuppressDirectoryPersonInput,
+): Promise<SuppressDirectoryPersonResponse> {
+  const response = await fetch(`${API}suppress`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) throw await failure(response, "Try again.")
+  return body<SuppressDirectoryPersonResponse>(response)
 }

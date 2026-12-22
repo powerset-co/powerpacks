@@ -25,6 +25,8 @@ interface FilterBarProps {
   // The Filters menu: which kinds of people are hidden, and the switch for one.
   hide: ReadonlySet<HideKey>
   onHide: (key: HideKey) => void
+  showDeleted: boolean
+  onShowDeleted: () => void
   // A line before the count while something the filters read is unavailable.
   notice: ReactNode
   // Refresh signals and Share network, at the line's right end.
@@ -33,8 +35,19 @@ interface FilterBarProps {
 
 const KIND = facetOf("relationship_kind")
 
-// The Filters menu: one switch per HIDES entry; the button counts the ones on.
-function FiltersMenu({ hide, onHide }: { hide: ReadonlySet<HideKey>; onHide: (key: HideKey) => void }) {
+// The Filters menu: one switch per HIDES entry plus Show deleted people; the button counts active switches.
+function FiltersMenu({
+  hide,
+  onHide,
+  showDeleted,
+  onShowDeleted,
+}: {
+  hide: ReadonlySet<HideKey>
+  onHide: (key: HideKey) => void
+  showDeleted: boolean
+  onShowDeleted: () => void
+}) {
+  const activeCount = hide.size + (showDeleted ? 1 : 0)
   return (
     <Popover>
       <PopoverTrigger
@@ -42,7 +55,7 @@ function FiltersMenu({ hide, onHide }: { hide: ReadonlySet<HideKey>; onHide: (ke
         data-filters
         className="flex h-8 items-center gap-2 rounded-[var(--radius-s)] border border-line-strong bg-background pl-2.5 pr-2 text-[13px] text-foreground"
       >
-        {hide.size ? `Filters · ${hide.size}` : "Filters"}
+        {activeCount ? `Filters · ${activeCount}` : "Filters"}
         <ChevronDown className="h-4 w-4 opacity-50" />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto min-w-56 p-2">
@@ -55,6 +68,10 @@ function FiltersMenu({ hide, onHide }: { hide: ReadonlySet<HideKey>; onHide: (ke
             {text}
           </Label>
         ))}
+        <Label className="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-s)] px-2 py-2 text-[13px] font-normal hover:bg-muted">
+          <Checkbox checked={showDeleted} onCheckedChange={() => onShowDeleted()} />
+          Show deleted people
+        </Label>
       </PopoverContent>
     </Popover>
   )
@@ -77,6 +94,8 @@ export const FilterBar = memo(
         onRelationship,
         hide,
         onHide,
+        showDeleted,
+        onShowDeleted,
         notice,
         actions,
       },
@@ -123,7 +142,7 @@ export const FilterBar = memo(
               })),
             ]}
           />
-          <FiltersMenu hide={hide} onHide={onHide} />
+          <FiltersMenu hide={hide} onHide={onHide} showDeleted={showDeleted} onShowDeleted={onShowDeleted} />
           {notice}
           <span className="bar-count num" data-count aria-live="polite">
             {shown === totals[tab] ? "" : countOf(shown, totals[tab], "person")}

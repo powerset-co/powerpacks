@@ -8,11 +8,13 @@ export type OperatorLinkedAccounts = Partial<Record<LeaderboardSourceKey, readon
 export interface OperatorAccountsDirectory {
   byId: ReadonlyMap<string, OperatorLinkedAccounts>
   byName: ReadonlyMap<string, OperatorLinkedAccounts>
+  currentUserOperatorId?: string | null
 }
 
 const EMPTY_DIRECTORY: OperatorAccountsDirectory = {
   byId: new Map(),
   byName: new Map(),
+  currentUserOperatorId: null,
 }
 
 function normalizeName(name: string): string {
@@ -29,8 +31,13 @@ function extractAccounts(payload: unknown): OperatorAccountsDirectory {
   }
   const byId = new Map<string, OperatorLinkedAccounts>()
   const byName = new Map<string, OperatorLinkedAccounts>()
+  let currentUserOperatorId: string | null = null
   for (const entry of payload.entries) {
-    if (!isRecord(entry) || !isRecord(entry.sources)) continue
+    if (!isRecord(entry)) continue
+    if (entry.is_current_user === true && typeof entry.operator_id === "string" && entry.operator_id) {
+      currentUserOperatorId = entry.operator_id
+    }
+    if (!isRecord(entry.sources)) continue
     const record: OperatorLinkedAccounts = {}
     for (const key of ["gmail", "whatsapp", "imessage", "linkedin"] as const) {
       const status = entry.sources[key]
@@ -45,7 +52,7 @@ function extractAccounts(payload: unknown): OperatorAccountsDirectory {
     if (typeof entry.operator_id === "string" && entry.operator_id) byId.set(entry.operator_id, record)
     if (typeof entry.name === "string" && entry.name) byName.set(normalizeName(entry.name), record)
   }
-  return { byId, byName }
+  return { byId, byName, currentUserOperatorId }
 }
 
 /**

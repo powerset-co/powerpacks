@@ -44,6 +44,7 @@ export const PersonRow = memo(function PersonRow({
       data-focus={focused}
       data-open={open}
       data-pending={pending}
+      data-deleted={row.deleted || undefined}
       onClick={() => onOpen(row.parent_id, index)}
     >
       <div role="cell" className="c-check check">

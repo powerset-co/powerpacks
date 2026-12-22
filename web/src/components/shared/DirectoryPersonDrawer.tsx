@@ -3,6 +3,7 @@ import { ArrowUpRight } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { Link, useInRouterContext } from "react-router-dom"
 
+import { Button } from "@/components/ui/button"
 import { useDrawerSwap } from "@/hooks/useDrawerSwap"
 import { errorText } from "@/lib/api/http"
 import { fetchSetPersonDetail, hasLocalRelationshipContent, type SetPersonDetail } from "@/lib/api/setPeople"
@@ -29,19 +30,34 @@ export interface DirectoryPersonTarget {
   public_identifier?: string | null
 }
 
+export interface OwnNetworkActions {
+  onSkip: () => void
+  onDelete: () => void
+  busy?: boolean
+  busyLabel?: string | null
+}
+
 export interface DirectoryPersonDrawerProps {
   /** "local" or a Powerset set id. */
   scope: string
   selected: DirectoryPersonTarget | null
   operators: readonly OperatorAttributionItem[]
   onClose: () => void
+  /** Passed only from Set People for contacts belonging to the signed-in user's own network. */
+  ownNetworkActions?: OwnNetworkActions
 }
 
 /**
  * Shared hydrated person drawer for Companies (Local & Cloud) and People (Cloud Set).
  * Shows the same avatar header, Connected via cards, Work experience, About, and Education everywhere.
  */
-export function DirectoryPersonDrawer({ scope, selected, operators, onClose }: DirectoryPersonDrawerProps) {
+export function DirectoryPersonDrawer({
+  scope,
+  selected,
+  operators,
+  onClose,
+  ownNetworkActions,
+}: DirectoryPersonDrawerProps) {
   const open = selected !== null
   const next = useMemo(() => ({ selected, operators }), [selected, operators])
   const swap = useDrawerSwap(selected?.person_id ?? null, next, open)
@@ -72,6 +88,7 @@ export function DirectoryPersonDrawer({ scope, selected, operators, onClose }: D
           person={shown}
           operators={shownOps}
           onClose={onClose}
+          ownNetworkActions={ownNetworkActions}
         />
       ) : null}
     </Drawer>
@@ -83,11 +100,13 @@ function DrawerContent({
   person,
   operators,
   onClose,
+  ownNetworkActions,
 }: {
   scope: string
   person: DirectoryPersonTarget
   operators: readonly OperatorAttributionItem[]
   onClose: () => void
+  ownNetworkActions?: OwnNetworkActions
 }) {
   const detail = useQuery({
     queryKey: ["directory-person-detail", scope, person.person_id, person.public_identifier ?? ""],
@@ -103,6 +122,7 @@ function DrawerContent({
   const data: SetPersonDetail | undefined = detail.data
   const inRouter = useInRouterContext()
   const [tab, setTab] = useState<DrawerTab>("profile")
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
   const hc = data?.hydrated_context ?? null
   const localContext = scope === "local" ? (data?.local_context ?? null) : null
   const name = hc?.name ?? data?.full_name ?? person.name
@@ -164,6 +184,53 @@ function DrawerContent({
         </div>
         <DrawerClose onClose={onClose} />
       </div>
+
+      {ownNetworkActions ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface-1 px-3 py-2"
+          aria-busy={ownNetworkActions.busy ? true : undefined}
+        >
+          {ownNetworkActions.busy ? (
+            <span className="text-xs text-muted-foreground" aria-live="polite">
+              {ownNetworkActions.busyLabel ?? "Scrubbing from local search and Powerset cloud…"}
+            </span>
+          ) : confirmingDelete ? (
+            <>
+              <span className="text-xs text-foreground">
+                Delete {name} from your network and Powerset cloud?
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="bad"
+                  shape="pill"
+                  size="sm"
+                  onClick={() => {
+                    setConfirmingDelete(false)
+                    ownNetworkActions.onDelete()
+                  }}
+                >
+                  Confirm delete
+                </Button>
+                <Button variant="ghost" shape="pill" size="sm" onClick={() => setConfirmingDelete(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <span className="text-xs text-muted-foreground">In your network</span>
+              <div className="flex items-center gap-1.5">
+                <Button shape="pill" size="sm" onClick={ownNetworkActions.onSkip}>
+                  Skip
+                </Button>
+                <Button variant="bad" shape="pill" size="sm" onClick={() => setConfirmingDelete(true)}>
+                  Delete
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      ) : null}
 
       {hasLocalContent ? (
         <div

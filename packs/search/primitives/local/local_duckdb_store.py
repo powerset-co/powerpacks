@@ -190,6 +190,7 @@ class LocalDuckDBSearchStore:
         self.conn = duckdb.connect(self.db_path, read_only=read_only)
         self._table_exists_cache: dict[str, bool] = {}
         self._table_columns_cache: dict[str, dict[str, str]] = {}
+        self._suppressed_ids_cache: list[str] | None = None
 
     def fork(self) -> "LocalDuckDBSearchStore":
         """Return a store sharing this store's database instance via a cursor.
@@ -207,6 +208,7 @@ class LocalDuckDBSearchStore:
         clone.conn = self.conn.cursor()
         clone._table_exists_cache = self._table_exists_cache if self.read_only else {}
         clone._table_columns_cache = self._table_columns_cache if self.read_only else {}
+        clone._suppressed_ids_cache = self._suppressed_ids_cache if self.read_only else None
         return clone
 
     def namespace(self, logical_name: str) -> LocalDuckDBNamespace:
@@ -607,6 +609,99 @@ class LocalDuckDBSearchStore:
             fields.update(self.FIELD_ALIASES.get(field, []))
         return ", ".join(self._quote_ident(field) for field in columns if field in fields)
 
+    def _suppressed_person_ids(self) -> list[str]:
+        """Return DuckDB person_ids actively deleted or skipped (query-time privacy safety net)."""
+        if self._suppressed_ids_cache is not None:
+            return self._suppressed_ids_cache
+        suppressed: set[str] = set()
+        slugs: set[str] = set()
+        try:
+            from packs.indexing.lib.identity import stable_person_id, stable_person_id_from_key
+            from packs.ingestion.primitives.privacy.suppressions import load_suppression_index
+            from packs.ingestion.schemas.people_schema import extract_public_identifier
+
+            db_file = Path(self.db_path).resolve()
+            data_root = db_file.parent.parent if db_file.parent.name == "search-index" else db_file.parent
+            idx = load_suppression_index(data_root, kinds=("delete", "skip"))
+            suppressed.update(pid.lower() for pid in idx.person_ids if pid)
+            slugs.update(s.lower() for s in idx.slugs if s)
+            for slug in idx.slugs:
+                suppressed.add(stable_person_id(public_identifier=slug).lower())
+
+            import sqlite3
+
+            dc_path = next(
+                (p for p in (data_root / "deep-context" / "deep-context-v2.sqlite", db_file.parent / "deep-context-v2.sqlite") if p.is_file()),
+                None,
+            )
+            if dc_path is not None:
+                try:
+                    dc_conn = sqlite3.connect(f"file:{dc_path}?mode=ro", uri=True, timeout=2.0)
+                    try:
+                        objs = {str(r[0]) for r in dc_conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')").fetchall()}
+                        parts: list[str] = []
+                        if "deleted_parents" in objs:
+                            parts.append("SELECT parent_id FROM deleted_parents")
+                        if "current_worth" in objs:
+                            parts.append("SELECT parent_id FROM current_worth WHERE worth = 'no'")
+                        if parts:
+                            union_sql = " UNION ".join(parts)
+                            for (pid,) in dc_conn.execute(union_sql).fetchall():
+                                if pid:
+                                    suppressed.add(stable_person_id_from_key(f"id:{pid}").lower())
+                            if "current_profile" in objs:
+                                for (pkey,) in dc_conn.execute(
+                                    f"SELECT profile_key FROM current_profile WHERE profile_key IS NOT NULL AND parent_id IN ({union_sql})"
+                                ).fetchall():
+                                    s = extract_public_identifier(str(pkey))
+                                    if s:
+                                        slugs.add(s.lower())
+                                        suppressed.add(stable_person_id(public_identifier=s).lower())
+                    finally:
+                        dc_conn.close()
+                except Exception:
+                    pass
+
+            if slugs and self._person_profile_table():
+                ptable = self._person_profile_table()
+                assert ptable is not None
+                pcols = self._table_columns(ptable)
+                if "public_identifier" in pcols and "person_id" in pcols:
+                    try:
+                        for (pid,) in self.conn.execute(
+                            f"SELECT lower(CAST(person_id AS VARCHAR)) FROM {self._quote_ident(ptable)} "
+                            f"WHERE lower(public_identifier) IN (SELECT unnest(?))",
+                            [sorted(slugs)],
+                        ).fetchall():
+                            if pid:
+                                suppressed.add(str(pid).lower())
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        self._suppressed_ids_cache = sorted(suppressed)
+        return self._suppressed_ids_cache
+
+    def _apply_suppression_sql(
+        self,
+        logical_name: str,
+        columns: dict[str, str],
+        where_sql: str,
+        params: list[Any],
+        *,
+        alias: str = "",
+    ) -> tuple[str, list[Any]]:
+        if logical_name not in {"people", "profiles", "summaries", "people_education"}:
+            return where_sql, params
+        suppressed = self._suppressed_person_ids()
+        if not suppressed:
+            return where_sql, params
+        id_col = "person_id" if "person_id" in columns else ("base_id" if "base_id" in columns else None)
+        if id_col is None:
+            return where_sql, params
+        qualified = f"{alias}.{self._quote_ident(id_col)}" if alias else self._quote_ident(id_col)
+        return f"({where_sql}) and lower(cast({qualified} as varchar)) not in (select unnest(?))", [*params, suppressed]
+
     def query_rows_sql(self, logical_name: str, sql: str, params: list[Any], *, filters: Any, include_attributes: list[str],
                        carry: Sequence[str] = ()) -> list[dict[str, Any]]:
         """Run a ranked SELECT over the filtered namespace CTE, projecting its rows. `filtered` carries the
@@ -616,6 +711,7 @@ class LocalDuckDBSearchStore:
         table = self._table_for_namespace(logical_name)
         columns = self._table_columns(table)
         where, filter_params = self._compile_filter_sql(filters, columns)
+        where, filter_params = self._apply_suppression_sql(logical_name, columns, where, filter_params)
         projection = self._projection_sql(columns, include_attributes)
         selected = ", ".join([projection, *(self._quote_ident(name) for name in carry)])
         result = self.conn.execute(
@@ -636,9 +732,11 @@ class LocalDuckDBSearchStore:
         projection = self._projection_sql(columns, include_attributes)
         if logical_name == "people":
             where_sql, params = self._compile_people_where_sql(filters, columns)
+            where_sql, params = self._apply_suppression_sql(logical_name, columns, where_sql, params, alias="_pp_role")
             sql = f"select {projection} from {self._quote_ident(table)} as _pp_role where {where_sql}"
         else:
             where_sql, params = self._compile_filter_sql(filters, columns)
+            where_sql, params = self._apply_suppression_sql(logical_name, columns, where_sql, params)
             sql = f"select {projection} from {self._quote_ident(table)} where {where_sql}"
         if order_by_id:
             sql += f" order by {self._row_id_order_sql(columns)}"
@@ -1183,6 +1281,7 @@ class LocalDuckDBSearchStore:
             if logical_name == "people"
             else self._compile_filter_sql(filters, columns)
         )
+        where_sql, params = self._apply_suppression_sql(logical_name, columns, where_sql, params, alias="_pp_role")
         vector_column = self._quote_ident(sql_field)
         order_column = self._row_id_order_sql(columns)
         # Never materialize the 1536-float vector column back into Python when

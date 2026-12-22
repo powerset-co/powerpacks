@@ -15,13 +15,35 @@ from packs.ingestion.primitives.discover.messages.wacli.util import canonicalize
 
 def _parent_names(conn: sqlite3.Connection) -> dict[str, str]:
     names: dict[str, str] = {}
+    has_deleted = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'deleted_parents'"
+    ).fetchone()
+    clause = " AND p.parent_id NOT IN (SELECT parent_id FROM deleted_parents)" if has_deleted else ""
     for row in conn.execute(
         "SELECT p.parent_id, c.display_name FROM current_parent p "
-        "JOIN candidates c USING (candidate_id) WHERE c.is_owner = 0 "
+        f"JOIN candidates c USING (candidate_id) WHERE c.is_owner = 0{clause} "
         "ORDER BY p.parent_id, c.candidate_id"
     ):
         names.setdefault(row["parent_id"], row["display_name"])
     return names
+
+
+def deleted_archive_slugs(conn: sqlite3.Connection) -> set[str]:
+    """Archive slugs of deleted families so Logbook reads/refreshes leave deleted people out."""
+    has_deleted = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'deleted_parents'"
+    ).fetchone()
+    if not has_deleted:
+        return set()
+    names: dict[str, str] = {}
+    for row in conn.execute(
+        "SELECT p.parent_id, c.display_name FROM current_parent p "
+        "JOIN candidates c USING (candidate_id) "
+        "WHERE c.is_owner = 0 AND p.parent_id IN (SELECT parent_id FROM deleted_parents) "
+        "ORDER BY p.parent_id, c.candidate_id"
+    ):
+        names.setdefault(row["parent_id"], row["display_name"])
+    return {Person(parent_id, name).slug for parent_id, name in names.items()}
 
 
 def people_for_parents(conn: sqlite3.Connection, parent_ids: Sequence[str]) -> list[Person]:

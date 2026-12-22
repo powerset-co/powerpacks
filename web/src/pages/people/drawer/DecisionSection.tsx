@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { DetailsSection, Select } from "@/components/shared"
 import { writeWorth } from "@/lib/api/people"
 import { label } from "@/lib/people/copy"
+import type { WorthAction } from "@/lib/people/facets"
 import type { Person, PersonDetail } from "@/types/people"
 
 import type { SectionProps } from "./sections"
@@ -11,26 +12,24 @@ import { refetchPeople } from "../hooks/usePeopleList"
 
 const CALLS = [
   { value: "yes", label: label("worth", "yes") },
-  { value: "delete", label: "Delete" },
+  { value: "no", label: label("worth", "no") },
 ]
 
 // The worth call as a selector beside the heading, so it changes without opening the section; under it
-// whose call it was and the reason, a flag that keeps the family off the upload, and any notes.
+// whose call it was and the reason, and any notes.
 export function DecisionSection({
   row,
   detail,
   onRefresh,
-  onDelete,
   ...section
 }: SectionProps & {
   row: Person
   detail: PersonDetail | null
   onRefresh: () => void
-  onDelete: (ids: readonly string[]) => void
 }) {
   const client = useQueryClient()
   const save = useMutation({
-    mutationFn: () => writeWorth([row.parent_id], "yes"),
+    mutationFn: (worth: WorthAction) => writeWorth([row.parent_id], worth),
     onSuccess: (result) => {
       patchWorth(client, result.rows)
       void refetchPeople(client)
@@ -40,8 +39,6 @@ export function DecisionSection({
   const why = [row.worth_source === "human" ? "Your call" : "", detail?.worth_reason ?? ""]
     .filter(Boolean)
     .join(": ")
-  // Only "yes" is a held value: a machine "no" shows as placeholder until kept or deleted.
-  const selected = row.worth === "yes" ? "yes" : ""
   return (
     <DetailsSection
       sectionKey="decision"
@@ -49,14 +46,10 @@ export function DecisionSection({
       badge={
         <Select
           aria-label="Edit decision"
-          value={selected}
-          placeholder={label("worth", row.worth || "unjudged")}
+          value={row.worth}
+          placeholder={label("worth", "unjudged")}
           onChange={(choice) => {
-            if (choice === "delete") {
-              onDelete([row.parent_id])
-              return
-            }
-            save.mutate()
+            if (choice === "yes" || choice === "no") save.mutate(choice)
           }}
           disabled={save.isPending || row.in_progress}
           options={CALLS}
@@ -65,17 +58,14 @@ export function DecisionSection({
       }
       {...section}
     >
-      {save.isPending ? <p>Saving…</p> : why ? <p>{why}</p> : null}
+      {save.isPending ? (
+        <p>{save.variables === "no" ? "Removing from search and cloud…" : "Saving…"}</p>
+      ) : why ? (
+        <p>{why}</p>
+      ) : null}
       {save.error ? (
         <p role="alert" className="text-destructive">
           {save.error.message}
-        </p>
-      ) : null}
-      {row.flag ? (
-        <p className="dim">
-          {row.worth_source === "human" && row.worth === "yes"
-            ? `${label("reason", row.flag)}: uploads on your call`
-            : `${label("reason", row.flag)}: kept off the upload`}
         </p>
       ) : null}
       {detail?.worth_note ? <p className="note">{detail.worth_note}</p> : null}

@@ -117,17 +117,19 @@ def _load_project_packages(root: Path) -> None:
 
 def mounted_handler(root: Path) -> type[BaseHTTPRequestHandler]:
     """The full server once the project packages import, with an empty store before import."""
+    from packs.indexing.lib.cloud_suppress import start_outbox_worker
     from packs.ingestion.primitives.accounts.api import AccountsApi
     from packs.ingestion.primitives.deep_context_v2.db.store import open_store
     from packs.ingestion.primitives.deep_context_v2.openai import load_env
     from packs.ingestion.primitives.deep_context_v2.review.api import ReviewApi
     from packs.ingestion.primitives.refresh.api import TasksApi
-    from packs.ingestion.primitives.share.web.server import share_routes
+    from packs.ingestion.primitives.share.web.server import API_PREFIX as PEOPLE_API_PREFIX, share_routes
     from packs.search.primitives.deep_search.results_web.api import search_api
     from packs.search.primitives.deep_search.results_web.server import search_routes
     from packs.shared.web import asks_loop
 
     load_env()
+    start_outbox_worker(root)
     data_root: Path = root / ".powerpacks"
     app = AppRoutes()
     # One connection for the review and the People page, one store request at a time: both were
@@ -139,7 +141,10 @@ def mounted_handler(root: Path) -> type[BaseHTTPRequestHandler]:
         """Called under the store lock."""
         if "routes" not in network:
             conn = open_store(root / STORE, shared=True)
-            network["routes"] = (ReviewApi(conn, data_root), share_routes(conn, data_root))
+            network["routes"] = (
+                ReviewApi(conn, data_root),
+                share_routes(conn, data_root, store_lock=store_lock),
+            )
         return network["routes"]
 
     searches = search_routes(data_root / "deep-search", base="/searches")
@@ -168,6 +173,11 @@ def mounted_handler(root: Path) -> type[BaseHTTPRequestHandler]:
                 return
             if searches_json.get(self, parsed) or searches.get(self, parsed):
                 return
+            if parsed.path.startswith(PEOPLE_API_PREFIX):
+                with store_lock:
+                    routes = network_routes()
+                if routes[1].get(self, parsed):
+                    return
             with store_lock:
                 routes = network_routes()
                 if not routes[1].get(self, parsed):
@@ -183,6 +193,11 @@ def mounted_handler(root: Path) -> type[BaseHTTPRequestHandler]:
                 return
             if app.post(self, parsed) or accounts.post(self, parsed) or tasks.post(self, parsed) or searches_json.post(self, parsed) or searches.post(self, parsed):
                 return
+            if parsed.path.startswith(PEOPLE_API_PREFIX):
+                with store_lock:
+                    routes = network_routes()
+                if routes[1].post(self, parsed):
+                    return
             with store_lock:
                 routes = network_routes()
                 if not routes[1].post(self, parsed):

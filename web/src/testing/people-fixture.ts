@@ -40,6 +40,7 @@ export const BASE: Cells = {
   shared_employer: false,
   shared_school: false,
   confidence: null,
+  deleted: false,
 }
 
 const PEOPLE: Partial<Cells>[] = [

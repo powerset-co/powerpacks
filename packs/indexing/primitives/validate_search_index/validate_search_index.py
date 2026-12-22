@@ -77,15 +77,40 @@ def row_count(con: duckdb.DuckDBPyConnection, table: str) -> int:
     return int(con.execute(f'select count(*) from "{table}"').fetchone()[0])
 
 
-def people_missing_positions(con: duckdb.DuckDBPyConnection, people_csv: Path) -> tuple[int, int]:
+def _suppressed_person_ids(db_path: Path) -> set[str]:
+    """Person IDs intentionally dropped from DuckDB via Delete or Skip after people.csv was written."""
+    try:
+        from packs.ingestion.primitives.privacy.suppressions import load_suppression_index
+    except Exception:
+        return set()
+    data_root = db_path.parent.parent if db_path.parent.name == "search-index" else db_path.parent
+    idx = load_suppression_index(data_root, kinds=("delete", "skip"))
+    out = set(idx.person_ids)
+    for slug in idx.slugs:
+        out.add(stable_person_id(public_identifier=slug).lower())
+    return out
+
+
+def people_missing_positions(
+    con: duckdb.DuckDBPyConnection,
+    people_csv: Path,
+    *,
+    excluded_ids: set[str] | None = None,
+) -> tuple[int, int]:
     """(LinkedIn people with work history in the CSV, of those with no position rows).
 
     The index files a LinkedIn person under its own id for the slug, which a
     contact matched to a LinkedIn does not share with the CSV, so the id is
-    derived here the way the index derives it. Contact-only people are not checked."""
-    with_history = sorted({stable_person_id(public_identifier=row["public_identifier"])
-                           for row in CsvIO.read_dict_rows(people_csv)
-                           if row["public_identifier"] and json.loads(row["work_experiences"] or "[]")})
+    derived here the way the index derives it. Contact-only and intentionally
+    suppressed (deleted/skipped) people are not counted as missing."""
+    excluded = {pid.lower() for pid in (excluded_ids or set())}
+    with_history = sorted({
+        pid
+        for row in CsvIO.read_dict_rows(people_csv)
+        if row["public_identifier"] and json.loads(row["work_experiences"] or "[]")
+        for pid in (stable_person_id(public_identifier=row["public_identifier"]),)
+        if pid.lower() not in excluded
+    })
     if not with_history:
         return 0, 0
     indexed = {r[0] for r in con.execute(
@@ -165,7 +190,9 @@ def validate(db_path: Path, people_csv: Path | None = None) -> dict:
             # Informational only: never warns or fails (expected empty here).
 
         if people_csv is not None and people_csv.exists() and "local_people_positions" in present:
-            with_history, missing = people_missing_positions(con, people_csv)
+            with_history, missing = people_missing_positions(
+                con, people_csv, excluded_ids=_suppressed_person_ids(db_path)
+            )
             payload["people_missing_positions"] = missing
             if missing:
                 payload["errors"].append(

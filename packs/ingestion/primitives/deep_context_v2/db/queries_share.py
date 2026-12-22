@@ -155,18 +155,24 @@ def delete_parents(conn: sqlite3.Connection, parent_ids: tuple[str, ...], now: s
         conn.executemany("DELETE FROM families WHERE parent_id = ?", [(parent_id,) for parent_id in parent_ids])
 
 
+def undelete_parents(conn: sqlite3.Connection, parent_ids: tuple[str, ...]) -> None:
+    """Remove explicit parent tombstones when the user restores a deleted person."""
+    if not parent_ids:
+        return
+    with conn:
+        conn.executemany("DELETE FROM deleted_parents WHERE parent_id = ?", [(parent_id,) for parent_id in parent_ids])
+
+
 def deleted_parents(conn: sqlite3.Connection) -> set[str]:
     return {row["parent_id"] for row in conn.execute("SELECT parent_id FROM deleted_parents")}
 
 
 def deleted_slugs(conn: sqlite3.Connection) -> set[str]:
-    """The LinkedIn slugs of the deleted families that no shown family has: the people search leaves out."""
+    """Every LinkedIn slug of a deleted family (fail-closed: never subtracted by live families)."""
     deleted = {extract_public_identifier(row["profile_key"]) for row in conn.execute(
         "SELECT profile_key FROM current_profile WHERE profile_key IS NOT NULL "
         "AND parent_id IN (SELECT parent_id FROM deleted_parents)")}
-    shown = {row["slug"] for row in conn.execute(
-        "SELECT lower(public_identifier) AS slug FROM families WHERE COALESCE(public_identifier, '') != ''")}
-    return deleted - shown - {""}
+    return deleted - {""}
 
 
 def deleted_person_ids(conn: sqlite3.Connection) -> set[str]:
@@ -178,8 +184,7 @@ def deleted_person_ids(conn: sqlite3.Connection) -> set[str]:
         for row in conn.execute(
             "SELECT d.parent_id FROM deleted_parents d "
             "LEFT JOIN current_profile cp ON cp.parent_id = d.parent_id "
-            "WHERE d.parent_id NOT IN (SELECT parent_id FROM families) "
-            "AND (cp.profile_key IS NULL OR cp.profile_key LIKE 'synthetic:%')"
+            "WHERE (cp.profile_key IS NULL OR cp.profile_key LIKE 'synthetic:%')"
         )
     }
 

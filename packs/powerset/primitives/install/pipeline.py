@@ -12,6 +12,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import tempfile
 import time
 import traceback
 from contextlib import chdir, closing, redirect_stderr, redirect_stdout
@@ -20,6 +21,7 @@ from typing import Callable
 
 import duckdb
 
+from packs.indexing.lib.drop_people import duckdb_write_lock
 from packs.indexing.lib.people import index_fingerprint, interaction_rows
 from packs.indexing.primitives.validate_search_index.validate_search_index import validate as validate_search_index
 from packs.ingestion.primitives.common.jsonio import read_json
@@ -46,19 +48,26 @@ _COUNT_SECONDS = 2.0
 
 def write_interactions(duckdb_path: Path, people: Path) -> dict:
     """Write each person's message counts from `people` into the local index's profiles, the one table
-    that holds them, on a copy that then replaces the index (as the download does)."""
+    that holds them, on a uniquely named copy under the shared DuckDB write lock."""
     rows = interaction_rows(people)
-    working = duckdb_path.with_name(duckdb_path.name + ".tmp")
-    shutil.copyfile(duckdb_path, working)
-    with closing(duckdb.connect(str(working))) as conn:
-        conn.execute("CREATE TEMP TABLE counts (id VARCHAR, interaction_counts JSON, total_interactions BIGINT, "
-                     "last_interaction VARCHAR)")
-        conn.executemany("INSERT INTO counts VALUES (?, ?, ?, ?)", rows)
-        updated = conn.execute(
-            "UPDATE local_person_profiles AS p SET interaction_counts = c.interaction_counts, "
-            "total_interactions = c.total_interactions, last_interaction = c.last_interaction "
-            "FROM counts AS c WHERE p.id = c.id").fetchone()[0]
-    working.replace(duckdb_path)
+    with duckdb_write_lock(duckdb_path):
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{duckdb_path.name}.", suffix=".tmp", dir=str(duckdb_path.parent))
+        os.close(fd)
+        working = Path(tmp_name)
+        try:
+            shutil.copyfile(duckdb_path, working)
+            with closing(duckdb.connect(str(working))) as conn:
+                conn.execute("CREATE TEMP TABLE counts (id VARCHAR, interaction_counts JSON, total_interactions BIGINT, "
+                             "last_interaction VARCHAR)")
+                conn.executemany("INSERT INTO counts VALUES (?, ?, ?, ?)", rows)
+                updated = conn.execute(
+                    "UPDATE local_person_profiles AS p SET interaction_counts = c.interaction_counts, "
+                    "total_interactions = c.total_interactions, last_interaction = c.last_interaction "
+                    "FROM counts AS c WHERE p.id = c.id").fetchone()[0]
+            working.replace(duckdb_path)
+        except Exception:
+            working.unlink(missing_ok=True)
+            raise
     return {"status": "completed", "people": len(rows), "updated": updated}
 
 class _Stopped(Exception):

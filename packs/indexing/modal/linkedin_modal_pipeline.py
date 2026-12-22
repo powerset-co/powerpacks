@@ -458,10 +458,14 @@ def _is_fresh_running(payload: dict | None, *, max_age_seconds: int = 900) -> bo
 
 
 def _download_index_artifacts(label: str, payload: dict, dest: Path) -> bool:
-    """Download and verify manifest.json + local-search.duckdb before replacing either on disk."""
+    """Download and verify manifest.json + local-search.duckdb, scrub any in-flight suppressions, then atomically replace."""
+    from packs.indexing.lib.drop_people import drop_suppressed_from_duckdb, duckdb_write_lock
+
     artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
     manifest_target = dest / "manifest.json"
-    manifest_staging = dest / ".manifest.json.incoming"
+    manifest_staging = dest / f".manifest.json.{os.getpid()}.incoming"
+    db_target = dest / "local-search.duckdb"
+    db_staging = dest / f".local-search.duckdb.{os.getpid()}.incoming"
     started = time.time()
     try:
         manifest_written = api_runs.download_with_retry(
@@ -474,14 +478,21 @@ def _download_index_artifacts(label: str, payload: dict, dest: Path) -> bool:
         db_written = api_runs.download_with_retry(
             label,
             "local-search.duckdb",
-            dest / "local-search.duckdb",
+            db_staging,
             artifact=artifacts.get("local-search.duckdb"),
             verify=lambda staged_db: api_runs.verify_duckdb_matches_manifest(staged_db, manifest_staging),
         )
         if db_written < 0:
             print("missing from the run: local-search.duckdb", flush=True)
             return False
-        print(f"downloaded {label}/local-search.duckdb -> {dest / 'local-search.duckdb'} ({db_written / 1e6:.0f} MB, {db_written / 1e6 / max(time.time() - db_started, 0.001):.0f} MB/s)")
+        # Re-apply any deletions/skips recorded while Modal was building BEFORE replacing live DuckDB.
+        data_root = dest.parent if dest.name == "search-index" else dest
+        dropped, _ = drop_suppressed_from_duckdb(data_root, db_staging, use_lock=False)
+        if dropped:
+            print(f"scrubbed {dropped} suppressed person(s) from downloaded DuckDB before swap", flush=True)
+        with duckdb_write_lock(db_target):
+            db_staging.replace(db_target)
+        print(f"downloaded {label}/local-search.duckdb -> {db_target} ({db_written / 1e6:.0f} MB, {db_written / 1e6 / max(time.time() - db_started, 0.001):.0f} MB/s)")
         if manifest_target.exists():
             backup = manifest_target.with_name(manifest_target.name + ".bkup")
             manifest_target.replace(backup)
@@ -496,6 +507,7 @@ def _download_index_artifacts(label: str, payload: dict, dest: Path) -> bool:
         return False
     finally:
         manifest_staging.unlink(missing_ok=True)
+        db_staging.unlink(missing_ok=True)
 
 
 def cmd_index_people(args: argparse.Namespace) -> int:

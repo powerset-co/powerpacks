@@ -170,6 +170,9 @@ it("searches all people in a set and opens a profile drawer with current and pas
   // Stranger not in local network does not show local-only relationship or dossier link.
   expect(screen.queryByText("Your relationship")).toBeNull()
   expect(screen.queryByRole("link", { name: /Open full People dossier/ })).toBeNull()
+  // Teammate-only contact does NOT show own-network Skip/Delete controls.
+  expect(screen.queryByText("In your network")).toBeNull()
+  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull()
 })
 
 it("keeps SetPeopleView cloud-only even if a payload includes local_context", async () => {
@@ -242,4 +245,86 @@ it("keeps SetPeopleView cloud-only even if a payload includes local_context", as
   expect(screen.queryByText("Your relationship")).toBeNull()
   expect(screen.queryByText("College roommate and startup advisor.")).toBeNull()
   expect(screen.queryByRole("link", { name: /Open full People dossier/ })).toBeNull()
+  // Teammate-only contact does NOT show own-network Skip/Delete controls.
+  expect(screen.queryByText("In your network")).toBeNull()
+  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull()
+})
+
+it("shows Skip and Delete with confirmation in the Set People drawer only for own-network contacts", async () => {
+  const suppressCalls: unknown[] = []
+  const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+    if (url === "/api/team/leaderboard") {
+      return Promise.resolve(json({ sources: [], entries: [], summary: {}, generated_at: "" }))
+    }
+    if (url === "/api/companies/attribution") {
+      return Promise.resolve(json({ attribution: {} }))
+    }
+    if (url === "/api/people/suppress") {
+      suppressCalls.push(JSON.parse(typeof init?.body === "string" ? init.body : "{}"))
+      return Promise.resolve(
+        json({ action: "delete", matched_parent_id: "li:42", suppressed: true, cloud_sync: "synced" }),
+      )
+    }
+    if (url.startsWith("/api/set-people/person")) {
+      return Promise.resolve(
+        json({
+          id: "p-own",
+          full_name: "Ada Own",
+          headline: "Founder",
+          hydrated_context: { name: "Ada Own", positions: [], education: [] },
+        }),
+      )
+    }
+    return Promise.resolve(
+      json({
+        totalCount: 1,
+        resultsReturned: 1,
+        hasMore: false,
+        leads: [
+          {
+            person_id: "p-own",
+            name: "Ada Own",
+            title: "Founder",
+            company: "Acme",
+            location: "San Francisco",
+            linkedin_url: "https://www.linkedin.com/in/ada-own/",
+            profile_picture_url: null,
+            interaction_level: null,
+            is_own_contact: true,
+            operators: [],
+          },
+        ],
+      }),
+    )
+  })
+  vi.stubGlobal("fetch", fetchMock)
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <SetPeopleView setId="set-powerset" scopePicker={null} />
+    </QueryClientProvider>,
+  )
+
+  fireEvent.click(await screen.findByRole("button", { name: "Ada Own" }))
+  expect(await screen.findByText("In your network")).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Skip" })).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }))
+  expect(screen.getByText(/Delete Ada Own from your network and Powerset cloud/)).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }))
+
+  await waitFor(() =>
+    expect(screen.getByText("Deleted and scrubbed 1 person locally and from Powerset cloud.")).toBeTruthy(),
+  )
+  expect(suppressCalls).toEqual([
+    {
+      action: "delete",
+      person_id: "p-own",
+      public_identifier: "ada-own",
+      name: "Ada Own",
+      headline: "Founder",
+      company: "Acme",
+      location: "San Francisco",
+      avatar_url: "",
+    },
+  ])
 })
