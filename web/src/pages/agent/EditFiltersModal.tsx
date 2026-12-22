@@ -1152,11 +1152,11 @@ export function EditFiltersModalV2({
               </div>
             </div>
 
-            {/* Collective (Set): a set has no local meaning */}
+            {/* Collective (Workspace): a workspace has no local meaning */}
             {!local && (
               <div className="space-y-2">
                 <div className="flex justify-between items-center">
-                  <Label>Collective (Set)</Label>
+                  <Label>Collective (Workspace)</Label>
                   {(filters.set_interaction_min != null || filters.set_interaction_max != null) && (
                     <button
                       className="text-xs text-muted-foreground underline hover:text-foreground transition-colors"

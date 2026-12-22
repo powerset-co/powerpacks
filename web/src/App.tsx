@@ -92,6 +92,7 @@ export function App() {
               <Route index element={null} />
               <Route path="run" element={null} />
             </Route>
+            <Route path="/workspaces" element={<SetsPage />} />
             <Route path="/sets" element={<SetsPage />} />
             <Route path="/leaderboard" element={<LeaderboardPage />} />
             <Route path="/accounts" element={<AccountsPage />} />

@@ -40,7 +40,7 @@ interface ScopePickerProps {
 export function ScopePicker({
   value,
   onChange,
-  placeholder = "Pick a set",
+  placeholder = "Pick a workspace",
   disabled,
   title,
   align = "start",

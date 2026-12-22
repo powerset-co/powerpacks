@@ -34,7 +34,7 @@ export function SearchScope() {
         value={current}
         onChange={setScope}
         disabled={pinned}
-        placeholder={pinned ? "Earlier chat" : "Pick a set"}
+        placeholder={pinned ? "Earlier chat" : "Pick a workspace"}
         title={
           pinned
             ? "This chat searches here; start a new chat to search elsewhere"

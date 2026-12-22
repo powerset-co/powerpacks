@@ -283,7 +283,7 @@ it("drops a hard trait removed before Execute once the card is read-only, and of
   const dialog = screen.getByRole("dialog", { name: "Edit Filters" })
   fireEvent.click(within(dialog).getByRole("button", { name: /^Interactions/ }))
   expect(within(dialog).getByText("Individual (You)")).toBeTruthy()
-  expect(within(dialog).queryByText("Collective (Set)")).toBeNull()
+  expect(within(dialog).queryByText("Collective (Workspace)")).toBeNull()
   fireEvent.click(within(dialog).getByRole("button", { name: /^Company/ }))
   expect(within(dialog).queryByText("Investors")).toBeNull()
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }))

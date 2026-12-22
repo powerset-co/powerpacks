@@ -66,7 +66,7 @@ export async function writeTags(runId: string, tagged: Tagged): Promise<{ ok: bo
 /** One Powerset set and its members, as the Powerset API shows it. */
 export async function fetchSetDetail(setId: string): Promise<SetDetail> {
   const response = await fetch(`/api/search/set?set_id=${encodeURIComponent(setId)}`)
-  if (!response.ok) throw await failure(response, "Couldn't load this set.")
+  if (!response.ok) throw await failure(response, "Couldn't load this workspace.")
   return body<SetDetail>(response)
 }
 
@@ -77,7 +77,7 @@ export async function createSet(name: string): Promise<{ id: string }> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name }),
   })
-  if (!response.ok) throw await failure(response, "Couldn't create the set.")
+  if (!response.ok) throw await failure(response, "Couldn't create the workspace.")
   return body<{ id: string }>(response)
 }
 
@@ -88,7 +88,7 @@ export async function deleteSet(setId: string): Promise<void> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ set_id: setId }),
   })
-  if (!response.ok) throw await failure(response, "Couldn't delete the set.")
+  if (!response.ok) throw await failure(response, "Couldn't delete the workspace.")
 }
 
 /** A new invite link to a set you own, to send to whoever should join. */
@@ -105,6 +105,6 @@ export async function inviteToSet(setId: string): Promise<{ invite_url: string }
 /** Where chat can search: the signed-in user's Powerset sets, and this Mac's local index if any. */
 export async function fetchSearchScope(signal?: AbortSignal): Promise<SearchScope> {
   const response = await fetch(SCOPE, { signal })
-  if (!response.ok) throw await failure(response, "Couldn't load your sets.")
+  if (!response.ok) throw await failure(response, "Couldn't load your workspaces.")
   return body<SearchScope>(response)
 }

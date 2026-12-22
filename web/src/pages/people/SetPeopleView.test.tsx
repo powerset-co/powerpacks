@@ -154,14 +154,14 @@ it("searches all people in a set and opens a profile drawer with current and pas
   expect(screen.getByText("Jonathan Swanson")).toBeTruthy()
   expect(screen.getByText("jonathan@thumbtack.com")).toBeTruthy()
 
-  fireEvent.change(screen.getByRole("searchbox", { name: "Search people in set" }), {
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search people in workspace" }), {
     target: { value: "rag" },
   })
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes("search=rag"))).toBe(true))
   const summary = screen.getByTitle(/Showing 1–1 of 1 matching “rag”/)
   expect(summary.className).toContain("overflow-hidden")
   expect(summary.className).toContain("text-ellipsis")
-  const table = screen.getByRole("table", { name: "Set people" })
+  const table = screen.getByRole("table", { name: "Workspace people" })
   expect(table.className).toContain("set-people-table")
   expect(table.querySelector(".set-people-head")).toBeTruthy()
   expect(table.querySelector(".set-people-row")).toBeTruthy()
