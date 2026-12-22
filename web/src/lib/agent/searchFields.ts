@@ -154,7 +154,7 @@ export const FIELDS: Field[] = [
     control: { kind: "pair", keys: ["operator_interaction_min", "operator_interaction_max"], type: "number" },
   },
   {
-    label: "With the set",
+    label: "With the workspace",
     control: { kind: "pair", keys: ["set_interaction_min", "set_interaction_max"], type: "number" },
   },
   { label: "Tech skills", control: { kind: "chips", key: "tech_skills" } },

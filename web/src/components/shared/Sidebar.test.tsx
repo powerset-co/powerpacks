@@ -70,6 +70,9 @@ it("lists the pages, Searches heading the chats instead of a page link", async (
     el.getAttribute("data-nav"),
   )
   expect(navOrder).toEqual(["people", "companies", "sets", "tasks", "logbook", "accounts"])
+  const workspacesLink = screen.getByRole("link", { name: "Workspaces" })
+  expect(workspacesLink.getAttribute("href")).toBe("/workspaces")
+  expect(screen.queryByRole("link", { name: "Sets" })).toBeNull()
 })
 
 it("shows the import while it runs, with no dismiss, opening the Import screen", async () => {

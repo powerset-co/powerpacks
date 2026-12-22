@@ -29,7 +29,7 @@ const BROWSER_PAGES: readonly Page[] = [
   { key: "searches", label: "Searches", href: "/searches" },
   HOME,
   { key: "companies", label: "Companies", href: "/companies" },
-  { key: "sets", label: "Sets", href: "/sets" },
+  { key: "sets", label: "Workspaces", href: "/workspaces" },
   { key: "tasks", label: "Scheduled tasks", href: "/tasks" },
   { key: "logbook", label: "Logbook", href: "/logbook" },
   { key: "accounts", label: "Accounts", href: "/accounts" },
@@ -53,6 +53,9 @@ export function pageAt(pathname: string): Page {
   // Out of the side nav for now; the debug menu / profile menu opens these.
   if (pathname === "/settings") return { key: "settings", label: "Settings", href: "/settings" }
   if (pathname === "/hillclimb") return { key: "hillclimb", label: "Hill climb", href: "/hillclimb" }
+  if (pathname === "/sets" || pathname.startsWith("/sets/")) {
+    return PAGES.find(({ key }) => key === "sets") ?? HOME
+  }
   if (pathname === AGENT.href || pathname.startsWith(`${AGENT.href}/`)) return AGENT
   return PAGES.find(({ href }) => pathname === href || pathname.startsWith(`${href}/`)) ?? HOME
 }

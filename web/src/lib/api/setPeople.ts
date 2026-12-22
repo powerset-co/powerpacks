@@ -141,7 +141,7 @@ export async function fetchSetPeople(
   })
   if (search.trim()) params.set("search", search.trim())
   const response = await fetch(`/api/set-people?${params.toString()}`, { signal })
-  if (!response.ok) throw await failure(response, "Couldn't load people for this set.")
+  if (!response.ok) throw await failure(response, "Couldn't load people for this workspace.")
   return body<SetPeopleResponse>(response)
 }
 

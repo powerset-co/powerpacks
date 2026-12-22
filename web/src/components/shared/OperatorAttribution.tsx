@@ -128,7 +128,7 @@ function accountsForChannel(operator: OperatorAttributionItem, channel: Channel)
 export function OperatorSourceList({ operator }: { operator: OperatorAttributionItem }) {
   const channels = operator.channels
   if (channels.length === 0) {
-    return <p className="m-0 text-xs text-muted-foreground">Connected in set</p>
+    return <p className="m-0 text-xs text-muted-foreground">Connected in workspace</p>
   }
   return (
     <ul className="m-0 flex list-none flex-col gap-2 p-0">

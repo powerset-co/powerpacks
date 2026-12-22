@@ -39,9 +39,10 @@ function setup(path: string, scope: SearchScope = SCOPE) {
   )
 }
 
-it("opens on the local index and offers your sets without the cloud copy of your own network", async () => {
-  setup("/sets")
+it("opens on the local index and offers your workspaces without the cloud copy of your own network", async () => {
+  setup("/workspaces")
   expect(await screen.findByText("This Mac")).toBeTruthy()
+  expect(screen.getByRole("heading", { name: "Workspaces" })).toBeTruthy()
   open("Search in")
   expect(options()).toEqual(["Team · 40,795", "Local index"])
   expect(fetchSetDetail).not.toHaveBeenCalled()
@@ -73,7 +74,7 @@ it("shows a picked set's people, members and their shares", async () => {
       },
     ],
   })
-  setup("/sets?set=t-1")
+  setup("/workspaces?set=t-1")
   expect(await screen.findByText("Ada")).toBeTruthy()
   expect(fetchSetDetail).toHaveBeenCalledWith("t-1")
   expect(screen.getByText("40,795 unique contacts")).toBeTruthy()
@@ -102,23 +103,23 @@ it("gives the owner an invite link to copy", async () => {
     ],
   })
   vi.mocked(inviteToSet).mockResolvedValue({ invite_url: "https://app.powerset.co/sets/invite/tok" })
-  setup("/sets?set=t-1")
+  setup("/workspaces?set=t-1")
   fireEvent.click(await screen.findByRole("button", { name: "Invite" }))
   expect(await screen.findByText("https://app.powerset.co/sets/invite/tok")).toBeTruthy()
   expect(inviteToSet).toHaveBeenCalledWith("t-1")
 })
 
-it("makes a new set from its name and asks again for your sets", async () => {
+it("makes a new workspace from its name and asks again for your workspaces", async () => {
   vi.mocked(createSet).mockResolvedValue({ id: "n-1" })
-  setup("/sets")
-  fireEvent.click(await screen.findByRole("button", { name: "New Set" }))
-  fireEvent.change(screen.getByLabelText("Set name"), { target: { value: "Friends" } })
+  setup("/workspaces")
+  fireEvent.click(await screen.findByRole("button", { name: "New Workspace" }))
+  fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "Friends" } })
   fireEvent.click(screen.getByRole("button", { name: "Create" }))
   await vi.waitFor(() => expect(fetchSearchScope).toHaveBeenCalledTimes(2))
   expect(createSet).toHaveBeenCalledWith("Friends")
 })
 
-it("deletes a set you own after you confirm", async () => {
+it("deletes a workspace you own after you confirm", async () => {
   vi.mocked(fetchSetDetail).mockResolvedValue({
     id: "t-1",
     name: "Team",
@@ -128,14 +129,14 @@ it("deletes a set you own after you confirm", async () => {
     members: [],
   })
   vi.mocked(deleteSet).mockResolvedValue()
-  setup("/sets?set=t-1")
-  fireEvent.click(await screen.findByRole("button", { name: "Delete set" }))
+  setup("/workspaces?set=t-1")
+  fireEvent.click(await screen.findByRole("button", { name: "Delete workspace" }))
   expect(deleteSet).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole("button", { name: "Delete set" }))
+  fireEvent.click(screen.getByRole("button", { name: "Delete workspace" }))
   await vi.waitFor(() => expect(deleteSet).toHaveBeenCalledWith("t-1"))
 })
 
-it("has no Delete on your personal set", async () => {
+it("has no Delete on your personal workspace", async () => {
   // With no local index the picker offers your personal set; the bin showed on it like any set you own.
   vi.mocked(fetchSetDetail).mockResolvedValue({
     id: "p-1",
@@ -145,7 +146,7 @@ it("has no Delete on your personal set", async () => {
     person_count: 15,
     members: [],
   })
-  setup("/sets?set=p-1", { ...SCOPE, local_db: null })
+  setup("/workspaces?set=p-1", { ...SCOPE, local_db: null })
   expect(await screen.findByRole("button", { name: "Invite" })).toBeTruthy()
-  expect(screen.queryByRole("button", { name: "Delete set" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Delete workspace" })).toBeNull()
 })

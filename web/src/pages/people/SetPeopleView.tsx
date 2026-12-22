@@ -177,7 +177,7 @@ export function SetPeopleView({
             <SearchField
               className="bar-search bar-search-wide"
               placeholder="Search by name, headline, handle, or company:name"
-              aria-label="Search people in set"
+              aria-label="Search people in workspace"
               value={text}
               onChange={(event) => setText(event.target.value)}
             />
@@ -188,7 +188,7 @@ export function SetPeopleView({
             ) : null}
           </section>
 
-          <section className="set-people-grid" data-set-people-grid aria-label="Set people">
+          <section className="set-people-grid" data-set-people-grid aria-label="Workspace people">
             {list.error ? (
               <p className="m-0 shrink-0 border-b border-line px-5 py-2.5 text-[13px] text-bad">
                 {errorText(list.error)}
@@ -202,7 +202,7 @@ export function SetPeopleView({
             ) : !leads.length ? (
               <div className="grid-viewport flex-1">
                 <EmptyState className="my-10">
-                  {query ? `No people matched “${query}”.` : "No people in this set yet."}
+                  {query ? `No people matched “${query}”.` : "No people in this workspace yet."}
                 </EmptyState>
               </div>
             ) : (
@@ -211,7 +211,7 @@ export function SetPeopleView({
                   ref={viewportRef}
                   className="set-people-table"
                   role="table"
-                  aria-label="Set people"
+                  aria-label="Workspace people"
                   aria-rowcount={leads.length + 1}
                 >
                   <div className="set-people-head" role="row">
