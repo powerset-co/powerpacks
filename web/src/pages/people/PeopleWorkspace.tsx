@@ -34,11 +34,18 @@ interface PeopleWorkspaceProps {
   logbook: ReturnType<typeof useLogbook>
   onView: (slugs: readonly string[]) => void
   scopePicker?: ReactNode
+  hideHeader?: boolean
 }
 
 // The page: the view's list read from the server a slice at a time (its filters, search and sort
 // in SQL), with one write for the worth call.
-export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: PeopleWorkspaceProps) {
+export function PeopleWorkspace({
+  reading,
+  logbook,
+  onView,
+  scopePicker,
+  hideHeader = false,
+}: PeopleWorkspaceProps) {
   const [params, setParams] = useSearchParams()
   const initialParams = reading ? new URLSearchParams() : params
   const filters = useFilters(initialParams)
@@ -249,15 +256,20 @@ export function PeopleWorkspace({ reading, logbook, onView, scopePicker }: Peopl
       </>
     )
   }, [selection.selected, byId, refresh])
-  if (list.loading) return <PeopleLoading />
-  if (list.error) return <PeopleShell main={<EmptyState data-empty>{list.error.message}</EmptyState>} />
+  const header = hideHeader ? undefined : (
+    <PageHeader title="People" data-head>
+      {scopePicker}
+    </PageHeader>
+  )
+  if (list.loading) return <PeopleLoading hideHeader={hideHeader} />
+  if (list.error) {
+    return <PeopleShell header={header} main={<EmptyState data-empty>{list.error.message}</EmptyState>} />
+  }
   return (
     <PeopleShell
+      header={header}
       main={
         <>
-          <PageHeader title="People" data-head>
-            {scopePicker}
-          </PageHeader>
           <FilterBar
             ref={search}
             text={view.text}

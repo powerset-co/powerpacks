@@ -9,12 +9,12 @@ const SKELETON_ROWS = 8
 
 // The page's frame while the people load, laid out as the loaded page is so nothing moves
 // when it arrives: the title, the search line, and shimmering rows.
-export function PeopleLoading() {
+export function PeopleLoading({ hideHeader = false }: { hideHeader?: boolean } = {}) {
   return (
     <PeopleShell
+      header={hideHeader ? undefined : <PageHeader title="People" data-head aria-busy="true" />}
       main={
         <>
-          <PageHeader title="People" data-head aria-busy="true" />
           <section className="bar" data-bar>
             <SearchField
               className="bar-search"

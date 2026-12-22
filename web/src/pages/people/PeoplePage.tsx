@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Outlet, useLocation, useMatch, useNavigate, useSearchParams } from "react-router-dom"
 
-import { Toast, type ToastMessage } from "@/components/shared"
+import { PageHeader, Toast, type ToastMessage } from "@/components/shared"
 import { ScopePicker } from "@/components/shared/ScopePicker"
 import { useInert } from "@/hooks/useInert"
 import { useSearchScope } from "@/lib/agent/useSearchScope"
@@ -70,6 +70,7 @@ export function PeoplePage() {
     <ScopePicker
       value={scopeValue}
       onChange={onPickScope}
+      align="end"
       className="h-8 w-auto max-w-[280px] gap-2 rounded-sm border-line-strong bg-background pl-2.5 pr-2 text-[13px] text-foreground"
     />
   )
@@ -98,23 +99,17 @@ export function PeoplePage() {
   const logbook = useLogbook(setToast, openBuilt)
   const context: ReaderContext = { building: logbook.building, build: logbook.build, list: HOME }
 
-  if (selectedSet && !reading) {
-    return (
-      <div className="people-page">
-        <SetPeopleView key={selectedSet} setId={selectedSet} scopePicker={scopePicker} />
-      </div>
-    )
-  }
-
   return (
     <div className="people-page" data-reading={reading || undefined}>
       <div ref={list} className="people-page-list" aria-hidden={reading || undefined}>
-        <PeopleWorkspace
-          reading={reading}
-          logbook={logbook}
-          onView={openLogbooks}
-          scopePicker={scopePicker}
-        />
+        <PageHeader title="People" data-head>
+          {scopePicker}
+        </PageHeader>
+        {selectedSet && !reading ? (
+          <SetPeopleView key={selectedSet} setId={selectedSet} hideHeader />
+        ) : (
+          <PeopleWorkspace reading={reading} logbook={logbook} onView={openLogbooks} hideHeader />
+        )}
       </div>
       <Outlet context={context} />
       <Toast toast={toast} onDismiss={dismiss} className="toast leading-[1.45]" />

@@ -17,7 +17,7 @@
 }
 .people-page-list {
   display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
 }
 /* Keep the outgoing list painted beneath the entering reader until their crossfade ends. */
 .people-page-list {

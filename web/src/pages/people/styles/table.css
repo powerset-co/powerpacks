@@ -229,6 +229,93 @@
   }
 }
 
+/* Cloud set People table: edge-to-edge full width matching local People, with a sticky column
+   header inside the same scrolling container so header/body columns stay aligned even with
+   non-overlay scrollbars, plus @container column hiding as the pane narrows. */
+.set-people-grid {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.set-people-table {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.set-people-head,
+.set-people-row {
+  display: grid;
+  grid-template-columns:
+    minmax(200px, 1.15fr) minmax(200px, 1.45fr) minmax(140px, 0.95fr) minmax(120px, 0.75fr)
+    88px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 20px;
+}
+.set-people-head {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  height: 32px;
+  border-bottom: 1px solid var(--line);
+  background: var(--background);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-family: var(--font-mono);
+}
+.set-people-row {
+  position: relative;
+  min-height: 46px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  transition: background var(--t-fast) var(--ease-out);
+}
+.set-people-row:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+.set-people-row[data-open="true"] {
+  background: var(--surface-2);
+}
+.set-people-head .right,
+.set-people-row .right {
+  text-align: right;
+  justify-self: end;
+}
+@container people (max-width: 940px) {
+  .set-people-head,
+  .set-people-row {
+    grid-template-columns: minmax(180px, 1.2fr) minmax(180px, 1.4fr) minmax(120px, 0.8fr) 88px;
+  }
+  .set-people-head .c-loc,
+  .set-people-row .c-loc {
+    display: none;
+  }
+}
+@container people (max-width: 680px) {
+  .set-people-head,
+  .set-people-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .set-people-head .c-loc,
+  .set-people-row .c-loc,
+  .set-people-head .c-conn,
+  .set-people-row .c-conn,
+  .set-people-head .c-warmth,
+  .set-people-row .c-warmth {
+    display: none;
+  }
+}
+
 /* The sources cell's pills are a button: hovering or clicking them opens the person's emails
    and numbers (table/ContactSources) in a float panel. */
 .contact-trigger {
