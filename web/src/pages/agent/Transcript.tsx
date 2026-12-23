@@ -338,13 +338,19 @@ function Say({
 const STEP_CARD =
   "rise-in flex min-w-0 items-center gap-2.5 rounded-[var(--radius-m)] border bg-card py-2 pl-3 pr-2.5 text-[13px]"
 
+/** A run named in the transcript, read only once the catalog lists it (a prepare has no saved run yet). */
+function useSavedRun(runId: string) {
+  const card = useCatalog().data?.find((item) => item.run_id === runId)
+  const run = useSearchRun(card ? runId : null).data?.search
+  return { run, status: card?.status }
+}
+
 /**
  * The right edge of a step's card: "Showing now" on the step the results show, else a button that
  * goes back to it, waiting while the run or a turn is running.
  */
 function StepAction({ runId, stepId, running }: { runId: string; stepId: string; running: boolean }) {
-  const run = useSearchRun(runId).data?.search
-  const status = useCatalog().data?.find((card) => card.run_id === runId)?.status
+  const { run, status } = useSavedRun(runId)
   const step = run?.steps.find((saved) => saved.id === stepId)
   if (!run || !step) return null
   if (run.current_step === stepId)
@@ -369,7 +375,7 @@ function StepCard({
   step: Omit<SearchStep, "created_at"> & { run_id: string }
   running: boolean
 }) {
-  const run = useSearchRun(step.run_id).data?.search
+  const { run } = useSavedRun(step.run_id)
   const current = run?.current_step === step.id
   return (
     <section aria-label="Refinement" className={cn(STEP_CARD, current ? "border-primary" : "border-line")}>
@@ -418,7 +424,7 @@ function FailedCard({
 
 /** A `rerank --use` in the chat: where the results went back to, never the command. */
 function WentBackLine({ back }: { back: WentBack }) {
-  const run = useSearchRun(back.runId).data?.search
+  const { run } = useSavedRun(back.runId)
   const step = run?.steps.find((saved) => saved.id === back.stepId)
   if (!run || !step) return null
   return (

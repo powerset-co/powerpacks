@@ -11,13 +11,14 @@ const POLL_MS = 2_000
 /** One saved run; idle while no run is picked. Read again whenever its pane opens (the cached
  *  one shows meanwhile): a search can finish while its pane is closed. The 2 s keeps the pane's
  *  mount after the fade from reading it a second time. A run showing only its first people is
- *  read again until the rest are in. */
+ *  read again until the rest are in. Failures show at once without retrying 404s. */
 export function useSearchRun(runId: string | null) {
   return useQuery({
     queryKey: searchRunKey(runId),
     queryFn: ({ signal }) => fetchSearchRun(runId ?? "", signal),
     enabled: runId !== null,
     staleTime: 2_000,
+    retry: false,
     refetchInterval: (query) => (query.state.data?.search.partial ? POLL_MS : false),
   })
 }
