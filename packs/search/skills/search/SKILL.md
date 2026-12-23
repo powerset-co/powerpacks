@@ -162,7 +162,9 @@ Input shapes normalize before `prepare`, never before the decision:
 **The spend gate (checklist item 3):** fast mode confirms the prepare preview once
 (`Search prepared. Execute or modify?`). Deep mode confirms its initial query and filters once — the only approval in
 the flow. Interactive deep mode pauses after each pond only to ask continue-or-done at the
-viewer; auto deep mode runs all approved ponds without that pause.
+viewer; auto deep mode runs all approved ponds without that pause. Never quote internal skill
+names, mode names (`fast mode` / `deep mode`), or checklist rules to the user — keep any
+confirmation note plain and natural (for example, `Search prepared. Execute or modify?`).
 
 ### Retrieval surface boundary
 

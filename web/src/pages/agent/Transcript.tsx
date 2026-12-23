@@ -44,6 +44,10 @@ type Turn =
   | { kind: "back"; id: string; back: WentBack }
   | { kind: "failed"; id: string; failed: FailedRefine; retried: boolean }
 
+function isVisibleWorkEntry(entry: WorkEntry): boolean {
+  return entry.kind !== "reasoning" || entry.text.trim() !== ""
+}
+
 function isWork(entry: Entry): entry is WorkEntry {
   return (
     entry.kind === "command" || entry.kind === "files" || entry.kind === "tool" || entry.kind === "reasoning"
@@ -494,13 +498,15 @@ export function Transcript({
         if (turn.kind === "back") return <WentBackLine key={turn.id} back={turn.back} />
         if (turn.kind === "failed")
           return <FailedCard key={turn.id} failed={turn.failed} retried={turn.retried} running={running} />
+        const visibleEntries = turn.entries.filter(isVisibleWorkEntry)
+        if (visibleEntries.length === 0) return null
         return (
           // Folded to one line until the reader asks for the commands behind it.
           <details key={turn.id} className="rise-in group/work">
             <summary className={WORK_LINE}>
               <TerminalIcon className="size-3.5 shrink-0 text-faint" />
-              <span className="min-w-0 truncate">{workSummary(turn.entries)}</span>
-              {turn.entries.some((entry) => "status" in entry && entry.status === "running") ? (
+              <span className="min-w-0 truncate">{workSummary(visibleEntries)}</span>
+              {visibleEntries.some((entry) => "status" in entry && entry.status === "running") ? (
                 <Spinner className="text-muted-foreground" />
               ) : null}
               <svg
@@ -522,7 +528,7 @@ export function Transcript({
               aria-label="Work"
               className="m-0 mt-2 list-none divide-y divide-line overflow-hidden rounded-[var(--radius-m)] border border-line bg-card p-0"
             >
-              {turn.entries.map((entry) => (
+              {visibleEntries.map((entry) => (
                 <li key={entry.id}>
                   <WorkRow entry={entry} />
                 </li>

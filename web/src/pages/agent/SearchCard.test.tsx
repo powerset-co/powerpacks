@@ -634,3 +634,24 @@ it("deduplicates near-duplicate age and single-school pills without collapsing m
   expect(screen.getByText("Has worked at Stripe")).toBeTruthy()
   expect(screen.getByText("Has worked at Google or Stripe")).toBeTruthy()
 })
+
+it("hydrates persisted card-edits.json when reopening a completed card", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      if (url === "/searches/api/card-edits?run_id=ab12-vp-finance") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ edits: { filters: { metro_areas: null } } }), { status: 200 }),
+        )
+      }
+      return Promise.resolve(new Response("{}", { status: 404 }))
+    }),
+  )
+  render(<SearchCard search={{ ...SEARCH, run: "ab12-vp-finance" }} actions={false} />)
+  fireEvent.click(screen.getByRole("button", { name: "Show filters" }))
+  await waitFor(() => expect(screen.queryByText("Based in New York Metropolitan Area")).toBeNull())
+  expect(screen.getByText("4 filters applied")).toBeTruthy()
+  // Stale pre-edit estimate is hidden once saved filter edits are hydrated.
+  expect(screen.queryByText("~1,000")).toBeNull()
+  vi.unstubAllGlobals()
+})

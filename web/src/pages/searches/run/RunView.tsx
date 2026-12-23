@@ -47,6 +47,7 @@ export function RunView({ payload, status, feedback, onToast }: RunViewProps) {
   const [showBad, setShowBad] = useState(false)
   const bad = useBadResults(runId, showBad).data
   const badRows = showBad && bad?.status === "ready" ? bad.candidates : undefined
+  const loadingBad = showBad && !badRows && bad?.status !== "failed"
 
   const results = useMemo(() => rankResults(search), [search])
   const sections = useMemo(() => {
@@ -149,7 +150,7 @@ export function RunView({ payload, status, feedback, onToast }: RunViewProps) {
           pond: index + 1,
         })
       }}
-      people={people}
+      people={loadingBad ? search.bad_count : people}
       sections={shownSections}
       filtered={shown.length < people}
       labels={filters.labels}
@@ -165,6 +166,7 @@ export function RunView({ payload, status, feedback, onToast }: RunViewProps) {
           title={search.title}
           rows={rows}
           shown={shown}
+          loading={loadingBad}
           scored={results.mode === "ranked"}
           tagged={tags.tagged}
           filters={filters}

@@ -43,6 +43,8 @@ export interface ResultsToolbarProps {
   onAnnounce: (toast: ToastMessage) => void
   // A Powerset-ranked search: the people it turned down, shown in the table's place when picked.
   bad?: { count: number; shown: boolean; onToggle: (shown: boolean) => void }
+  // True while the active tab's rows (e.g. bad results) are still downloading.
+  loading?: boolean
   // Placement from the page.
   className?: string
 }
@@ -64,6 +66,7 @@ export function ResultsToolbar({
   onClearTags,
   onAnnounce,
   bad,
+  loading = false,
   className,
 }: ResultsToolbarProps) {
   const live = liveFilters(filters, rows, tagged)
@@ -136,7 +139,16 @@ export function ResultsToolbar({
           value={live.text}
           onChange={(event) => change({ text: event.target.value })}
         />
-        <ResultCount shown={shown.length} total={total} />
+        {loading ? (
+          <span
+            className="whitespace-nowrap text-xs font-semibold tabular-nums text-muted-foreground"
+            data-result-count
+          >
+            Loading…
+          </span>
+        ) : (
+          <ResultCount key={bad?.shown ? "bad" : "good"} shown={shown.length} total={total} />
+        )}
         <Appear show={live.taggedOnly && shown.length > 0}>
           <Button variant="ghost" size="sm" onClick={() => onUntag(shown.map((row) => row.row.person_id))}>
             Untag all on page

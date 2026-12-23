@@ -298,6 +298,10 @@ class CardEditsTest(unittest.TestCase):
         api = search_api(search_routes(data / "deep-search", base="/searches"))
 
         class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                if not api.get(self, urllib.parse.urlparse(self.path)):
+                    _send(self, b"not found", "text/plain", status=404)
+
             def do_POST(self) -> None:  # noqa: N802
                 if not api.post(self, urllib.parse.urlparse(self.path)):
                     _send(self, b"not found", "text/plain", status=404)
@@ -321,13 +325,30 @@ class CardEditsTest(unittest.TestCase):
                 response += chunk
         return int(response.split(b" ", 2)[1])
 
+    def get(self, path: str) -> tuple[int, dict]:
+        client, server = socket.socketpair()
+        with client, server:
+            client.sendall(f"GET {path} HTTP/1.0\r\nHost: localhost\r\n\r\n".encode())
+            self.server.RequestHandlerClass(server, ("localhost", 0), self.server)
+            server.shutdown(socket.SHUT_WR)
+            response = b""
+            while chunk := client.recv(65536):
+                response += chunk
+        head, _, body = response.partition(b"\r\n\r\n")
+        return int(head.split(b" ", 2)[1]), json.loads(body)
+
     def test_saves_the_edits_in_the_run_folder(self) -> None:
         edits = {"filters": {"metro_areas": ["New York"], "company_names": None}}
+        self.assertEqual(self.get("/searches/api/card-edits?run_id=ab12-vp-finance"), (200, {"edits": None}))
         self.assertEqual(self.post({"run": "ab12-vp-finance", "edits": edits}), 200)
         self.assertEqual(json.loads((self.run_dir / "card-edits.json").read_text()), edits)
+        self.assertEqual(self.get("/searches/api/card-edits?run_id=ab12-vp-finance"), (200, {"edits": edits}))
 
     def test_refuses_other_folders(self) -> None:
         for run in ("", "missing", "../search", "ab12-vp-finance/../..", "."):
             self.assertEqual(self.post({"run": run, "edits": {"filters": {}}}), 400, run)
+        for bad_run in ("", "../search", ".."):
+            status, _ = self.get(f"/searches/api/card-edits?run_id={urllib.parse.quote(bad_run)}")
+            self.assertEqual(status, 400, bad_run)
         self.assertEqual(self.post({"run": "ab12-vp-finance", "edits": "nope"}), 400)
         self.assertFalse((self.run_dir / "card-edits.json").exists())

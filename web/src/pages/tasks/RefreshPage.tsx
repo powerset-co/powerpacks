@@ -229,7 +229,7 @@ function History({ runs }: { runs: RefreshRun[] }) {
           <table className="w-full border-collapse text-xs" aria-label="Runs">
             <thead>
               <tr className="text-left text-[11px] text-faint">
-                {["When", "Status", "Sources", "New people"].map((name) => (
+                {["When", "Status", "Sources", "People change"].map((name) => (
                   <th key={name} className="border-b border-line px-3 py-2 font-semibold whitespace-nowrap">
                     {name}
                   </th>

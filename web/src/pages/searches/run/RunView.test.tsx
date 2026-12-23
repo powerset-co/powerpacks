@@ -317,6 +317,9 @@ describe("RunView", () => {
     expect(chip.textContent).toContain("4")
     fireEvent.click(chip)
     expect(screen.getByText("Loading bad results…")).toBeTruthy()
+    // While bad results load, never flash "0 people" or "0 results".
+    expect(document.querySelector("[data-people-count]")?.textContent).toBe("4 people")
+    expect(document.querySelector("[data-result-count]")?.textContent).toBe("Loading…")
     expect(await screen.findByText("Sam Rivers")).toBeTruthy()
     expect(screen.queryByText("Jordan Bravo")).toBeNull()
     // Back to the people the search kept.
