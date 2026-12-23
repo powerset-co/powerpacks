@@ -189,3 +189,12 @@ it("shows Leaderboard in the sidebar only for @powerset.co accounts", async () =
   mount()
   expect(await screen.findByRole("link", { name: "Leaderboard" })).toBeTruthy()
 })
+
+it("publishes --sidebar-w on the document root and updates on collapse and unmount", () => {
+  mount()
+  expect(document.documentElement.style.getPropertyValue("--sidebar-w")).toBe("260px")
+  fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }))
+  expect(document.documentElement.style.getPropertyValue("--sidebar-w")).toBe("56px")
+  cleanup()
+  expect(document.documentElement.style.getPropertyValue("--sidebar-w")).toBe("")
+})

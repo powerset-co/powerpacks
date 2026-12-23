@@ -8,7 +8,7 @@ interface FeedbackFooterProps {
 
 export function FeedbackFooter({ action, disabled }: FeedbackFooterProps) {
   return (
-    <DialogFooter className="items-center justify-between">
+    <DialogFooter className="flex-wrap items-center justify-between gap-y-2">
       <span className="text-[11px] text-muted-foreground">⌘ / Ctrl + Enter to {action.toLowerCase()}</span>
       <span className="inline-flex gap-2">
         <DialogClose asChild>
