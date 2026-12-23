@@ -247,10 +247,10 @@ export function SetPeopleView({
                           key={person.person_id}
                           role="row"
                           data-open={selected?.person_id === person.person_id ? "true" : undefined}
-                          className="set-people-row"
+                          className="set-people-row focus-bar"
                         >
-                          <div role="cell" className="min-w-0 font-medium">
-                            <span className="inline-flex min-w-0 max-w-full items-center gap-2">
+                          <div role="cell" className="min-w-0">
+                            <span className="inline-flex min-w-0 max-w-full items-center gap-2.5">
                               <ProxiedLinkedinAvatar
                                 name={person.name}
                                 src={person.profile_picture_url ?? undefined}
@@ -258,8 +258,12 @@ export function SetPeopleView({
                               />
                               <button
                                 type="button"
-                                className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-medium text-foreground after:absolute after:inset-0 hover:underline"
-                                onClick={() => setSelected(person)}
+                                className="set-people-name min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[13px] font-semibold leading-[1.25] text-foreground no-underline after:absolute after:inset-0"
+                                onClick={() =>
+                                  setSelected((current) =>
+                                    current?.person_id === person.person_id ? null : person,
+                                  )
+                                }
                               >
                                 {person.name}
                               </button>
@@ -273,11 +277,11 @@ export function SetPeopleView({
                             </span>
                           </div>
                           <div role="cell" className="min-w-0 break-words">
-                            <span className="line-clamp-2 break-words text-muted-foreground">
+                            <span className="line-clamp-2 break-words text-xs text-muted-foreground">
                               {person.title ?? "—"}
                             </span>
                           </div>
-                          <div role="cell" className="c-loc min-w-0 text-muted-foreground">
+                          <div role="cell" className="c-loc min-w-0 text-xs text-muted-foreground">
                             <span className="block truncate" title={person.location ?? undefined}>
                               {person.location ?? "—"}
                             </span>
@@ -287,7 +291,7 @@ export function SetPeopleView({
                           </div>
                           <div role="cell" className="c-warmth right min-w-0 tabular-nums">
                             {attributionQuery.isPending && topWarmth === null ? (
-                              <span className="block text-right text-muted-foreground">…</span>
+                              <span className="block text-right text-xs text-muted-foreground">…</span>
                             ) : (
                               <WarmthCell warmth={topWarmth} operators={operators} personName={person.name} />
                             )}
