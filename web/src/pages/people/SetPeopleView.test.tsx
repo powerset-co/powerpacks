@@ -1,3 +1,5 @@
+import fs from "node:fs"
+import path from "node:path"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeAll, expect, it, vi } from "vitest"
@@ -392,4 +394,84 @@ it("clears stale previous search results immediately when the query changes", as
 
   pending.resolve?.(json({ totalCount: 0, leads: [] }))
   expect(await screen.findByText("No people matched “nonsense”.")).toBeTruthy()
+})
+
+it("renders Workspace People rows with focus-bar styling, no hover underline on names, and toggleable drawer state", async () => {
+  const fetchMock = vi.fn((url: string) => {
+    if (url === "/api/team/leaderboard") {
+      return Promise.resolve(json({ sources: [], entries: [], summary: {}, generated_at: "" }))
+    }
+    if (url === "/api/companies/attribution") {
+      return Promise.resolve(json({ attribution: {} }))
+    }
+    if (url.startsWith("/api/set-people/person")) {
+      return Promise.resolve(
+        json({
+          id: "p-hover",
+          full_name: "Jordan Bravo",
+          headline: "Staff Engineer at Example Labs",
+          hydrated_context: { name: "Jordan Bravo", positions: [], education: [] },
+        }),
+      )
+    }
+    return Promise.resolve(
+      json({
+        totalCount: 1,
+        resultsReturned: 1,
+        hasMore: false,
+        leads: [
+          {
+            person_id: "p-hover",
+            name: "Jordan Bravo",
+            title: "Staff Engineer at Example Labs",
+            company: "Example Labs",
+            location: "San Francisco, CA",
+            linkedin_url: "https://www.linkedin.com/in/jordan-bravo/",
+            profile_picture_url: null,
+            interaction_level: null,
+            operators: [],
+          },
+        ],
+      }),
+    )
+  })
+  vi.stubGlobal("fetch", fetchMock)
+
+  const { container } = render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <SetPeopleView setId="set-powerset" scopePicker={null} />
+    </QueryClientProvider>,
+  )
+
+  const nameButton = await screen.findByRole("button", { name: "Jordan Bravo" })
+  const classes = nameButton.className.split(/\s+/)
+  expect(classes).not.toContain("hover:underline")
+  expect(classes).not.toContain("underline")
+  expect(classes).toContain("no-underline")
+  expect(classes).toContain("font-semibold")
+  expect(classes).toContain("set-people-name")
+
+  const row = container.querySelector<HTMLElement>(".set-people-row")
+  expect(row).toBeTruthy()
+  expect(row?.classList.contains("focus-bar")).toBe(true)
+  expect(row?.getAttribute("data-open")).toBeNull()
+
+  fireEvent.click(nameButton)
+  expect(row?.getAttribute("data-open")).toBe("true")
+  // Clicking the already-open row toggles the drawer closed, matching PersonRow.
+  fireEvent.click(nameButton)
+  expect(row?.getAttribute("data-open")).toBeNull()
+})
+
+it("unifies People row hover, open, cursor, and indicator tokens across local and workspace tables", () => {
+  const css = fs.readFileSync(path.resolve(import.meta.dirname, "styles/table.css"), "utf8")
+  expect(css).not.toContain("rgba(255, 255, 255, 0.025)")
+  expect(css).not.toContain("rgba(255, 255, 255, 0.03)")
+  expect(css).toMatch(/\.row:hover,\s*\.set-people-row:hover[\s\S]*?background:\s*var\(--surface-2\)/)
+  expect(css).toMatch(
+    /\.row\[data-open="true"\],\s*\.set-people-row\[data-open="true"\][\s\S]*?background:\s*var\(--secondary\)/,
+  )
+  expect(css).toMatch(/\.row\[data-open="true"\]::before,\s*\.set-people-row\[data-open="true"\]::before/)
+  expect(css).toMatch(/\.row\s*\{[^}]*cursor:\s*pointer;/)
+  expect(css).toMatch(/\.set-people-row\s*\{[^}]*cursor:\s*pointer;/)
 })
