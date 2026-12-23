@@ -158,7 +158,7 @@ it("searches all people in a set and opens a profile drawer with current and pas
     target: { value: "rag" },
   })
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes("search=rag"))).toBe(true))
-  const summary = screen.getByTitle(/Showing 1–1 of 1 matching “rag”/)
+  const summary = await screen.findByTitle(/Showing 1–1 of 1 matching “rag”/)
   expect(summary.className).toContain("overflow-hidden")
   expect(summary.className).toContain("text-ellipsis")
   const table = screen.getByRole("table", { name: "Workspace people" })
@@ -342,4 +342,54 @@ it("shows Skip and Delete with confirmation in the Set People drawer only for ow
       avatar_url: "",
     },
   ])
+})
+
+it("clears stale previous search results immediately when the query changes", async () => {
+  const pending: { resolve: ((resp: Response) => void) | null } = { resolve: null }
+  const fetchMock = vi.fn((url: string) => {
+    if (url.startsWith("/api/companies/attribution")) {
+      return Promise.resolve(json({ attribution: {} }))
+    }
+    if (url.includes("search=nonsense")) {
+      return new Promise<Response>((resolve) => {
+        pending.resolve = resolve
+      })
+    }
+    return Promise.resolve(
+      json({
+        totalCount: 1,
+        leads: [
+          {
+            person_id: "p-first",
+            name: "First Match",
+            title: "Engineer",
+            company: "Acme",
+            location: "San Francisco",
+            linkedin_url: "https://www.linkedin.com/in/first-match/",
+            profile_picture_url: null,
+            interaction_level: null,
+            operators: [],
+          },
+        ],
+      }),
+    )
+  })
+  vi.stubGlobal("fetch", fetchMock)
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <SetPeopleView setId="set-powerset" scopePicker={null} />
+    </QueryClientProvider>,
+  )
+
+  expect(await screen.findByText("First Match")).toBeTruthy()
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search people in workspace" }), {
+    target: { value: "nonsense" },
+  })
+  await waitFor(() => expect(screen.getByText("Loading people…")).toBeTruthy())
+  expect(screen.queryByText("First Match")).toBeNull()
+
+  pending.resolve?.(json({ totalCount: 0, leads: [] }))
+  expect(await screen.findByText("No people matched “nonsense”.")).toBeTruthy()
 })

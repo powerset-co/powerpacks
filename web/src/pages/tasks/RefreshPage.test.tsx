@@ -195,10 +195,11 @@ it("starts a refresh now and shows it running", async () => {
   expect(screen.getByRole("link", { name: "See progress" }).getAttribute("href")).toBe("/accounts?view=sync")
 })
 
-it("lists runs with people added and what to do", async () => {
+it("lists runs with people change and what to do", async () => {
   serve(() => state)
   mount(<RefreshPage />)
   expect(await screen.findByText("+14")).toBeTruthy()
+  expect(screen.getByRole("columnheader", { name: "People change" })).toBeTruthy()
   expect(screen.getByText("· Scheduled · caught up 2 days", { exact: false })).toBeTruthy()
   // The time shows the duration on hover; no line repeats when it started.
   expect(screen.getByRole("tooltip", { hidden: true }).textContent).toBe("Duration 11 min")
@@ -296,4 +297,12 @@ it("shows what went wrong under every run that has a problem, and nothing under 
   mount(<RefreshPage />)
   await screen.findByText("The refresh stopped.")
   expect(screen.getAllByRole("article", { name: "Run details" })).toHaveLength(2)
+})
+
+it("shows negative people change cleanly under People change", async () => {
+  const shrunk = { ...run, id: 9, status: "ok" as const, people_before: 509, people_after: 508, problems: [] }
+  serve(() => ({ ...state, runs: [shrunk] }))
+  mount(<RefreshPage />)
+  expect(await screen.findByRole("columnheader", { name: "People change" })).toBeTruthy()
+  expect(screen.getByText("-1")).toBeTruthy()
 })

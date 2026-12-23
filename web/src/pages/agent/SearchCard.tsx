@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import {
   Check,
   ChevronDown,
@@ -37,7 +37,7 @@ import {
 import { runCommand, send, useAgent } from "@/lib/agent/store"
 import { useSearchScope } from "@/lib/agent/useSearchScope"
 import { titleCase } from "@/lib/people/copy"
-import { cn } from "@/lib/utils"
+import { cn, isRecord } from "@/lib/utils"
 import type { FilterValue } from "@/types/searches"
 
 import { EditFiltersModal } from "./EditFiltersModal"
@@ -191,6 +191,62 @@ async function saveEdits(run: string, edits: CardEdits): Promise<boolean> {
     return response.ok
   } catch {
     return false
+  }
+}
+
+function isFilterValue(value: unknown): value is FilterValue | null {
+  if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+    return true
+  return Array.isArray(value) && value.every((item) => typeof item === "string")
+}
+
+function parseSavedTrait(raw: unknown): SearchTrait | null {
+  if (!isRecord(raw) || typeof raw.value !== "string" || !raw.value.trim()) return null
+  const temporal =
+    raw.temporal === "current" || raw.temporal === "past" || raw.temporal === "all" ? raw.temporal : "current"
+  const meaning = typeof raw.meaning === "string" ? raw.meaning : "role"
+  return { value: raw.value, temporal, meaning }
+}
+
+function parseSavedEdits(raw: unknown): CardEdits | null {
+  if (!isRecord(raw)) return null
+  const filters: Record<string, FilterValue | null> = {}
+  if (isRecord(raw.filters)) {
+    for (const [key, value] of Object.entries(raw.filters)) {
+      if (isFilterValue(value)) filters[key] = value
+    }
+  }
+  const query = typeof raw.query === "string" && raw.query.trim() ? raw.query.trim() : undefined
+  const traits = Array.isArray(raw.traits)
+    ? raw.traits.map(parseSavedTrait).filter((item): item is SearchTrait => item !== null)
+    : undefined
+  if (query === undefined && traits === undefined && Object.keys(filters).length === 0) return null
+  return { filters, ...(query !== undefined ? { query } : {}), ...(traits !== undefined ? { traits } : {}) }
+}
+
+/** Reads `<run>/card-edits.json` so a reopened completed card shows the filters that actually ran. */
+async function loadEdits(run: string, signal: AbortSignal): Promise<CardEdits | null> {
+  try {
+    const response = await fetch(`/searches/api/card-edits?run_id=${encodeURIComponent(run)}`, { signal })
+    if (!response.ok) return null
+    const body: unknown = await response.json()
+    return isRecord(body) ? parseSavedEdits(body.edits) : null
+  } catch {
+    return null
+  }
+}
+
+function applySavedEdits(
+  search: PreparedSearch,
+  saved: CardEdits,
+): { query: string; values: Values; traits: SearchTrait[] } {
+  const nextValues = new Map(preparedValues(search))
+  for (const [key, value] of Object.entries(saved.filters)) nextValues.set(key, value)
+  const nextTraits = saved.traits ?? softTraits(search.traits)
+  return {
+    query: saved.query ?? search.query,
+    values: nextValues,
+    traits: nextTraits,
   }
 }
 
@@ -767,13 +823,33 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   // Once Run Search (or Send changes) went out from this card, it keeps showing what it sent.
   const [submitted, setSubmitted] = useState(false)
+  // When reopening a completed chat, hydrate persisted card-edits.json so "Showing now" reflects
+  // the filters that actually executed rather than the stale pre-edit preview.
+  const [savedEditsState, setSavedEditsState] = useState<{ run: string; edits: CardEdits | null } | null>(
+    null,
+  )
+  useEffect(() => {
+    if (actions || submitted || search.run === null) return
+    const run = search.run
+    const controller = new AbortController()
+    let active = true
+    void loadEdits(run, controller.signal).then((loaded) => {
+      if (active) setSavedEditsState({ run, edits: loaded })
+    })
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [actions, submitted, search.run])
+  const savedEdits = search.run !== null && savedEditsState?.run === search.run ? savedEditsState.edits : null
   // An earlier card folds under its query, as the cloud app folds the filters once results show.
   const [open, setOpen] = useState(actions)
   const prepared = preparedValues(search)
   const shown = actions || submitted
-  const shownValues = shown ? values : prepared
-  const shownTraits = shown ? traits : softTraits(search.traits)
-  const shownQuery = shown ? query : search.query
+  const rehydrated = !shown && savedEdits ? applySavedEdits(search, savedEdits) : null
+  const shownValues = shown ? values : (rehydrated?.values ?? prepared)
+  const shownTraits = shown ? traits : (rehydrated?.traits ?? softTraits(search.traits))
+  const shownQuery = shown ? query : (rehydrated?.query ?? search.query)
   const unfolded = actions || open
 
   // The traits and the one typed into Add trait, so Run Search keeps it without an Enter.
@@ -897,7 +973,8 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
     }
   }
   const applied = [...shownValues.values()].filter(filled).length
-  const estimate = search.estimate
+  const hasSavedFilterEdits = Boolean(savedEdits && Object.keys(savedEdits.filters).length > 0)
+  const estimate = !actions && hasSavedFilterEdits ? null : search.estimate
 
   return (
     <section

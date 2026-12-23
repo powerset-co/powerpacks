@@ -56,7 +56,7 @@ export function ordinal(day: number): string {
 export function added(run: RefreshRun): string {
   if (run.people_before === null || run.people_after === null) return "—"
   const delta = run.people_after - run.people_before
-  return delta > 0 ? `+${delta.toLocaleString()}` : String(delta)
+  return delta > 0 ? `+${delta.toLocaleString()}` : delta.toLocaleString()
 }
 
 export function people(run: RefreshRun): string {

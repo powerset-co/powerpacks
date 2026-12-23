@@ -324,3 +324,35 @@ it("shows the search card's edits as a short line, not the JSON the agent gets",
   expect(screen.getByText("Update the search with my edits")).toBeTruthy()
   expect(screen.queryByText(/metro_areas/)).toBeNull()
 })
+
+it("omits empty Thought it through disclosures while keeping non-empty reasoning expandable", () => {
+  render(
+    <Transcript
+      entries={[
+        { kind: "user", id: "u1", text: "Find engineers" },
+        { kind: "reasoning", id: "r-empty", text: "   \n  " },
+        { kind: "agent", id: "a1", text: "Done." },
+      ]}
+      running={false}
+    />,
+  )
+  expect(screen.queryByText("Thought it through")).toBeNull()
+  expect(screen.queryByRole("list", { name: "Work" })).toBeNull()
+
+  cleanup()
+  render(
+    <Transcript
+      entries={[
+        { kind: "user", id: "u2", text: "Find designers" },
+        { kind: "reasoning", id: "r-blank", text: "" },
+        { kind: "reasoning", id: "r-real", text: "**Checked filters**\nNarrowed to San Francisco." },
+        { kind: "agent", id: "a2", text: "Ready." },
+      ]}
+      running={false}
+    />,
+  )
+  expect(screen.getByText("Thought it through")).toBeTruthy()
+  const items = within(screen.getByRole("list", { name: "Work" })).getAllByRole("listitem")
+  expect(items).toHaveLength(1)
+  expect(screen.getByText("Narrowed to San Francisco.")).toBeTruthy()
+})

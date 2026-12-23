@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import {
@@ -72,7 +72,11 @@ export function SetPeopleView({
   const list = useQuery({
     queryKey: ["set-people", setId, query, page],
     queryFn: ({ signal }) => fetchSetPeople(setId, query, page, PAGE_SIZE, signal),
-    placeholderData: keepPreviousData,
+    // Keep previous page rows dimmed while paging, but clear stale rows immediately on a new search query.
+    placeholderData: (previousData, previousQuery) => {
+      const [, prevSetId, prevQuery] = previousQuery?.queryKey ?? []
+      return prevSetId === setId && prevQuery === query ? previousData : undefined
+    },
     retry: false,
   })
 

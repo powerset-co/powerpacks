@@ -671,11 +671,10 @@ section.review-sections {
     gap: 10px;
     padding-top: 0;
   }
-  /* The name's line: name and LinkedIn on the left; the tags, pin and sources at the right end.
-     The name keeps its line (ellipsis only past 60%); sources with no room there take a second
-     line, still at the right end. */
+  /* The name's line: name and LinkedIn stay flush left (even on cards without tags or network
+     badges, like bad results); tags and sources pin to the right end via margin-left: auto. */
   .result-name {
-    justify-content: flex-end;
+    justify-content: flex-start;
   }
   .result-name > b {
     flex: 0 0 auto;

@@ -41,13 +41,16 @@ class SearchApi:
         if path == "/api/catalog":
             _send_json(handler, {"searches": [asdict(card) for card in self.routes.catalog()]})
             return True
-        if path not in ("/api/search.json", "/api/bad.json", "/api/search/person"):
+        if path not in ("/api/search.json", "/api/bad.json", "/api/search/person", "/api/card-edits"):
             return False
 
         query = urllib.parse.parse_qs(parsed.query)
         run_id = (query.get("run_id") or [""])[0]
         if not _file_name(run_id):
             _send_json(handler, {"error": "run_id is required"}, status=HTTPStatus.BAD_REQUEST)
+            return True
+        if path == "/api/card-edits":
+            self._read_card_edits(handler, run_id)
             return True
         if path == "/api/search/person":
             self._person(handler, run_id, (query.get("person_id") or [""])[0])
@@ -103,6 +106,19 @@ class SearchApi:
         request = json.loads(handler.rfile.read(length).decode("utf-8")) if length > 0 else {}
         self._card_edits(handler, request)
         return True
+
+    def _read_card_edits(self, handler: BaseHTTPRequestHandler, run_id: str) -> None:
+        """Read saved `<run>/card-edits.json` so a reopened chat card displays the edited filters."""
+        edits_path = self.routes.results_root.parent / "search" / run_id / "card-edits.json"
+        if not edits_path.is_file():
+            _send_json(handler, {"edits": None})
+            return
+        try:
+            data = json.loads(edits_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            _send_json(handler, {"edits": None})
+            return
+        _send_json(handler, {"edits": data if isinstance(data, dict) else None})
 
     def _card_edits(self, handler: BaseHTTPRequestHandler, request: dict) -> None:
         """The card's edits as `<run>/card-edits.json` in a chat prepare's folder (.powerpacks/search/<run>)."""
