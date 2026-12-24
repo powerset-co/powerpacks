@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.88.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.87.0...powerpacks-v3.88.0) (2026-12-23)
+
+
+### Features
+
+* **web:** rename Sets to Workspaces across native app UI ([#1377](https://github.com/powerset-co/powerpacks/issues/1377)) ([d1d6062](https://github.com/powerset-co/powerpacks/commit/d1d606235755362fd6569508ed1c44873474be16))
+
+
+### Bug Fixes
+
+* **privacy:** shrink cloud suppress batches, boot-time backfill, and alert on stuck retries ([#1374](https://github.com/powerset-co/powerpacks/issues/1374)) ([267d79a](https://github.com/powerset-co/powerpacks/commit/267d79afd4352f29f9bdedd5e3db6060c185a09b))
+* **web:** resolve manual QA UI bugs (Thought it through, card edits, bad-result alignment/flicker, People loading, Tasks label) ([#1378](https://github.com/powerset-co/powerpacks/issues/1378)) ([149c6ce](https://github.com/powerset-co/powerpacks/commit/149c6ce8a99a9061dc6dc3246f3b04be4f3427a5))
+* **web:** unify Radix primitives on radix-ui to prevent split DismissableLayer freeze ([#1376](https://github.com/powerset-co/powerpacks/issues/1376)) ([546f494](https://github.com/powerset-co/powerpacks/commit/546f49477c28b09ea5f33096ad1fcc749380fc41))
+
 ## [3.87.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.86.0...powerpacks-v3.87.0) (2026-12-22)
 
 
