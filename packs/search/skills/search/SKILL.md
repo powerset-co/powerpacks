@@ -358,11 +358,20 @@ For both local and Powerset previews:
     appended, in the background, and read its output as it arrives. Filter and temporal-only
     edits need no second `prepare` or approval.
 - A reply starting `Modify:` (no "then execute") comes from a blocked card: save the object the
-  same way and run a new `prepare` with the same `--output-dir`, `--edits-json`, and the query by
-  the rule above (the preview's own query when none was sent); then ask the usual question
-  again. Never run the search from this reply.
-- Any other reply is a modify in the user's words: write the same JSON object yourself and
-  follow the rules above.
+  same way and run `prepare` with the same `--output-dir`, `--edits-json <run>/card-edits.json`,
+  and the query by the rule above (keeping the preview's original `--query` when none was sent —
+  never restating filter or location terms into `--query`). When `card-edits.json` only edits
+  `filters` and `--query` is unchanged, `prepare` fast-patches the existing payload in place
+  without LLM re-expansion. Then ask the usual question again. Never run the search from this reply.
+- Any other reply is a modify in the user's words: write the same JSON object to
+  `<run>/card-edits.json` and follow the rules above. For filter-only or location-only tweaks
+  (e.g. "based in California", "only at Stripe", "under 35", "senior only"), write only
+  `{"filters": {...}}` (no `query` or `traits`), keep the preview's original `--query` unchanged
+  (never restating filter or location terms into `--query`), and run `prepare` with the same
+  `--output-dir` and `--edits-json <run>/card-edits.json` to fast-patch the preview instantly —
+  or append `--edits-json <run>/card-edits.json` to `execute_command` only when the user explicitly
+  asked to execute with those edits. Only change `--query` when the role, qualitative traits, or
+  core search intent changed.
 
 ## Execution progress
 
@@ -420,12 +429,15 @@ person-data errors still use `$feedback`.
 
 ## Refine a finished search
 
-Narrowing, re-ordering or re-scoring the people already found is `refine.md`: a hard criterion
-(age, place, school, company, title, seniority, stage, dates, counts) is free SQL over the rows
-showing, `rerank --criteria '<label>' --sql '<SELECT>'`; a qualitative one is the judge,
+Narrowing, re-ordering or re-scoring the people already found uses `refine.md` instead of a full
+re-`prepare`: a hard criterion over already-fetched results (location/city/state/metro, company,
+school, title, seniority, age, stage, dates, counts) is free, instant SQL over the rows showing,
+`rerank --criteria '<label>' --sql '<SELECT>'`; a qualitative one is the judge,
 `rerank --criteria '<label>'`. The label names the people kept in a few words ("people under 40",
-"Stanford grads"), never the user's sentence. Load `refine.md` before either; it has the tables, the
-values as the data spells them, and the examples.
+"in California", "Stanford grads"), never the user's sentence. Only broadening to unretrieved
+people (a new location/company excluded by the original search, or "also include") needs `prepare`
+(using `--edits-json` for filter-only tweaks). Load `refine.md` before refining; it has the tables,
+the values as the data spells them, and the examples.
 
 ## Execution Rules
 
