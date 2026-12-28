@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 
+import { resetActivityForTest } from "@/lib/activity"
 import { searchRunKey } from "@/pages/searches/hooks/useSearchRun"
 import { goBackCommand } from "@/pages/searches/run/steps"
-import { CARDS, QUICK_RUN, RUN_ID, STEPPED_RUN } from "@/testing/searches-fixture"
+import { CARDS, ORIGINAL_STEP_RUN, QUICK_RUN, RUN_ID, STEPPED_RUN } from "@/testing/searches-fixture"
 import type { Entry } from "@/types/agent"
-import type { SearchRunPayload } from "@/types/searches"
+import type { SearchCard as CatalogCard, SearchRunPayload } from "@/types/searches"
 
 import { Transcript } from "./Transcript"
 
@@ -20,6 +21,8 @@ vi.mock("@/lib/agent/useSearchScope", () => ({ useSearchScope: () => ({ data: un
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
+  resetActivityForTest()
   store.send.mockReset()
   store.runCommand.mockReset()
   store.runCommand.mockImplementation(() => Promise.resolve(true))
@@ -247,4 +250,117 @@ it("drops the retry once the same refinement ran again", () => {
   if (!old || !latest) throw new Error("Expected two failed cards")
   expect(within(old).queryByRole("button", { name: "Retry" })).toBeNull()
   expect(within(latest).getByRole("button", { name: "Retry" })).toBeTruthy()
+})
+
+it("does not query search.json for a prepared search until it appears in the catalog, then shows its step action", async () => {
+  const PENDING = "unexecuted-role"
+  let catalog: CatalogCard[] = CARDS
+  const searchRequests: string[] = []
+  const materialized: SearchRunPayload = {
+    ...ORIGINAL_STEP_RUN,
+    search: { ...ORIGINAL_STEP_RUN.search, run_id: PENDING },
+  }
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: string | URL) => {
+      const url = String(input)
+      if (url === "/searches/api/catalog") {
+        return Promise.resolve(new Response(JSON.stringify({ searches: catalog })))
+      }
+      if (url.startsWith("/searches/api/search.json")) {
+        searchRequests.push(url)
+        if (catalog.some((card) => card.run_id === PENDING)) {
+          return Promise.resolve(new Response(JSON.stringify(materialized)))
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: `unknown search: ${PENDING}` }), { status: 404 }),
+        )
+      }
+      if (url.startsWith("/searches/api/card-edits")) {
+        return Promise.resolve(new Response(JSON.stringify({ edits: null })))
+      }
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`))
+    }),
+  )
+
+  const client = new QueryClient()
+  render(
+    <QueryClientProvider client={client}>
+      <Transcript entries={[prepare("c1", PENDING)]} running={false} />
+    </QueryClientProvider>,
+  )
+
+  await waitFor(() => expect(client.getQueryData(["searches", "catalog"])).toEqual(CARDS))
+  expect(searchRequests).toEqual([])
+  const search = screen.getByRole("region", { name: "Search" })
+  expect(search.textContent).not.toContain("Showing now")
+  expect(within(search).queryByRole("button", { name: "Go back to this" })).toBeNull()
+
+  const base = CARDS[0]
+  if (!base) throw new Error("Expected a fixture catalog card")
+  catalog = [{ ...base, run_id: PENDING, status: "completed" }, ...CARDS]
+  await act(() => client.invalidateQueries({ queryKey: ["searches", "catalog"] }))
+
+  await waitFor(() => expect(search.textContent).toContain("Showing now"))
+  expect(searchRequests).toEqual([`/searches/api/search.json?run_id=${PENDING}`])
+})
+
+it("does not query search.json for StepCard or WentBackLine when their run is absent from the catalog", async () => {
+  const ABSENT = "deleted-role"
+  const searchRequests: string[] = []
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: string | URL) => {
+      const url = String(input)
+      if (url === "/searches/api/catalog") {
+        return Promise.resolve(new Response(JSON.stringify({ searches: CARDS })))
+      }
+      if (url.startsWith("/searches/api/search.json")) {
+        searchRequests.push(url)
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: `unknown search: ${ABSENT}` }), { status: 404 }),
+        )
+      }
+      if (url.startsWith("/searches/api/card-edits")) {
+        return Promise.resolve(new Response(JSON.stringify({ edits: null })))
+      }
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`))
+    }),
+  )
+
+  const absentStep = rerank(
+    "c3",
+    "--criteria 'built training infra at scale'",
+    {
+      id: "s2",
+      parent: "s1",
+      criteria: "built training infra at scale",
+      query_type: "rerank",
+      shown: 2,
+      scored: 2,
+    },
+    ABSENT,
+  )
+  const absentBack = rerank(
+    "c4",
+    "--use 's1'",
+    { id: "s1", parent: null, criteria: null, query_type: null, shown: 2 },
+    ABSENT,
+  )
+
+  const client = new QueryClient()
+  render(
+    <QueryClientProvider client={client}>
+      <Transcript entries={[prepare("c1", ABSENT), RAN, absentStep, absentBack]} running={false} />
+    </QueryClientProvider>,
+  )
+
+  await waitFor(() => expect(client.getQueryData(["searches", "catalog"])).toEqual(CARDS))
+  expect(searchRequests).toEqual([])
+  const [refinement] = cards()
+  if (!refinement) throw new Error("Expected the refinement card to render without run details")
+  expect(refinement.textContent).toContain("Re-ranked")
+  expect(refinement.textContent).toContain("built training infra at scale")
+  expect(within(refinement).queryByRole("button", { name: "Go back to this" })).toBeNull()
+  expect(screen.queryByText(/Went back to/)).toBeNull()
 })
