@@ -32,6 +32,7 @@ if str(SHARED_DIR) not in sys.path:
 from openai_client import make_async_openai_client  # noqa: E402
 from packs.shared import models  # noqa: E402
 from packs.search.core.location import (  # noqa: E402
+    COUNTRY_ALIASES, expand_state, get_macro_region, normalize_country,
     expand_city_variants,
     fold_location as _normalize_location_value,
     load_location_mapping,
@@ -45,6 +46,7 @@ from packs.search.core.role_routing import (  # noqa: E402
     derive_role_function as _derive_role_function,
     resolve_role_shortcut as _resolve_role_shortcut,
 )
+from packs.search.primitives.shared.hard_traits import state_parent_countries  # noqa: E402
 from packs.search.primitives.deep_search.location_scope import (  # noqa: E402
     prefer_metro_area_filters,
 )
@@ -449,7 +451,7 @@ def _merge(
 
     _apply_role_expansion_parity(filters, query)
     _apply_location_alias_fallback(filters, query)
-    _apply_extracted_location_granularity(filters)
+    _apply_extracted_location_granularity(filters, query)
     for key in ("cities", "company_cities"):
         if filters.get(key):
             filters[key] = _expand_city_filter_aliases(filters[key])
@@ -460,7 +462,36 @@ def _merge(
     return filters
 
 
-def _apply_extracted_location_granularity(filters: dict[str, Any]) -> None:
+_HOMONYM_STATES = frozenset({"amazonas", "bolivar", "cordoba", "georgia", "la rioja", "limburg", "punjab", "san juan", "santa cruz", "sucre", "victoria"})
+_MACRO_ALIASES = {
+    "americas": ("latam", "latin america", "north america", "south america", "central america", "caribbean"),
+    "apac": ("asia", "asia pacific", "oceania"), "western europe": ("europe", "emea", "eu"),
+    "eurasia": ("europe", "emea", "asia"), "middle east": ("mena", "emea", "asia", "africa"), "south asia": ("asia",), "sub saharan africa": ("africa", "emea"),
+}
+def _macro_mentioned(macro: str, folded_q: str) -> bool:
+    key = _normalize_location_value(macro)
+    return bool(folded_q and key and any(re.search(rf"\b{re.escape(t)}\b", folded_q) for t in (key, *_MACRO_ALIASES.get(key, ()))))
+
+def _state_needs_country(state: str) -> bool:
+    folded = _normalize_location_value(state)
+    return bool(folded and (folded in _HOMONYM_STATES or (get_macro_region(state) and _normalize_location_value(normalize_country(state)) == folded)))
+
+def _country_mentioned(country: str, query: str) -> bool:
+    if not query:
+        return False
+    folded_q = _normalize_location_value(query)
+    if any(re.search(rf"\b{re.escape(tok)}\b", folded_q)
+           for alias in (country, *(k for k, v in COUNTRY_ALIASES.items() if v == country))
+           if (tok := _normalize_location_value(alias)) and (len(tok) > 2 or tok == "uk")):
+        return True
+    if country == "United States" and re.search(
+        r"(?<![A-Za-z])u\.s\.(?![A-Za-z])|(?:(?:\b(?:or|and|in|the)\s+)|[,/&]\s*)us\b", query, re.IGNORECASE
+    ):
+        return True
+    return any(normalize_country(m.group(0)) == country
+               for m in re.finditer(r"(?<![A-Za-z])(?:[A-Z]\.){2,3}(?![A-Za-z])|\b[A-Z]{2,3}\b", query))
+
+def _apply_extracted_location_granularity(filters: dict[str, Any], query: str = "") -> None:
     """Keep person cities with shared core metros; preserve company metro preference."""
     if filters.get("cities"):
         states = filters.get("states") or []
@@ -475,6 +506,23 @@ def _apply_extracted_location_granularity(filters: dict[str, Any]) -> None:
             )
             for metro in metros:
                 _add_unique(filters, "metro_areas", metro)
+    elif filters.get("states"):
+        raw_countries = _dedupe_strings([normalize_country(c) for c in (filters.get("countries") or []) if str(c).strip()])
+        single_country = raw_countries[0] if len(raw_countries) == 1 else ""
+        states = _dedupe_strings([expand_state(s, single_country) for s in (filters.get("states") or []) if str(s).strip()])
+        kept_countries = [
+            c for c in raw_countries
+            if _country_mentioned(c, query) or not any(c in state_parent_countries(s) for s in states)
+            or any(c in state_parent_countries(s) and _state_needs_country(s) for s in states)
+        ]
+        folded_q = _normalize_location_value(query)
+        parent_macros = {_normalize_location_value(m) for s in states for c in state_parent_countries(s) if (m := get_macro_region(c))}
+        kept_macros = [m for m in (filters.get("macro_regions") or []) if str(m).strip() and (_normalize_location_value(m) not in parent_macros or _macro_mentioned(m, folded_q))]
+        for field, values in (("states", states), ("countries", kept_countries), ("macro_regions", kept_macros)):
+            if values:
+                filters[field] = values
+            else:
+                filters.pop(field, None)
 
     company_location = {
         field: filters[f"company_{field}"]

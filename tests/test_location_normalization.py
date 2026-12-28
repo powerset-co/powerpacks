@@ -398,6 +398,47 @@ class TestLocationNormalization(unittest.TestCase):
             self.assertEqual(probe.returncode, 0, f"Isolated wheel probe failed: {probe.stderr}")
             self.assertIn("WHEEL_OK", probe.stdout)
 
+    def test_state_granularity_and_location_prompt_rule_3(self):
+        from packs.search.primitives.expand_search_request import parallel_extractors
+
+        for query, loc_in, expected in (
+            ("based in California", {"states": ["California"], "countries": ["United States"]}, {"states": ["California"]}),
+            ("help us find engineers in California", {"states": ["California"], "countries": ["United States"]}, {"states": ["California"]}),
+            ("California or Canada", {"states": ["California"], "countries": ["Canada"]}, {"states": ["California"], "countries": ["Canada"]}),
+            ("Ontario or CAN", {"states": ["Ontario"], "countries": ["Canada"]}, {"states": ["Ontario"], "countries": ["Canada"]}),
+            ("can you find engineers in Ontario", {"states": ["Ontario"], "countries": ["Canada"]}, {"states": ["Ontario"]}),
+            ("California or LATAM", {"states": ["California"], "macro_regions": ["Americas"]}, {"states": ["California"], "macro_regions": ["Americas"]}),
+            ("California or Latin America", {"states": ["California"], "macro_regions": ["Americas"]}, {"states": ["California"], "macro_regions": ["Americas"]}),
+            ("engineers in California or US", {"states": ["California"], "countries": ["United States"]}, {"states": ["California"], "countries": ["United States"]}),
+            ("California or us", {"states": ["California"], "countries": ["United States"]}, {"states": ["California"], "countries": ["United States"]}),
+            ("California or u.s.", {"states": ["California"], "countries": ["United States"]}, {"states": ["California"], "countries": ["United States"]}),
+            ("California or usa", {"states": ["California"], "countries": ["United States"]}, {"states": ["California"], "countries": ["United States"]}),
+            ("England or uk", {"states": ["England"], "countries": ["United Kingdom"]}, {"states": ["England"], "countries": ["United Kingdom"]}),
+            ("engineers in Georgia, US", {"states": ["Georgia"], "countries": ["United States"]}, {"states": ["Georgia"], "countries": ["United States"]}),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(parallel_extractors._merge({}, {}, loc_in, {}, {}, {}, {}, query), expected)
+        for raw, expected in (
+            ({"states": ["CA"], "countries": ["US"], "macro_regions": ["Americas"]}, {"states": ["California"]}),
+            ({"states": ["Ontario"], "countries": ["Canada"]}, {"states": ["Ontario"]}),
+            ({"states": ["WA"], "countries": ["United States"]}, {"states": ["Washington"]}),
+            ({"states": ["WA"], "countries": ["Australia"]}, {"states": ["Western Australia"]}),
+            ({"states": ["GA"], "countries": ["US"], "macro_regions": ["Americas"]}, {"states": ["Georgia"], "countries": ["United States"]}),
+            ({"states": ["VIC"], "countries": ["Australia"]}, {"states": ["Victoria"], "countries": ["Australia"]}),
+            ({"states": ["California"], "countries": ["United States", "Canada"]}, {"states": ["California"], "countries": ["Canada"]}),
+            ({"states": ["Texas"], "macro_regions": ["Western Europe", "Eurasia"]}, {"states": ["Texas"], "macro_regions": ["Western Europe", "Eurasia"]}),
+            ({"company_states": ["California"], "company_countries": ["United States"]}, {"company_states": ["California"], "company_countries": ["United States"]}),
+        ):
+            with self.subTest(raw=raw):
+                flt = dict(raw)
+                parallel_extractors._apply_extracted_location_granularity(flt)
+                self.assertEqual(flt, expected)
+        prompt = (ROOT / "packs/search/primitives/expand_search_request/prompts/location.txt").read_text(encoding="utf-8")
+        for present in ('states: ["California"], countries: []', 'states: ["Ontario"], countries: []', 'states: ["California"], countries: ["Canada"]', 'states: ["Georgia"], countries: ["United States"]', 'states: ["Victoria"], countries: ["Australia"]'):
+            self.assertIn(present, prompt)
+        for absent in ('states: ["California"], countries: ["United States"]', 'states: ["Ontario"], countries: ["Canada"]'):
+            self.assertNotIn(absent, prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,7 +15,11 @@ the single source of truth.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Any
+from packs.search.core.location import (
+    STATE_MAPS_BY_COUNTRY, expand_state, fold_location, load_location_mapping, normalize_country, resolve_city_alias,
+)
 
 _WORDS = {"ai": "AI", "ml": "ML", "ar": "AR", "vr": "VR", "hr": "HR", "iot": "IoT", "saas": "SaaS",
           "vc": "VC", "pe": "PE", "devops": "DevOps", "insurtech": "InsurTech", "yc": "YC"}
@@ -102,6 +106,46 @@ COMPANY_LOCATION_KEYS = ("company_metro_areas", "company_cities", "company_state
                          "company_macro_regions")
 
 
+@lru_cache(maxsize=1)
+def _place_countries_index() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    cities: dict[str, set[str]] = {}
+    states: dict[str, set[str]] = {}
+    m = load_location_mapping()
+    pairs: list[tuple[dict[str, set[str]], Any, Any]] = [
+        *((states, full, ctr) for ctr, tbl in STATE_MAPS_BY_COUNTRY.items() for full in tbl.values()),
+        *((cities, ck, ctr) for ck, ctrs in (m.get("ambiguous_cities") or {}).items() for ctr in (ctrs or ())),
+        *((cities, n, e.get("country")) for e in (m.get("exonyms") or ()) for n in (e.get("canonical"), *(e.get("aliases") or ()))),
+    ]
+    for parts in (str(k).split("|") for k in (m.get("city_to_metro") or ())):
+        if len(parts) == 3:
+            pairs.extend(((cities, parts[0], parts[2]), (states, parts[1], parts[2])))
+    for fix in (*(m.get("metro_to_city") or {}).values(), *(m.get("location_raw_overrides") or {}).values()):
+        if isinstance(fix, dict):
+            pairs.extend(((cities, fix.get("city"), fix.get("country")), (states, fix.get("state"), fix.get("country"))))
+    for bucket, name, ctr in pairs:
+        k, c = fold_location(name), normalize_country(ctr)
+        if k and c:
+            bucket.setdefault(k, set()).add(c)
+    return cities, states
+
+def state_parent_countries(state: str) -> set[str]:
+    return _place_countries_index()[1].get(fold_location(state), set())
+
+def _person_location_label(filters: dict[str, Any]) -> str | None:
+    by_key = {k: v for k in LOCATION_KEYS if (v := _names(filters, k))}
+    if not by_key:
+        return None
+    if set(by_key) in ({"cities", "countries"}, {"states", "countries"}) and len(by_key["countries"]) == 1:
+        pk = "cities" if "cities" in by_key else "states"
+        places, country = by_key[pk], by_key["countries"][0]
+        if places == [country]:
+            return f"Based in {country}"
+        norm, (cmap, smap) = normalize_country(country), _place_countries_index()
+        if norm and all(norm in (smap.get(fold_location(expand_state(p, norm)), ()) if pk == "states" else cmap.get(fold_location(resolve_city_alias(p, country=norm)), ())) for p in places):
+            return f"Based in {_either(places)}, {country}"
+    return f"Based in {_either(_names(filters, *LOCATION_KEYS))}"
+
+
 def hard_traits(filters: dict[str, Any]) -> list[dict[str, Any]]:
     """The filters as hard traits, in the card's order: who they are, where, where they worked, school."""
     f = filters or {}
@@ -119,7 +163,7 @@ def hard_traits(filters: dict[str, Any]) -> list[dict[str, Any]]:
 
     company = _company_temporal(f)
     works = {"current": "Works at", "past": "Worked at", "all": "Has worked at"}[company]
-    group(LOCATION_KEYS, lambda names: f"Based in {names}", "location", "current")
+    add(_person_location_label(f), LOCATION_KEYS, "location", "current")
     lo, hi = f.get("age_min"), f.get("age_max")
     if lo is not None or hi is not None:
         if lo is not None and hi is not None:
