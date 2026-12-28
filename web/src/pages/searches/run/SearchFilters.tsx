@@ -1,4 +1,4 @@
-import { CHIP, ReadRow, Row, TraitChips } from "@/components/shared"
+import { ReadRow, Row, TraitChips } from "@/components/shared"
 import {
   FIELDS,
   FILTER_ROWS,
@@ -38,12 +38,7 @@ export function SearchFilters({ title, pond }: SearchFiltersProps) {
       )}
       {soft.length + hard.length > 0 && (
         <Row label="Traits">
-          <TraitChips traits={soft} />
-          {hard.map((trait) => (
-            <span key={trait.value} className={CHIP}>
-              {trait.value}
-            </span>
-          ))}
+          <TraitChips traits={[...soft, ...hard]} />
         </Row>
       )}
       {rows.map((field) => (

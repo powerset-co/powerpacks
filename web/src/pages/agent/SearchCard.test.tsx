@@ -14,8 +14,9 @@ beforeAll(() => {
 })
 
 import type { PreparedSearch } from "@/lib/agent/preparedSearch"
-import { FIELDS, fieldKeys, filterTraits } from "@/lib/agent/searchFields"
+import { FIELDS, derivedTemporal, fieldKeys, filterTraits } from "@/lib/agent/searchFields"
 import { isRecord } from "@/lib/utils"
+import type { FilterValue } from "@/types/searches"
 
 import { SearchCard } from "./SearchCard"
 
@@ -104,9 +105,11 @@ it("folds a card that no longer asks under its query, and opens to the traits an
   expect(screen.getByText("VP of Finance").parentElement?.textContent).toContain("Current")
   // Every filter but Seniority and Role Keywords shows as a trait chip, not a row.
   expect(screen.getByText("Based in New York Metropolitan Area").parentElement?.textContent).toBe(
-    "Based in New York Metropolitan Area",
+    "Based in New York Metropolitan AreaCurrent",
   )
-  expect(screen.getByText("Over 5 years of experience")).toBeTruthy()
+  expect(screen.getByText("Over 5 years of experience").parentElement?.textContent).toBe(
+    "Over 5 years of experienceAll",
+  )
   expect(screen.queryByText("Metro Areas:")).toBeNull()
   expect(screen.queryByText("Experience:")).toBeNull()
   expect(screen.getByText("Vice-President")).toBeTruthy()
@@ -654,4 +657,118 @@ it("hydrates persisted card-edits.json when reopening a completed card", async (
   // Stale pre-edit estimate is hidden once saved filter edits are hydrated.
   expect(screen.queryByText("~1,000")).toBeNull()
   vi.unstubAllGlobals()
+})
+
+it("renders hard trait temporal labels and styling for location, company, and all-time filters", () => {
+  const search: PreparedSearch = {
+    ...SEARCH,
+    filters: [
+      { key: "cities", value: ["San Francisco"] },
+      { key: "company_names", value: ["Stripe"] },
+      { key: "is_current_company", value: false },
+      { key: "years_experience_min", value: 5 },
+      { key: "bm25_queries", value: ["engineer"] },
+    ],
+    traits: [
+      { value: "Based in San Francisco", temporal: "current", meaning: "location" },
+      {
+        value: "Based in San Francisco",
+        temporal: "current",
+        meaning: "location",
+        hard: true,
+        keys: ["cities"],
+      },
+      {
+        value: "Worked at Stripe",
+        temporal: "past",
+        meaning: "company",
+        hard: true,
+        keys: ["company_names"],
+      },
+      {
+        value: "Over 5 years of experience",
+        temporal: "all",
+        meaning: "experience",
+        hard: true,
+        keys: ["years_experience_min"],
+      },
+    ],
+  }
+  render(<SearchCard search={search} actions={true} />)
+  // Mirrored soft location trait is hidden; the hard chip carries the current temporal state.
+  expect(screen.getAllByText("Based in San Francisco")).toHaveLength(1)
+  const locationChip = screen.getByText("Based in San Francisco").parentElement
+  expect(locationChip?.textContent).toBe("Based in San FranciscoCurrent")
+  expect(locationChip?.className).toContain("bg-info-soft")
+  expect(locationChip?.className).toContain("text-info")
+  // Hard chips display temporal state without a cycling button, while staying removable.
+  expect(screen.queryByRole("button", { name: "Based in San Francisco: current" })).toBeNull()
+  expect(screen.getByRole("button", { name: "Remove Based in San Francisco" })).toBeTruthy()
+
+  const companyChip = screen.getByText("Worked at Stripe").parentElement
+  expect(companyChip?.textContent).toBe("Worked at StripePast")
+  expect(companyChip?.className).toContain("bg-warn-soft")
+  expect(companyChip?.className).toContain("text-warn")
+
+  const experienceChip = screen.getByText("Over 5 years of experience").parentElement
+  expect(experienceChip?.textContent).toBe("Over 5 years of experienceAll")
+  expect(experienceChip?.className).toContain("bg-secondary")
+})
+
+it("propagates and derives canonical hard-trait temporals across filterTraits and modal edits", () => {
+  const currentCompany = new Map<string, FilterValue | null>([["is_current_company", true]])
+  const pastCompany = new Map<string, FilterValue | null>([["is_current_company", false]])
+  expect(derivedTemporal(["cities"], new Map())).toBe("current")
+  expect(derivedTemporal(["company_names"], currentCompany)).toBe("current")
+  expect(derivedTemporal(["funding_amount_min"], pastCompany)).toBe("past")
+  expect(derivedTemporal(["company_cities"], new Map())).toBe("all")
+  expect(derivedTemporal(["years_experience_min"], currentCompany)).toBe("all")
+
+  const values = new Map<string, FilterValue | null>([
+    ["cities", ["San Francisco"]],
+    ["company_names", ["Stripe"]],
+    ["is_current_company", false],
+    ["years_experience_min", 5],
+  ])
+  expect(
+    filterTraits(
+      [
+        { value: "Based in San Francisco", hard: true, keys: ["cities"] },
+        { value: "Worked at Stripe", temporal: "invalid", hard: true, keys: ["company_names"] },
+        { value: "Over 5 years of experience", temporal: "all", hard: true, keys: ["years_experience_min"] },
+      ],
+      values,
+      values,
+    ),
+  ).toEqual([
+    { value: "Based in San Francisco", temporal: "current", keys: ["cities"] },
+    { value: "Worked at Stripe", temporal: "past", keys: ["company_names"] },
+    { value: "Over 5 years of experience", temporal: "all", keys: ["years_experience_min"] },
+  ])
+
+  render(
+    <SearchCard
+      search={{ ...SEARCH, filters: [...SEARCH.filters, { key: "is_current_company", value: false }] }}
+      actions={true}
+    />,
+  )
+  fireEvent.click(screen.getByRole("button", { name: "Edit Filters" }))
+  const dialog = screen.getByRole("dialog", { name: "Edit Filters" })
+  fireEvent.click(within(dialog).getByRole("button", { name: /^Company/ }))
+  const company = within(dialog).getByPlaceholderText("e.g., Google")
+  fireEvent.change(company, { target: { value: "Stripe" } })
+  fireEvent.keyDown(company, { key: "Enter" })
+  fireEvent.click(within(dialog).getByRole("button", { name: /^Location/ }))
+  const place = within(dialog).getByPlaceholderText("e.g., San Francisco, California")
+  fireEvent.change(place, { target: { value: "Brooklyn" } })
+  fireEvent.keyDown(place, { key: "Enter" })
+  fireEvent.click(within(dialog).getByRole("button", { name: "Apply Filters" }))
+
+  const editedLocation = screen.getByText("Location: New York Metropolitan Area, Brooklyn").parentElement
+  expect(editedLocation?.textContent).toBe("Location: New York Metropolitan Area, BrooklynCurrent")
+  expect(editedLocation?.className).toContain("bg-info-soft")
+
+  const addedCompany = screen.getByText("Companies: Stripe").parentElement
+  expect(addedCompany?.textContent).toBe("Companies: StripePast")
+  expect(addedCompany?.className).toContain("bg-warn-soft")
 })

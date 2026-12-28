@@ -647,7 +647,7 @@ function TraitChip({
   )
 }
 
-/** A filter as a trait: the all-time trait chip without a temporal to cycle. × removes its filters. */
+/** A filter as a trait: displays its temporal without cycling. × removes its filters. */
 function HardChip({
   trait,
   editable,
@@ -657,19 +657,22 @@ function HardChip({
   editable: boolean
   onRemove: () => void
 }) {
-  const all = TEMPORAL.all
-  if (!all) return null
-  const Icon = all.icon
+  const temporal = TEMPORAL[trait.temporal] ?? TEMPORAL.all
+  if (!temporal) return null
+  const Icon = temporal.icon
   return (
     <span
       className={cn(
         "group inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs leading-5",
-        all.chip,
+        temporal.chip,
       )}
     >
-      <span className={cn("size-1.5 shrink-0 rounded-full", all.dot)} />
+      <span className={cn("size-1.5 shrink-0 rounded-full", temporal.dot)} />
       <Icon className="size-3 shrink-0 opacity-70" />
       <span className="truncate">{trait.value}</span>
+      <span className="shrink-0 text-[10px] font-medium uppercase tracking-wider opacity-60">
+        {temporal.label}
+      </span>
       {editable && (
         <span className="inline-flex max-w-0 items-center overflow-hidden opacity-0 transition-all duration-med group-focus-within:max-w-[20px] group-focus-within:opacity-100 group-hover:max-w-[20px] group-hover:opacity-100">
           <button type="button" aria-label={`Remove ${trait.value}`} onClick={onRemove} className={REMOVE}>

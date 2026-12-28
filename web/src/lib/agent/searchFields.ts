@@ -328,9 +328,52 @@ export function fieldText(field: Field, values: Values): string {
   }
 }
 
-/** A filter as the card shows it: a hard trait's text and the filter keys it stands for. */
+const LOCATION_KEYS = new Set(Object.keys(LOCATION_KINDS))
+
+/** Company-scoped filter keys whose temporal follows `is_current_company`, matching `hard_traits.py`. */
+const COMPANY_TEMPORAL_KEYS = new Set([
+  "company_names",
+  "company_ids",
+  "investor_names",
+  "sector_types",
+  "entity_types",
+  "technology_types",
+  "customer_types",
+  "customer_type",
+  "funding_stage_min",
+  "funding_stage_max",
+  "stages",
+  "company_stages",
+  "stage",
+  "funding_amount_min",
+  "funding_amount_max",
+  "valuation_min",
+  "valuation_max",
+  "headcount_min",
+  "headcount_max",
+  "founded_year_min",
+  "founded_year_max",
+  "last_funding_after",
+  "last_funding_before",
+  "yc_batches",
+  "accelerators",
+  ...Object.keys(COMPANY_LOCATION_KINDS),
+])
+
+/** Canonical temporal scope for a hard trait, matching `hard_traits.py`. */
+export function derivedTemporal(keys: readonly string[], values: Values): string {
+  if (keys.some((key) => LOCATION_KEYS.has(key))) return "current"
+  if (keys.some((key) => COMPANY_TEMPORAL_KEYS.has(key))) {
+    const current = values.get("is_current_company")
+    return current === true ? "current" : current === false ? "past" : "all"
+  }
+  return "all"
+}
+
+/** A filter as the card shows it: a hard trait's text, temporal scope, and the filter keys it stands for. */
 export interface FilterTrait {
   value: string
+  temporal: string
   keys: string[]
 }
 
@@ -341,7 +384,7 @@ export interface FilterTrait {
  * filter rows (Seniority, Role Keywords), the role query and the hidden keys make none.
  */
 export function filterTraits(
-  traits: readonly { value: string; hard?: boolean; keys?: string[] }[],
+  traits: readonly { value: string; temporal?: string; hard?: boolean; keys?: string[] }[],
   values: Values,
   prepared: Values,
 ): FilterTrait[] {
@@ -349,10 +392,14 @@ export function filterTraits(
     const value = values.get(key)
     return value !== null && value !== undefined && !(Array.isArray(value) && value.length === 0)
   }
-  const derived = (field: Field): FilterTrait => ({
-    value: `${previewTitle(field)}: ${fieldText(field, values)}`,
-    keys: fieldKeys(field),
-  })
+  const derived = (field: Field): FilterTrait => {
+    const keys = fieldKeys(field)
+    return {
+      value: `${previewTitle(field)}: ${fieldText(field, values)}`,
+      temporal: derivedTemporal(keys, values),
+      keys,
+    }
+  }
   const out: FilterTrait[] = []
   const covered = new Set<string>()
   for (const trait of traits) {
@@ -363,13 +410,17 @@ export function filterTraits(
     const same = keys.every(
       (key) => JSON.stringify(values.get(key) ?? null) === JSON.stringify(prepared.get(key) ?? null),
     )
-    if (same) out.push({ value: trait.value, keys })
-    else
+    if (same) {
+      const temporal =
+        trait.temporal && TEMPORALS.includes(trait.temporal) ? trait.temporal : derivedTemporal(keys, values)
+      out.push({ value: trait.value, temporal, keys })
+    } else {
       out.push(
         ...FIELDS.filter(
           (field) => fieldKeys(field).some((key) => keys.includes(key)) && fieldHasValue(field, values),
         ).map(derived),
       )
+    }
   }
   const sectorStrategy = String(values.get("company_sector_strategy") ?? "")
     .trim()

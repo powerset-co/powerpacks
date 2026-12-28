@@ -230,9 +230,9 @@ describe("RunView", () => {
     // Every other filter is a hard trait: in the words prepare wrote, or (saved without one) read
     // from its value.
     expect(filters.getByText("Based in Austin Metropolitan Area").textContent).toBe(
-      "Based in Austin Metropolitan Area",
+      "Based in Austin Metropolitan Area (current)",
     )
-    expect(filters.getByText("Experience: 3+ years").textContent).toBe("Experience: 3+ years")
+    expect(filters.getByText("Experience: 3+ years").textContent).toBe("Experience: 3+ years (all)")
     expect(filters.queryByText("Location")).toBeNull()
     // As the cloud app's row: each trait's share with its name and reason, nothing else. The
     // pond's own score (80%) only orders the list; the overall reasoning is the drawer's.
@@ -250,6 +250,47 @@ describe("RunView", () => {
       within(drawer() ?? document.body).getByText("Backend depth:").parentElement?.textContent,
     ).toContain("Built the API layer.")
     expect(within(drawer() ?? document.body).getByText("90%")).toBeTruthy()
+  })
+
+  it("shows hard-trait temporal scopes consistently in quick search filters", () => {
+    const basePond = QUICK_RUN.search.ponds[0]
+    if (!basePond) throw new Error("fixture has a quick-run pond")
+    const run: SearchRunPayload = {
+      ...QUICK_RUN,
+      search: {
+        ...QUICK_RUN.search,
+        ponds: [
+          {
+            ...basePond,
+            filters: {
+              ...basePond.filters,
+              company_names: ["Stripe"],
+              investor_names: ["Sequoia"],
+              is_current_company: false,
+            },
+            traits: [
+              ...basePond.traits,
+              {
+                value: "Worked at Stripe",
+                temporal: "past",
+                meaning: "company",
+                hard: true,
+                keys: ["company_names"],
+              },
+            ],
+          },
+        ],
+      },
+    }
+    renderRun(null, NOT_STOPPED, run)
+    fireEvent.click(screen.getByRole("button", { name: "Show traits and filters" }))
+    const filters = within(screen.getByRole("region", { name: "Search filters" }))
+    expect(filters.getByText("Based in Austin Metropolitan Area").textContent).toBe(
+      "Based in Austin Metropolitan Area (current)",
+    )
+    expect(filters.getByText("Worked at Stripe").textContent).toBe("Worked at Stripe (past)")
+    expect(filters.getByText("Investors: Sequoia").textContent).toBe("Investors: Sequoia (past)")
+    expect(filters.getByText("Experience: 3+ years").textContent).toBe("Experience: 3+ years (all)")
   })
 
   it("shows the traits alone on the original step, no pond score and no reasoning", () => {
