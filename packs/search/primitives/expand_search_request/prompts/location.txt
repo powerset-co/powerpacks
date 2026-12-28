@@ -75,10 +75,13 @@ their canonical metro preference when clear, as in the company examples above.
    - "CTOs in the Bay Area" → metro_areas: ["San Francisco Bay Area"], cities: [], states: [], countries: [], macro_regions: []
    - Rationale: Metro area captures the region, do NOT add broader categories or treat as city
 
-3. **STATE/PROVINCE mentioned (without cities) → Use states + country ONLY**
-   - "engineers in California" → states: ["California"], countries: ["United States"], cities: [], metro_areas: [], macro_regions: []
-   - "people in Ontario" → states: ["Ontario"], countries: ["Canada"], cities: [], metro_areas: [], macro_regions: []
-   - Rationale: State needs country for disambiguation, but no macro_region
+3. **STATE/PROVINCE mentioned (without cities) → Use states ONLY (do NOT add an unmentioned parent country/macro_region; keep explicitly named alternatives or homonym disambiguators)**
+   - "engineers in California" → states: ["California"], countries: [], cities: [], metro_areas: [], macro_regions: []
+   - "people in Ontario" → states: ["Ontario"], countries: [], cities: [], metro_areas: [], macro_regions: []
+   - "engineers in California or Canada" → states: ["California"], countries: ["Canada"], cities: [], metro_areas: [], macro_regions: []
+   - "engineers in Georgia, US" → states: ["Georgia"], countries: ["United States"], cities: [], metro_areas: [], macro_regions: []
+   - "founders in Victoria, Australia" → states: ["Victoria"], countries: ["Australia"], cities: [], metro_areas: [], macro_regions: []
+   - Rationale: Do not add an implied parent country or macro_region for a state; include a country/macro_region when explicitly named as an alternative (e.g. "California or Canada") or to disambiguate a homonym state/country collision (e.g. Georgia, Victoria)
 
 4. **COUNTRY mentioned (without cities/states) → Use country ONLY (NO macro_region)**
    - "engineers in Germany" → countries: ["Germany"], cities: [], states: [], metro_areas: [], macro_regions: []

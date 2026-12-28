@@ -134,6 +134,23 @@ class HardTraitTests(unittest.TestCase):
         self.assertEqual(merged["Works at Stripe"]["reason"], "Staff Engineer at Stripe.")
         self.assertNotIn("hard", merged["Works at Stripe"])
 
+    def test_person_location_qualifier_vs_or_formatting(self) -> None:
+        for filters, label, keys in (
+            ({"states": ["California"]}, "Based in California", ["states"]),
+            ({"states": ["Georgia"], "countries": ["United States"]}, "Based in Georgia, United States", ["states", "countries"]),
+            ({"states": ["Victoria"], "countries": ["Australia"]}, "Based in Victoria, Australia", ["states", "countries"]),
+            ({"cities": ["Portland", "Seattle"], "countries": ["United States"]}, "Based in Portland or Seattle, United States", ["cities", "countries"]),
+            ({"cities": ["London"], "countries": ["United Kingdom"]}, "Based in London, United Kingdom", ["cities", "countries"]),
+            ({"cities": ["London"], "countries": ["France"]}, "Based in London or France", ["cities", "countries"]),
+            ({"states": ["California"], "countries": ["Canada"]}, "Based in California or Canada", ["states", "countries"]),
+            ({"states": ["Georgia"], "countries": ["United States", "Canada"]}, "Based in Georgia, United States or Canada", ["states", "countries"]),
+            ({"cities": ["Miami"], "macro_regions": ["LATAM"]}, "Based in Miami or LATAM", ["cities", "macro_regions"]),
+            ({"metro_areas": ["San Francisco Bay Area"], "countries": ["United Kingdom"]}, "Based in San Francisco Bay Area or United Kingdom", ["metro_areas", "countries"]),
+            ({"company_states": ["California"], "company_countries": ["United States"]}, "Company based in California or United States", ["company_states", "company_countries"]),
+        ):
+            with self.subTest(filters=filters):
+                self.assertEqual([(t["value"], t["keys"]) for t in hard_traits(filters)], [(label, keys)])
+
 
 class HardTraitPipelineTests(unittest.TestCase):
     """The pipeline module loads the judges (tiktoken), so these run where its encodings are."""
