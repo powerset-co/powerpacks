@@ -2,10 +2,11 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useEffect } from "react"
 import { useMatch, useNavigate } from "react-router-dom"
 
+import { Spinner } from "@/components/shared"
 import { CLOSE_MARK } from "@/components/shared/icons/actions"
 import { SearchesIcon } from "@/components/shared/icons/nav"
 import { groupThreads } from "@/lib/agent/groups"
-import { newChat, openChat, openSearch, useAgent } from "@/lib/agent/store"
+import { newChat, openChat, openSearch, useAgent, useRunningThreads } from "@/lib/agent/store"
 import { useCodexAccount } from "@/lib/agent/useCodexAccount"
 import { THREADS_KEY, useThreads } from "@/lib/agent/useThreads"
 import { archiveThread } from "@/lib/api/codex"
@@ -28,6 +29,7 @@ export function Chats({ rail }: { rail: boolean }) {
 
 function ChatList({ rail }: { rail: boolean }) {
   const agent = useAgent()
+  const runningThreads = useRunningThreads()
   const client = useQueryClient()
   const navigate = useNavigate()
   const here = useMatch(AGENT.href) !== null
@@ -37,7 +39,7 @@ function ChatList({ rail }: { rail: boolean }) {
   // A chat appears once its first turn starts, and moves up when a turn ends.
   useEffect(() => {
     void client.invalidateQueries({ queryKey: THREADS_KEY })
-  }, [agent.threadId, agent.running, client])
+  }, [agent.threadId, agent.running, runningThreads, client])
 
   // The chat each saved search ran in (AgentPage writes it): that chat is the search.
   const linked = new Map<string, string>()
@@ -110,6 +112,15 @@ function ChatList({ rail }: { rail: boolean }) {
                   >
                     {linked.get(thread.id) ?? thread.title}
                   </button>
+                  {runningThreads.has(thread.id) && (
+                    <span
+                      role="status"
+                      aria-label="Running"
+                      className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-primary group-hover:opacity-0"
+                    >
+                      <Spinner className="size-3" />
+                    </span>
+                  )}
                   <button
                     type="button"
                     aria-label={`Delete ${thread.title}`}

@@ -215,12 +215,13 @@ export function decodeRequest(raw: unknown): Approval | null {
   const id = requestId(raw)
   const params = isRecord(raw.params) ? raw.params : {}
   if (id === null) return null
+  const threadId = text(params, "threadId")
   const reason = text(params, "reason")
   switch (text(raw, "method") ?? "") {
     case "item/commandExecution/requestApproval":
-      return { kind: "command", requestId: id, command: text(params, "command") ?? "", reason }
+      return { kind: "command", requestId: id, threadId, command: text(params, "command") ?? "", reason }
     case "item/fileChange/requestApproval":
-      return { kind: "files", requestId: id, reason }
+      return { kind: "files", requestId: id, threadId, reason }
     case "item/permissions/requestApproval": {
       const permissions = record(params, "permissions") ?? {}
       const network = record(permissions, "network")
@@ -229,6 +230,7 @@ export function decodeRequest(raw: unknown): Approval | null {
       return {
         kind: "permissions",
         requestId: id,
+        threadId,
         reason,
         network: network?.enabled === true,
         paths: paths(permissions),
@@ -249,7 +251,7 @@ export function decodeRequest(raw: unknown): Approval | null {
         const value = typeof row.value === "string" ? row.value : JSON.stringify(row.value)
         return [`${text(row, "display_name") ?? text(row, "name") ?? ""}: ${value}`]
       })
-      return { kind: "tool", requestId: id, reason: text(params, "message"), details, confirm }
+      return { kind: "tool", requestId: id, threadId, reason: text(params, "message"), details, confirm }
     }
     default:
       return null
