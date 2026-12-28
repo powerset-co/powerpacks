@@ -16,7 +16,7 @@ import { LinkedInLink } from "@/pages/searches/run/LinkedInLink"
 import { Drawer, DrawerClose } from "./Drawer"
 import { HydratedProfileSections } from "./HydratedProfileSections"
 import { LocalRelationshipSections } from "./LocalRelationshipSections"
-import { OperatorSourceList } from "./OperatorAttribution"
+import { OperatorSourceList, UnknownWarmthIndicator } from "./OperatorAttribution"
 import { ProxiedLinkedinAvatar } from "./ProxiedLinkedinAvatar"
 import { WarmthBar } from "./WarmthBar"
 
@@ -404,7 +404,12 @@ function DrawerContent({
                           <WarmthBar value={op.warmth} />
                           <span>{op.warmth.toFixed(1)}</span>
                         </span>
-                      ) : null}
+                      ) : (
+                        <UnknownWarmthIndicator
+                          withPopover
+                          popoverLabel={`Warmth unknown for ${op.operator_name}`}
+                        />
+                      )}
                     </div>
                     <OperatorSourceList operator={op} />
                   </div>

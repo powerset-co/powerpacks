@@ -446,6 +446,92 @@ describe("RunView", () => {
     expect(row("p-casey").queryByRole("button", { name: /^Warmth breakdown/ })).toBeNull()
   })
 
+  it("shows unknown-warmth indicators for unscored connected rows and mixed breakdowns", () => {
+    const payload: SearchRunPayload = {
+      ...RUN,
+      search: {
+        ...RUN.search,
+        candidates: RUN.search.candidates.map((item) => {
+          if (item.person_id === "p-jordan" && item.network_attribution) {
+            return {
+              ...item,
+              network_attribution: {
+                ...item.network_attribution,
+                operators: [
+                  ...item.network_attribution.operators,
+                  {
+                    operator_id: "op-3",
+                    operator_name: "Sam Vega",
+                    channels: ["linkedin"],
+                    gmail_interactions: null,
+                    message_interactions: null,
+                    gmail_account_details: [],
+                    warmth: null,
+                  },
+                ],
+              },
+            }
+          }
+          if (item.person_id === "p-morgan") {
+            return {
+              ...item,
+              network_attribution: {
+                person_id: "p-morgan",
+                sources: [{ channel: "linkedin", total_interactions: 0, operator_count: 1 }],
+                operators: [
+                  {
+                    operator_id: "op-li",
+                    operator_name: "Riley Quinn",
+                    channels: ["linkedin"],
+                    gmail_interactions: null,
+                    message_interactions: null,
+                    gmail_account_details: [],
+                    warmth: null,
+                  },
+                ],
+                total_interactions: 0,
+                warmth: null,
+              },
+            }
+          }
+          return item
+        }),
+      },
+    }
+    renderRun(null, NOT_STOPPED, payload)
+    fireEvent.click(screen.getByRole("button", { pressed: true, name: /Kept/ }))
+
+    const morganWarmthLabel = "Warmth breakdown for Morgan Echo"
+    const morganTrigger = row("p-morgan").getByRole("button", { name: morganWarmthLabel })
+    expect(row("p-morgan").getByText("RQ")).toBeTruthy()
+    expect(morganTrigger.textContent).toBe("?")
+    expect(morganTrigger.querySelector("[data-warmth-unknown]")).toBeTruthy()
+    fireEvent.click(morganTrigger)
+    const morganPopover = screen.getByRole("region", { name: morganWarmthLabel })
+    expect(within(morganPopover).getByText("Unknown")).toBeTruthy()
+    expect(within(morganPopover).getByText(/No warmth score yet/)).toBeTruthy()
+    expect([...morganPopover.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["RQRiley Quinn?"])
+    key("Escape")
+
+    const morganSourceLabel = "Riley Quinn connection sources for Morgan Echo"
+    fireEvent.click(row("p-morgan").getByRole("button", { name: morganSourceLabel }))
+    const sourcePopover = screen.getByRole("region", { name: morganSourceLabel })
+    expect(within(sourcePopover).getByText("LinkedIn")).toBeTruthy()
+    expect(sourcePopover.querySelector("[data-warmth-unknown]")).toBeTruthy()
+    key("Escape")
+
+    const jordanWarmthLabel = "Warmth breakdown for Jordan Bravo"
+    fireEvent.click(row("p-jordan").getByRole("button", { name: jordanWarmthLabel }))
+    const jordanPopover = screen.getByRole("region", { name: jordanWarmthLabel })
+    expect([...jordanPopover.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+      "ELEmery Lima3.2",
+      "DKDrew Kilo1.4",
+      "SVSam Vega?",
+    ])
+    expect(row("p-casey").queryByRole("button", { name: /^Warmth breakdown/ })).toBeNull()
+    expect(document.querySelector("[data-person-id='p-casey'] [data-warmth-unknown]")).toBeNull()
+  })
+
   it("keeps the candidate drawer free of inline feedback flags (handled by the persistent button)", () => {
     renderEveryPond()
     fireEvent.click(main("p-jordan"))

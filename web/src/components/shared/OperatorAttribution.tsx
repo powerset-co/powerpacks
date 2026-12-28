@@ -22,6 +22,9 @@ import { WarmthBar } from "./WarmthBar"
 const POPOVER_WIDTH = 284
 const HOVER_CLOSE_MS = 150
 const MAX_VISIBLE_BADGES = 3
+const UNKNOWN_WARMTH_BARS = [1, 2, 3, 4] as const
+const UNKNOWN_WARMTH_EXPLANATION =
+  "No warmth score yet (for example, LinkedIn-only connections or contacts without scored message history)."
 
 function OperatorBadgeDisc({
   name,
@@ -114,6 +117,65 @@ export function HoverPopover({ label, panel, children, width = POPOVER_WIDTH }: 
   )
 }
 
+export interface UnknownWarmthIndicatorProps {
+  size?: "sm" | "md"
+  withPopover?: boolean
+  popoverLabel?: string
+  className?: string
+}
+
+/**
+ * Compact indicator for connected operators without a computed warmth score (warmth === null).
+ * Visually distinct from scored 0.0 (hollow dashed bars + "?") and from unconnected "—".
+ */
+export function UnknownWarmthIndicator({
+  size = "md",
+  withPopover = false,
+  popoverLabel = "Warmth unknown",
+  className,
+}: UnknownWarmthIndicatorProps) {
+  const pill = (
+    <span
+      data-warmth-unknown
+      aria-label={withPopover ? undefined : "Warmth unknown"}
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1.5 font-mono font-medium tabular-nums text-muted-foreground",
+        size === "sm" ? "text-[11px]" : "text-xs",
+        className,
+      )}
+    >
+      <span className="inline-flex gap-[2px]" aria-hidden="true">
+        {UNKNOWN_WARMTH_BARS.map((level) => (
+          <i
+            key={level}
+            className="block h-[10px] w-[5px] border border-dashed border-foreground/30 bg-transparent"
+          />
+        ))}
+      </span>
+      <span aria-hidden="true">?</span>
+    </span>
+  )
+  if (!withPopover) return pill
+  return (
+    <HoverPopover
+      label={popoverLabel}
+      panel={
+        <>
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-foreground">Warmth</span>
+            <span className="font-mono text-muted-foreground">Unknown</span>
+          </div>
+          <p className="m-0 border-t border-line pt-2 text-xs text-muted-foreground">
+            {UNKNOWN_WARMTH_EXPLANATION}
+          </p>
+        </>
+      }
+    >
+      {pill}
+    </HoverPopover>
+  )
+}
+
 function accountsForChannel(operator: OperatorAttributionItem, channel: Channel): readonly string[] {
   if (channel === "gmail") return operator.emails
   if (channel === "whatsapp") return operator.whatsapp_accounts
@@ -195,7 +257,9 @@ function OperatorPopoverCard({ operator }: { operator: OperatorAttributionItem }
             <WarmthBar value={operator.warmth} />
             <span>{operator.warmth.toFixed(1)}</span>
           </span>
-        ) : null}
+        ) : (
+          <UnknownWarmthIndicator />
+        )}
       </div>
       <div className="border-t border-line pt-2">
         <OperatorSourceList operator={operator} />
@@ -262,8 +326,32 @@ export function OperatorBadges({
   )
 }
 
+function OperatorWarmthList({ operators }: { operators: readonly OperatorAttributionItem[] }) {
+  return (
+    <ul className="m-0 flex list-none flex-col gap-2 border-t border-line pt-2 p-0">
+      {operators.map((op, index) => (
+        <li key={op.operator_id} className="flex items-center justify-between gap-2 text-xs">
+          <span className="inline-flex min-w-0 items-center gap-2">
+            <OperatorBadgeDisc name={op.operator_name} lead={index === 0} />
+            <span className="truncate text-foreground">{op.operator_name}</span>
+          </span>
+          {op.warmth !== null ? (
+            <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums text-muted-foreground">
+              <WarmthBar value={op.warmth} />
+              <span>{op.warmth.toFixed(1)}</span>
+            </span>
+          ) : (
+            <UnknownWarmthIndicator size="sm" />
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /**
- * Option C `WARMTH` cell: dedicated, tabular-aligned WarmthBar + numeric score.
+ * Option C `WARMTH` cell: dedicated, tabular-aligned WarmthBar + numeric score, or an unknown-warmth
+ * indicator when connected operators exist without a computed warmth score.
  * Hover or click to inspect every operator's warmth breakdown (warmest -> coolest).
  */
 export function WarmthCell({
@@ -278,18 +366,38 @@ export function WarmthCell({
   align?: "left" | "right"
 }) {
   if (warmth === null) {
+    if (operators.length === 0) {
+      return (
+        <span
+          className={cn(
+            "block tabular-nums text-muted-foreground",
+            align === "right" ? "text-right" : "text-left",
+          )}
+        >
+          —
+        </span>
+      )
+    }
     return (
-      <span
-        className={cn(
-          "block tabular-nums text-muted-foreground",
-          align === "right" ? "text-right" : "text-left",
-        )}
-      >
-        —
+      <span className={cn("inline-flex", align === "right" && "w-full justify-end")}>
+        <HoverPopover
+          label={`Warmth breakdown for ${personName}`}
+          panel={
+            <>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-foreground">Warmth</span>
+                <span className="font-mono text-muted-foreground">Unknown</span>
+              </div>
+              <p className="m-0 text-xs text-muted-foreground">{UNKNOWN_WARMTH_EXPLANATION}</p>
+              <OperatorWarmthList operators={operators} />
+            </>
+          }
+        >
+          <UnknownWarmthIndicator className={cn(align === "right" && "justify-end")} />
+        </HoverPopover>
       </span>
     )
   }
-  const scored = operators.filter((op) => op.warmth !== null)
   const pill = (
     <span
       className={cn(
@@ -301,9 +409,10 @@ export function WarmthCell({
       <span>{warmth.toFixed(1)}</span>
     </span>
   )
-  if (!scored.length) {
+  if (operators.length === 0) {
     return <span className={cn("inline-flex", align === "right" && "w-full justify-end")}>{pill}</span>
   }
+  const hasUnscored = operators.some((op) => op.warmth === null)
   return (
     <span className={cn("inline-flex", align === "right" && "w-full justify-end")}>
       <HoverPopover
@@ -317,20 +426,12 @@ export function WarmthCell({
                 <span>{warmth.toFixed(1)}</span>
               </span>
             </div>
-            <ul className="m-0 flex list-none flex-col gap-2 border-t border-line pt-2 p-0">
-              {scored.map((op, index) => (
-                <li key={op.operator_id} className="flex items-center justify-between gap-2 text-xs">
-                  <span className="inline-flex min-w-0 items-center gap-2">
-                    <OperatorBadgeDisc name={op.operator_name} lead={index === 0} />
-                    <span className="truncate text-foreground">{op.operator_name}</span>
-                  </span>
-                  <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums text-muted-foreground">
-                    <WarmthBar value={op.warmth ?? 0} />
-                    <span>{(op.warmth ?? 0).toFixed(1)}</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <OperatorWarmthList operators={operators} />
+            {hasUnscored ? (
+              <p className="m-0 border-t border-line pt-2 text-[11px] text-muted-foreground">
+                ? — {UNKNOWN_WARMTH_EXPLANATION}
+              </p>
+            ) : null}
           </>
         }
       >
