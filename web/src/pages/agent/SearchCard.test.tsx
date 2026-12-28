@@ -102,11 +102,13 @@ it("folds a card that no longer asks under its query, and opens to the traits an
   expect(screen.queryByText("Search Filters")).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "Show filters" }))
   expect(screen.getByText("VP of Finance").parentElement?.textContent).toContain("Current")
-  // Every filter but Seniority and Role Keywords shows as a trait chip, not a row.
+  // Every filter but Seniority and Role Keywords shows as a trait chip with its temporal badge.
   expect(screen.getByText("Based in New York Metropolitan Area").parentElement?.textContent).toBe(
-    "Based in New York Metropolitan Area",
+    "Based in New York Metropolitan AreaCurrent",
   )
-  expect(screen.getByText("Over 5 years of experience")).toBeTruthy()
+  expect(screen.getByText("Over 5 years of experience").parentElement?.textContent).toBe(
+    "Over 5 years of experienceAll",
+  )
   expect(screen.queryByText("Metro Areas:")).toBeNull()
   expect(screen.queryByText("Experience:")).toBeNull()
   expect(screen.getByText("Vice-President")).toBeTruthy()
@@ -654,4 +656,325 @@ it("hydrates persisted card-edits.json when reopening a completed card", async (
   // Stale pre-edit estimate is hidden once saved filter edits are hydrated.
   expect(screen.queryByText("~1,000")).toBeNull()
   vi.unstubAllGlobals()
+})
+
+it("displays person location hard trait temporal and cycles it when backed by a mirrored soft trait", () => {
+  const search: PreparedSearch = {
+    ...SEARCH,
+    filters: [
+      { key: "cities", value: ["San Francisco"] },
+      { key: "years_experience_min", value: 5 },
+      { key: "bm25_queries", value: ["vp finance"] },
+    ],
+    traits: [
+      { value: "VP of Finance", temporal: "current", meaning: "role" },
+      { value: "Based in San Francisco", temporal: "current", meaning: "location" },
+      {
+        value: "Based in San Francisco",
+        temporal: "current",
+        meaning: "location",
+        hard: true,
+        keys: ["cities"],
+      },
+      {
+        value: "Over 5 years of experience",
+        temporal: "all",
+        meaning: "experience",
+        hard: true,
+        keys: ["years_experience_min"],
+      },
+    ],
+  }
+  render(<SearchCard search={search} actions={true} />)
+  // Mirrored soft location stays hidden; hard chip shows Current and is clickable to cycle.
+  expect(screen.getAllByText("Based in San Francisco")).toHaveLength(1)
+  const locationChip = screen.getByRole("button", { name: "Based in San Francisco: current" })
+  expect(locationChip.textContent).toBe("Based in San FranciscoCurrent")
+  // Non-temporal hard traits display All and do not expose a cycle button.
+  expect(screen.getByText("Over 5 years of experience").parentElement?.textContent).toBe(
+    "Over 5 years of experienceAll",
+  )
+  expect(screen.queryByRole("button", { name: /^Over 5 years of experience:/ })).toBeNull()
+
+  fireEvent.click(locationChip)
+  const pastChip = screen.getByRole("button", { name: "Based in San Francisco: past" })
+  expect(pastChip.textContent).toBe("Based in San FranciscoPast")
+  fireEvent.click(pastChip)
+  expect(screen.getByRole("button", { name: "Based in San Francisco: all" }).textContent).toBe(
+    "Based in San FranciscoAll",
+  )
+
+  execute()
+  expect(sent()).toEqual({
+    filters: {},
+    traits: [
+      { value: "VP of Finance", temporal: "current", meaning: "role" },
+      { value: "Based in San Francisco", temporal: "all", meaning: "location" },
+    ],
+  })
+})
+
+it("keeps an unbacked person location hard trait non-clickable while showing its Current badge", () => {
+  render(<SearchCard search={SEARCH} actions={true} />)
+  expect(screen.getByText("Based in New York Metropolitan Area").parentElement?.textContent).toBe(
+    "Based in New York Metropolitan AreaCurrent",
+  )
+  expect(screen.queryByRole("button", { name: /^Based in New York Metropolitan Area:/ })).toBeNull()
+})
+
+it("cycles company hard trait temporal via is_current_company, re-derives tense, and syncs mirrored soft traits", () => {
+  const search: PreparedSearch = {
+    ...SEARCH,
+    filters: [
+      ...SEARCH.filters,
+      { key: "company_names", value: ["Stripe"] },
+      { key: "is_current_company", value: true },
+    ],
+    traits: [
+      { value: "VP of Finance", temporal: "current", meaning: "role" },
+      { value: "Works at Stripe", temporal: "current", meaning: "company" },
+      {
+        value: "Works at Stripe",
+        temporal: "current",
+        meaning: "company",
+        hard: true,
+        keys: ["company_names"],
+      },
+    ],
+  }
+  render(<SearchCard search={search} actions={true} />)
+  const currentChip = screen.getByRole("button", { name: "Works at Stripe: current" })
+  expect(currentChip.textContent).toBe("Works at StripeCurrent")
+  expect(screen.getAllByText(/Stripe/)).toHaveLength(1)
+
+  // Cycling current -> past updates is_current_company to false and drops present-tense "Works at".
+  fireEvent.click(currentChip)
+  const pastChip = screen.getByRole("button", { name: "Companies: Stripe: past" })
+  expect(pastChip.textContent).toBe("Companies: StripePast")
+  expect(screen.queryByText("Works at Stripe")).toBeNull()
+
+  // Cycling past -> all updates is_current_company to null; mirrored soft trait stays synced.
+  fireEvent.click(pastChip)
+  const allChip = screen.getByRole("button", { name: "Companies: Stripe: all" })
+  expect(allChip.textContent).toBe("Companies: StripeAll")
+
+  execute()
+  expect(sent()).toEqual({
+    filters: { is_current_company: null },
+    traits: [
+      { value: "VP of Finance", temporal: "current", meaning: "role" },
+      { value: "Works at Stripe", temporal: "all", meaning: "company" },
+    ],
+  })
+})
+
+it("cycles a newly added company hard trait without sending traits when none are mirrored", () => {
+  render(<SearchCard search={SEARCH} actions={true} />)
+  fireEvent.click(screen.getByRole("button", { name: "Edit Filters" }))
+  const dialog = screen.getByRole("dialog", { name: "Edit Filters" })
+  fireEvent.click(within(dialog).getByRole("button", { name: /^Company/ }))
+  const company = within(dialog).getByPlaceholderText("e.g., Google")
+  fireEvent.change(company, { target: { value: "Stripe" } })
+  fireEvent.keyDown(company, { key: "Enter" })
+  fireEvent.click(within(dialog).getByRole("button", { name: "Apply Filters" }))
+
+  fireEvent.click(screen.getByRole("button", { name: "Companies: Stripe: all" }))
+  expect(screen.getByRole("button", { name: "Companies: Stripe: current" }).textContent).toBe(
+    "Companies: StripeCurrent",
+  )
+  fireEvent.click(screen.getByRole("button", { name: "Companies: Stripe: current" }))
+  expect(screen.getByRole("button", { name: "Companies: Stripe: past" }).textContent).toBe(
+    "Companies: StripePast",
+  )
+
+  execute()
+  expect(sent()).toEqual({
+    filters: { company_names: ["Stripe"], is_current_company: false },
+  })
+})
+
+it("hydrates persisted company and location temporal edits on a reopened completed card", async () => {
+  const search: PreparedSearch = {
+    ...SEARCH,
+    run: "ab12-vp-finance",
+    filters: [
+      { key: "cities", value: ["San Francisco"] },
+      { key: "company_names", value: ["Stripe"] },
+      { key: "is_current_company", value: true },
+      { key: "bm25_queries", value: ["vp finance"] },
+    ],
+    traits: [
+      { value: "Based in San Francisco", temporal: "current", meaning: "location" },
+      { value: "Works at Stripe", temporal: "current", meaning: "company" },
+      {
+        value: "Based in San Francisco",
+        temporal: "current",
+        meaning: "location",
+        hard: true,
+        keys: ["cities"],
+      },
+      {
+        value: "Works at Stripe",
+        temporal: "current",
+        meaning: "company",
+        hard: true,
+        keys: ["company_names"],
+      },
+    ],
+  }
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      if (url === "/searches/api/card-edits?run_id=ab12-vp-finance") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              edits: {
+                filters: { is_current_company: false },
+                traits: [
+                  { value: "Based in San Francisco", temporal: "past", meaning: "location" },
+                  { value: "Works at Stripe", temporal: "past", meaning: "company" },
+                ],
+              },
+            }),
+            { status: 200 },
+          ),
+        )
+      }
+      return Promise.resolve(new Response("{}", { status: 404 }))
+    }),
+  )
+  render(<SearchCard search={search} actions={false} />)
+  fireEvent.click(screen.getByRole("button", { name: "Show filters" }))
+  await waitFor(() => expect(screen.getByText("Companies: Stripe")).toBeTruthy())
+  expect(screen.getByText("Companies: Stripe").parentElement?.textContent).toBe("Companies: StripePast")
+  expect(screen.getByText("Based in San Francisco").parentElement?.textContent).toBe(
+    "Based in San FranciscoPast",
+  )
+  expect(screen.getAllByRole("button")).toHaveLength(1)
+  vi.unstubAllGlobals()
+})
+
+it("keeps person location and company location temporal scopes independent when both name the same city", () => {
+  const search: PreparedSearch = {
+    ...SEARCH,
+    filters: [
+      { key: "cities", value: ["San Francisco"] },
+      { key: "company_cities", value: ["San Francisco"] },
+      { key: "is_current_company", value: true },
+      { key: "bm25_queries", value: ["vp finance"] },
+    ],
+    traits: [
+      { value: "Based in San Francisco", temporal: "current", meaning: "location" },
+      { value: "Company based in San Francisco", temporal: "current", meaning: "company" },
+      {
+        value: "Based in San Francisco",
+        temporal: "current",
+        meaning: "location",
+        hard: true,
+        keys: ["cities"],
+      },
+      {
+        value: "Company based in San Francisco",
+        temporal: "current",
+        meaning: "location",
+        hard: true,
+        keys: ["company_cities"],
+      },
+    ],
+  }
+  render(<SearchCard search={search} actions={true} />)
+
+  // Cycling company location current -> past must NOT change person location "Based in San Francisco".
+  fireEvent.click(screen.getByRole("button", { name: "Company based in San Francisco: current" }))
+  expect(screen.getByRole("button", { name: "Company Location: San Francisco: past" }).textContent).toBe(
+    "Company Location: San FranciscoPast",
+  )
+  expect(screen.getByRole("button", { name: "Based in San Francisco: current" }).textContent).toBe(
+    "Based in San FranciscoCurrent",
+  )
+
+  execute()
+  expect(sent()).toEqual({
+    filters: { is_current_company: false },
+    traits: [
+      { value: "Based in San Francisco", temporal: "current", meaning: "location" },
+      { value: "Company based in San Francisco", temporal: "past", meaning: "company" },
+    ],
+  })
+})
+
+it("keeps a visible person location soft trait intact when cycling a company location hard trait for the same city", () => {
+  const search: PreparedSearch = {
+    ...SEARCH,
+    filters: [
+      { key: "company_cities", value: ["San Francisco"] },
+      { key: "is_current_company", value: true },
+      { key: "bm25_queries", value: ["vp finance"] },
+    ],
+    traits: [
+      { value: "Based in San Francisco", temporal: "current", meaning: "location" },
+      {
+        value: "Company based in San Francisco",
+        temporal: "current",
+        meaning: "location",
+        hard: true,
+        keys: ["company_cities"],
+      },
+    ],
+  }
+  render(<SearchCard search={search} actions={true} />)
+
+  // Person soft trait stays visible and untouched when company location cycles.
+  expect(screen.getByRole("button", { name: "Based in San Francisco: current" })).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Company based in San Francisco: current" }))
+  expect(screen.getByRole("button", { name: "Company Location: San Francisco: past" })).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Based in San Francisco: current" })).toBeTruthy()
+
+  execute()
+  expect(sent()).toEqual({
+    filters: { is_current_company: false },
+  })
+})
+
+it("preserves mirror matching and syncs soft traits across repeated company temporal cycles after label regeneration", () => {
+  const search: PreparedSearch = {
+    ...SEARCH,
+    filters: [
+      { key: "headcount_min", value: 10 },
+      { key: "headcount_max", value: 50 },
+      { key: "is_current_company", value: true },
+      { key: "bm25_queries", value: ["vp finance"] },
+    ],
+    traits: [
+      { value: "10–50 employees", temporal: "current", meaning: "company" },
+      {
+        value: "10–50 employees",
+        temporal: "current",
+        meaning: "company",
+        hard: true,
+        keys: ["headcount_min", "headcount_max"],
+      },
+    ],
+  }
+  render(<SearchCard search={search} actions={true} />)
+  expect(screen.getAllByText("10–50 employees")).toHaveLength(1)
+
+  // Click 1: current -> past regenerates "Headcount: 10 – 50" while keeping soft "10–50 employees" hidden.
+  fireEvent.click(screen.getByRole("button", { name: "10–50 employees: current" }))
+  const pastChip = screen.getByRole("button", { name: "Headcount: 10 – 50: past" })
+  expect(pastChip.textContent).toBe("Headcount: 10 – 50Past")
+  expect(screen.queryByText("10–50 employees")).toBeNull()
+
+  // Click 2: past -> all updates both is_current_company=null and mirrored soft trait to "all" (not stale "past").
+  fireEvent.click(pastChip)
+  const allChip = screen.getByRole("button", { name: "Headcount: 10 – 50: all" })
+  expect(allChip.textContent).toBe("Headcount: 10 – 50All")
+  expect(screen.queryByText("10–50 employees")).toBeNull()
+
+  execute()
+  expect(sent()).toEqual({
+    filters: { is_current_company: null },
+    traits: [{ value: "10–50 employees", temporal: "all", meaning: "company" }],
+  })
 })

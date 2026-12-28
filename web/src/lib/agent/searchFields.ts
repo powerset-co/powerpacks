@@ -328,10 +328,73 @@ export function fieldText(field: Field, values: Values): string {
   }
 }
 
-/** A filter as the card shows it: a hard trait's text and the filter keys it stands for. */
+export type HardTraitTemporalKind = "location" | "company"
+
+/** Person location filter keys whose hard trait carries person-location temporal scope. */
+export const PERSON_LOCATION_KEYS = new Set(Object.keys(LOCATION_KINDS))
+
+/** Company-scoped filter keys whose hard traits share `is_current_company` temporal scope. */
+export const COMPANY_TEMPORAL_KEYS = new Set([
+  "company_names",
+  "company_ids",
+  "investor_names",
+  ...Object.keys(COMPANY_LOCATION_KINDS),
+  "sector_types",
+  "entity_types",
+  "technology_types",
+  "customer_types",
+  "customer_type",
+  "funding_stage_min",
+  "funding_stage_max",
+  "stages",
+  "company_stages",
+  "stage",
+  "funding_amount_min",
+  "funding_amount_max",
+  "valuation_min",
+  "valuation_max",
+  "headcount_min",
+  "headcount_max",
+  "founded_year_min",
+  "founded_year_max",
+  "last_funding_after",
+  "last_funding_before",
+  "yc_batches",
+  "accelerators",
+])
+
+/** Which canonical temporal axis a hard trait's filter keys belong to, if any. */
+export function hardTraitTemporalKind(keys: readonly string[]): HardTraitTemporalKind | undefined {
+  if (keys.some((key) => PERSON_LOCATION_KEYS.has(key))) return "location"
+  if (keys.some((key) => COMPANY_TEMPORAL_KEYS.has(key))) return "company"
+  return undefined
+}
+
+/** Canonical company temporal scope derived from `is_current_company` (true/false/null). */
+export function companyTemporalFromValues(values: Values): "current" | "past" | "all" {
+  const current = values.get("is_current_company")
+  if (current === true) return "current"
+  if (current === false) return "past"
+  return "all"
+}
+
+/** Canonical `is_current_company` filter value for a company temporal scope. */
+export function companyFilterForTemporal(temporal: string): boolean | null {
+  if (temporal === "current") return true
+  if (temporal === "past") return false
+  return null
+}
+
+function normalizeTemporal(temporal: string | undefined): string | undefined {
+  return temporal === "current" || temporal === "past" || temporal === "all" ? temporal : undefined
+}
+
+/** A filter as the card shows it: a hard trait's text, filter keys, and temporal scope. */
 export interface FilterTrait {
   value: string
   keys: string[]
+  temporal: string
+  temporalKind?: HardTraitTemporalKind
 }
 
 /**
@@ -341,18 +404,44 @@ export interface FilterTrait {
  * filter rows (Seniority, Role Keywords), the role query and the hidden keys make none.
  */
 export function filterTraits(
-  traits: readonly { value: string; hard?: boolean; keys?: string[] }[],
+  traits: readonly {
+    value: string
+    temporal?: string
+    meaning?: string
+    hard?: boolean
+    keys?: string[]
+  }[],
   values: Values,
   prepared: Values,
+  softTraits?: readonly { value: string; temporal?: string; meaning?: string; hard?: boolean }[],
 ): FilterTrait[] {
   const filled = (key: string) => {
     const value = values.get(key)
     return value !== null && value !== undefined && !(Array.isArray(value) && value.length === 0)
   }
-  const derived = (field: Field): FilterTrait => ({
-    value: `${previewTitle(field)}: ${fieldText(field, values)}`,
-    keys: fieldKeys(field),
-  })
+  const softPool = (softTraits ?? traits).filter((trait) => !trait.hard)
+  const companyTemporal = companyTemporalFromValues(values)
+  const companyTemporalChanged = companyTemporal !== companyTemporalFromValues(prepared)
+
+  const makeTrait = (value: string, keys: string[], preparedTemporal?: string): FilterTrait => {
+    const temporalKind = hardTraitTemporalKind(keys)
+    let temporal: string
+    if (temporalKind === "company") {
+      temporal = companyTemporal
+    } else if (temporalKind === "location") {
+      const mirrored = softPool.find((soft) =>
+        isSoftMirroredByHard(soft.value, { value, keys }, soft.meaning),
+      )
+      temporal = normalizeTemporal(mirrored?.temporal) ?? normalizeTemporal(preparedTemporal) ?? "current"
+    } else {
+      temporal = normalizeTemporal(preparedTemporal) ?? "all"
+    }
+    return temporalKind ? { value, keys, temporal, temporalKind } : { value, keys, temporal }
+  }
+
+  const derived = (field: Field, preparedTemporal?: string): FilterTrait =>
+    makeTrait(`${previewTitle(field)}: ${fieldText(field, values)}`, fieldKeys(field), preparedTemporal)
+
   const out: FilterTrait[] = []
   const covered = new Set<string>()
   for (const trait of traits) {
@@ -360,16 +449,23 @@ export function filterTraits(
     const keys = trait.keys ?? []
     keys.forEach((key) => covered.add(key))
     if (!keys.some(filled)) continue
-    const same = keys.every(
+    const temporalKind = hardTraitTemporalKind(keys)
+    const sameKeys = keys.every(
       (key) => JSON.stringify(values.get(key) ?? null) === JSON.stringify(prepared.get(key) ?? null),
     )
-    if (same) out.push({ value: trait.value, keys })
-    else
-      out.push(
-        ...FIELDS.filter(
-          (field) => fieldKeys(field).some((key) => keys.includes(key)) && fieldHasValue(field, values),
-        ).map(derived),
+    const same = sameKeys && !(temporalKind === "company" && companyTemporalChanged)
+    if (same) {
+      out.push(makeTrait(trait.value, keys, trait.temporal))
+    } else {
+      const matching = FIELDS.filter(
+        (field) => fieldKeys(field).some((key) => keys.includes(key)) && fieldHasValue(field, values),
       )
+      if (matching.length > 0) {
+        out.push(...matching.map((field) => derived(field, trait.temporal)))
+      } else if (sameKeys) {
+        out.push(makeTrait(trait.value, keys, trait.temporal))
+      }
+    }
   }
   const sectorStrategy = String(values.get("company_sector_strategy") ?? "")
     .trim()
@@ -383,7 +479,7 @@ export function filterTraits(
   out.push(
     ...filledFields(values, values)
       .filter((field) => shown(field) && fieldHasValue(field, values))
-      .map(derived),
+      .map((field) => derived(field)),
   )
   return out
 }
@@ -430,17 +526,36 @@ function contentWords(text: string): string[] {
     .filter((word) => word.length > 1 && !BOILERPLATE_WORDS.has(word))
 }
 
+const COMPANY_LOCATION_KEYS = new Set(Object.keys(COMPANY_LOCATION_KINDS))
+const COMPANY_LOCATION_TEXT = /\b(?:compan(?:y|ies)|employers?|headquartered|hq)\b/i
+const PERSON_LOCATION_PREFIX = /^(?:based|lives?|lived|living|located)\s+in\b/i
+
 /**
  * True when a soft trait is purely a visual restatement of one active hard trait pill on the card
  * (UI-only dedupe; the soft trait still stays in the payload for backend scoring).
  *
- * Conservative by design: multi-entity OR hard traits ("Google or Stripe") and bundled soft traits
- * ("Founder of a fintech company", "CS degree from Stanford") are never hidden.
+ * Conservative by design: multi-entity OR hard traits ("Google or Stripe"), bundled soft traits
+ * ("Founder of a fintech company", "CS degree from Stanford"), and cross-axis person vs. company
+ * location pairs ("Based in San Francisco" vs. "Company based in San Francisco") are never conflated.
  */
-export function isSoftMirroredByHard(softValue: string, hard: FilterTrait): boolean {
+export function isSoftMirroredByHard(
+  softValue: string,
+  hard: Pick<FilterTrait, "value" | "keys">,
+  softMeaning?: string,
+): boolean {
   const softNorm = softValue.trim().toLowerCase()
   const hardNorm = hard.value.trim().toLowerCase()
   if (!softNorm || !hardNorm) return false
+  const meaning = softMeaning?.trim().toLowerCase()
+  const hardKind = hardTraitTemporalKind(hard.keys)
+  const isCompanyLocation = hard.keys.some((key) => COMPANY_LOCATION_KEYS.has(key))
+  if (hardKind === "location") {
+    if (meaning === "company" || meaning === "investor" || COMPANY_LOCATION_TEXT.test(softNorm)) return false
+  } else if (isCompanyLocation) {
+    if (!COMPANY_LOCATION_TEXT.test(softNorm) && meaning !== "company") return false
+  } else if (hardKind === "company") {
+    if (meaning === "location" || PERSON_LOCATION_PREFIX.test(softNorm)) return false
+  }
   if (softNorm === hardNorm) return true
   if (
     hard.keys.some((key) => key === "age_min" || key === "age_max") &&

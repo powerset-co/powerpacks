@@ -27,6 +27,7 @@ import {
   type Control,
   type Field,
   type Values,
+  companyFilterForTemporal,
   fieldHasValue,
   filledFields,
   filterTraits,
@@ -647,29 +648,53 @@ function TraitChip({
   )
 }
 
-/** A filter as a trait: the all-time trait chip without a temporal to cycle. × removes its filters. */
+/** A filter as a trait: dot and icon, value, and temporal badge. Temporal-capable chips cycle
+ *  all → current → past while editing; × removes the chip's filters. */
 function HardChip({
   trait,
   editable,
+  onCycleTemporal,
   onRemove,
 }: {
   trait: FilterTrait
   editable: boolean
+  onCycleTemporal?: () => void
   onRemove: () => void
 }) {
-  const all = TEMPORAL.all
-  if (!all) return null
-  const Icon = all.icon
+  const temporalKey = trait.temporal in TEMPORAL ? trait.temporal : "all"
+  const temporal = TEMPORAL[temporalKey] ?? TEMPORAL.all
+  if (!temporal) return null
+  const Icon = temporal.icon
+  const body = (
+    <>
+      <span className={cn("size-1.5 shrink-0 rounded-full", temporal.dot)} />
+      <Icon className="size-3 shrink-0 opacity-70" />
+      <span className="truncate">{trait.value}</span>
+      <span className="shrink-0 text-[10px] font-medium uppercase tracking-wider opacity-60">
+        {temporal.label}
+      </span>
+    </>
+  )
   return (
     <span
       className={cn(
         "group inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs leading-5",
-        all.chip,
+        temporal.chip,
       )}
     >
-      <span className={cn("size-1.5 shrink-0 rounded-full", all.dot)} />
-      <Icon className="size-3 shrink-0 opacity-70" />
-      <span className="truncate">{trait.value}</span>
+      {editable && onCycleTemporal ? (
+        <button
+          type="button"
+          aria-label={`${trait.value}: ${temporalKey}`}
+          title="Click to change: all, current, past"
+          onClick={onCycleTemporal}
+          className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-inherit"
+        >
+          {body}
+        </button>
+      ) : (
+        body
+      )}
       {editable && (
         <span className="inline-flex max-w-0 items-center overflow-hidden opacity-0 transition-all duration-med group-focus-within:max-w-[20px] group-focus-within:opacity-100 group-hover:max-w-[20px] group-hover:opacity-100">
           <button type="button" aria-label={`Remove ${trait.value}`} onClick={onRemove} className={REMOVE}>
@@ -685,19 +710,23 @@ function HardChip({
  *  in its place. */
 function Traits({
   traits,
+  allTraits,
   filters,
   editable,
   typed,
   onTyped,
   onChange,
+  onCycleFilterTemporal,
   onRemoveFilter,
 }: {
   traits: SearchTrait[]
+  allTraits: readonly SearchTrait[]
   filters: FilterTrait[]
   editable: boolean
   typed: string
   onTyped: (value: string) => void
   onChange: (traits: SearchTrait[]) => void
+  onCycleFilterTemporal: (filter: FilterTrait) => void
   onRemoveFilter: (keys: string[]) => void
 }) {
   const [adding, setAdding] = useState(false)
@@ -707,6 +736,10 @@ function Traits({
     onTyped("")
     setAdding(false)
   }
+  const canCycleFilter = (filter: FilterTrait) =>
+    filter.temporalKind === "company" ||
+    (filter.temporalKind === "location" &&
+      allTraits.some((trait) => isSoftMirroredByHard(trait.value, filter, trait.meaning)))
   return (
     <section aria-label="Traits">
       <h3 className="m-0 mb-3 text-xl font-semibold text-foreground">Traits</h3>
@@ -724,9 +757,10 @@ function Traits({
         ))}
         {filters.map((filter) => (
           <HardChip
-            key={filter.value}
+            key={filter.keys.join(",") || filter.value}
             trait={filter}
             editable={editable}
+            onCycleTemporal={canCycleFilter(filter) ? () => onCycleFilterTemporal(filter) : undefined}
             onRemove={() => onRemoveFilter(filter.keys)}
           />
         ))}
@@ -958,18 +992,48 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
   const lead = FILTER_ROWS.map(fieldOf)
     .filter((field): field is Field => field !== undefined)
     .filter((field) => actions || fieldHasValue(field, shownValues))
-  const hard = filterTraits(search.traits, shownValues, prepared)
-  const isMirrored = (value: string) => hard.some((trait) => isSoftMirroredByHard(value, trait))
-  const visibleSoftTraits = shownTraits.filter((trait) => !isMirrored(trait.value))
+  const hard = filterTraits(search.traits, shownValues, prepared, shownTraits)
+  const preparedHard = search.traits.filter(
+    (trait): trait is SearchTrait & { keys: string[] } =>
+      trait.hard === true && trait.keys !== undefined && trait.keys.length > 0,
+  )
+  const mirrorsHard = (soft: SearchTrait, filter: FilterTrait): boolean => {
+    if (isSoftMirroredByHard(soft.value, filter, soft.meaning)) return true
+    const sameValues = filter.keys.every(
+      (key) => JSON.stringify(shownValues.get(key) ?? null) === JSON.stringify(prepared.get(key) ?? null),
+    )
+    if (!sameValues) return false
+    return preparedHard.some(
+      (prep) =>
+        prep.keys.every((key) => filter.keys.includes(key)) &&
+        isSoftMirroredByHard(soft.value, prep, soft.meaning),
+    )
+  }
+  const isMirrored = (trait: SearchTrait) => hard.some((filter) => mirrorsHard(trait, filter))
+  const visibleSoftTraits = shownTraits.filter((trait) => !isMirrored(trait))
+  const cycleFilterTemporal = (filter: FilterTrait) => {
+    const nextTemporal = TEMPORALS[(TEMPORALS.indexOf(filter.temporal) + 1) % TEMPORALS.length] ?? "all"
+    if (filter.temporalKind === "company") {
+      const next = new Map(values)
+      next.set("is_current_company", companyFilterForTemporal(nextTemporal))
+      setValues(next)
+    }
+    const targets =
+      filter.temporalKind === "company" ? hard.filter((trait) => trait.temporalKind === "company") : [filter]
+    setTraits((prev) => {
+      const matches = (trait: SearchTrait) =>
+        targets.some((target) => mirrorsHard(trait, target)) && trait.temporal !== nextTemporal
+      if (!prev.some(matches)) return prev
+      return prev.map((trait) => (matches(trait) ? { ...trait, temporal: nextTemporal } : trait))
+    })
+  }
   const removeFilter = (keys: string[]) => {
     const next = new Map(values)
     for (const key of keys) next.set(key, null)
     setValues(next)
     const removedHard = hard.filter((trait) => trait.keys.every((key) => keys.includes(key)))
     if (removedHard.length > 0) {
-      setTraits((prev) =>
-        prev.filter((trait) => !removedHard.some((h) => isSoftMirroredByHard(trait.value, h))),
-      )
+      setTraits((prev) => prev.filter((trait) => !removedHard.some((h) => mirrorsHard(trait, h))))
     }
   }
   const applied = [...shownValues.values()].filter(filled).length
@@ -1033,6 +1097,7 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
           {(visibleSoftTraits.length > 0 || hard.length > 0 || actions) && (
             <Traits
               traits={visibleSoftTraits}
+              allTraits={shownTraits}
               filters={hard}
               editable={actions}
               typed={newTrait}
@@ -1043,7 +1108,7 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
                 const queue = [...nextVisible]
                 const merged: SearchTrait[] = []
                 for (const trait of traits) {
-                  if (isMirrored(trait.value)) {
+                  if (isMirrored(trait)) {
                     merged.push(trait)
                   } else {
                     const next = queue.shift()
@@ -1052,6 +1117,7 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
                 }
                 setTraits([...merged, ...queue])
               }}
+              onCycleFilterTemporal={cycleFilterTemporal}
               onRemoveFilter={removeFilter}
             />
           )}
