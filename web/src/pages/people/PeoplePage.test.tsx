@@ -1369,4 +1369,27 @@ it("keeps the full-width People header and ScopePicker mounted when switching to
   expect(headBefore.className).not.toContain("max-w-[960px]")
   expect(container.querySelector(".people-page-list [data-people]")).toBeTruthy()
   expect(container.querySelector("[data-set-people-grid]")).toBeTruthy()
+
+  // Both People surfaces share the focus-bar row treatment and never underline person names on hover.
+  const cloudRow = must(container.querySelector<HTMLElement>(".set-people-row"))
+  expect(cloudRow.classList.contains("focus-bar")).toBe(true)
+  const cloudName = screen.getByRole("button", { name: "Taylor Cloud" })
+  expect(cloudName.className.split(/\s+/)).not.toContain("hover:underline")
+  expect(cloudName.className.split(/\s+/)).toContain("font-semibold")
+})
+
+it("applies consistent focus-bar row classes without hover underline on Local Index People rows", async () => {
+  vi.stubGlobal("fetch", vi.fn(serve))
+  const { container } = renderPage("/people")
+  await waitFor(() => expect(container.querySelectorAll(".row")).toHaveLength(4))
+  const row = must(container.querySelector<HTMLElement>(".row"))
+  expect(row.classList.contains("focus-bar")).toBe(true)
+  expect(row.className.split(/\s+/)).not.toContain("hover:underline")
+  const name = must(row.querySelector<HTMLElement>(".who b"))
+  expect(name.className.split(/\s+/)).not.toContain("hover:underline")
+
+  fireEvent.click(row)
+  expect(row.getAttribute("data-open")).toBe("true")
+  fireEvent.click(row)
+  expect(row.getAttribute("data-open")).toBe("false")
 })

@@ -14,9 +14,11 @@
   gap: 10px;
   padding: 0 20px 0 12px;
 }
-.grid-head {
+.grid-head,
+.set-people-head {
   height: 32px;
   border-bottom: 1px solid var(--line);
+  background: var(--background);
   color: var(--muted);
   font-size: 11px;
   font-weight: 800;
@@ -46,33 +48,47 @@
   position: relative;
   height: var(--row-h);
   border-bottom: 1px solid var(--line);
-  cursor: default;
+  cursor: pointer;
   transition:
     background var(--t-fast) var(--ease-out),
     opacity var(--t-med) var(--ease-out);
 }
-.row:hover {
-  background: rgba(255, 255, 255, 0.025);
-}
-.row[aria-selected="true"] {
-  background: var(--primary-soft);
-}
-.row[data-open="true"] {
+.row:hover,
+.set-people-row:hover,
+.row[data-focus="true"],
+.set-people-row:where(:has(.set-people-name:focus-visible)) {
   background: var(--surface-2);
 }
-.row[data-open="true"]::before {
+.row[data-open="true"],
+.set-people-row[data-open="true"] {
+  background: var(--secondary);
+}
+.row[data-open="true"] .warmth-bar i:not(.on),
+.set-people-row[data-open="true"] .warmth-bar i:not(.on) {
+  background: var(--border);
+}
+.row[data-open="true"]::before,
+.set-people-row[data-open="true"]::before {
   transform: scaleX(1);
   background: var(--line-strong);
 }
 /* The keyboard's row keeps the primary bar over an open row's grey one. */
-.row[data-focus="true"]::before {
+.row[data-focus="true"]::before,
+.set-people-row:has(.set-people-name:focus-visible)::before {
+  transform: scaleX(1);
   background: var(--primary);
 }
-.row[data-focus="true"] {
-  background: rgba(255, 255, 255, 0.03);
+.row[aria-selected="true"] {
+  background: var(--primary-soft);
 }
+.row[aria-selected="true"]:hover,
 .row[data-focus="true"][aria-selected="true"] {
   background: color-mix(in srgb, var(--primary-soft) 80%, white 4%);
+}
+.row.row-loading,
+.row.row-loading:hover {
+  cursor: default;
+  background: transparent;
 }
 .row[data-pending="true"] {
   opacity: 0.7;
@@ -258,15 +274,6 @@
   position: sticky;
   top: 0;
   z-index: 12;
-  height: 32px;
-  border-bottom: 1px solid var(--line);
-  background: var(--background);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  font-family: var(--font-mono);
 }
 .set-people-row {
   position: relative;
@@ -274,14 +281,17 @@
   padding-top: 9px;
   padding-bottom: 9px;
   border-bottom: 1px solid var(--line);
+  cursor: pointer;
   font-size: 13px;
   transition: background var(--t-fast) var(--ease-out);
 }
-.set-people-row:hover {
-  background: rgba(255, 255, 255, 0.025);
+.set-people-name,
+.set-people-name:hover {
+  text-decoration: none;
 }
-.set-people-row[data-open="true"] {
-  background: var(--surface-2);
+.set-people-name:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 .set-people-head .right,
 .set-people-row .right {
