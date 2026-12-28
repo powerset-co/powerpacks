@@ -427,6 +427,21 @@ class RefineTest(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.requests, [])
 
+    def test_sql_narrows_fetched_results_by_location_without_llm(self):
+        profiles = [json.loads(line) for line in self.profiles.read_text().splitlines()]
+        for index, profile in enumerate(profiles):
+            profile["location"] = "San Francisco, California" if index % 2 == 0 else "New York, New York"
+        self.profiles.write_text("".join(json.dumps(profile) + "\n" for profile in profiles))
+        output, _ = self.cli(
+            "--criteria", "in California",
+            "--sql", "SELECT person_id, location AS reasoning FROM candidates WHERE location ILIKE '%california%'",
+        )
+        self.assertEqual(output["step"], {"run_id": "fixture", "id": "s2", "parent": "s1", "criteria": "in California",
+                                          "query_type": "filter", "shown": 4, "scored": 8, "cost_usd": 0})
+        self.assertEqual([(row["person_id"], row["overall_reasoning"]) for row in self.step_rows()],
+                         [(self.ids[n], "San Francisco, California") for n in (0, 2, 4, 6)])
+        self.assertEqual(self.requests, [])
+
 
 if __name__ == "__main__":
     unittest.main()

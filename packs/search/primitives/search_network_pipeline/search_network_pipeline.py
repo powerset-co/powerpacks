@@ -1342,6 +1342,86 @@ def _expand_query(args: argparse.Namespace, out_dir: Path) -> tuple[dict[str, An
     return require_ok(run(cmd, env_file=args.env_file, timeout=args.timeout+30,
                           extra_env={"POWERPACKS_USAGE_STAGE":"expand"}),"expand_search_request"), prompt_snapshot
 
+def _norm_query(value: Any) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
+def _can_fast_patch_prepare(args: argparse.Namespace, out_dir: Path, edits: dict[str, Any] | None = None) -> bool:
+    """Return True when --edits-json only updates structured filters on an unexecuted preview dir."""
+    if getattr(args, "expand_prompts_dir", None) or (out_dir / "pipeline.ledger.json").exists():
+        return False
+    payload_json, expand_json = out_dir / "expand_search_request.json", out_dir / "expand_search_request.full.json"
+    if not payload_json.is_file() or not expand_json.is_file():
+        return False
+    edits = read_edits(args) if edits is None else edits
+    if not isinstance(edits, dict) or not edits or any(k not in ("filters", "query", "traits") for k in edits):
+        return False
+    if edits.get("traits") is not None or not isinstance(edits.get("filters"), dict) or not edits["filters"]:
+        return False
+    existing, existing_expand = read_json(payload_json), read_json(expand_json)
+    if not isinstance(existing, dict) or not isinstance(existing_expand, dict) or existing.get("intent_type") == "person_lookup":
+        return False
+    existing_set_id, requested_set_id = payload_filters(existing).get("set_id"), getattr(args, "set_id", None)
+    if requested_set_id and existing_set_id and requested_set_id != existing_set_id:
+        return False
+    existing_queries = {
+        _norm_query(q)
+        for q in (existing.get("normalized_query"), existing_expand.get("query"), existing_expand.get("normalized_query"))
+        if isinstance(q, str) and q.strip()
+    }
+    if not existing_queries or _norm_query(getattr(args, "query", None)) not in existing_queries:
+        return False
+    return edits.get("query") is None or _norm_query(edits["query"]) in existing_queries
+
+
+def _emit_fast_patched_prepare(
+    args: argparse.Namespace, out_dir: Path, payload_json: Path, expand_json: Path, ledger: Path,
+    *, set_id: str | None = None, db_path: Path | None = None,
+) -> int:
+    pinned_bands, edits, payload = pinned_bands_from_args(args), read_edits(args), read_json(payload_json)
+    if getattr(args, "preserve_query_semantic", False):
+        payload = pin_payload_semantic_query(payload, args.query)
+    if pinned_bands:
+        payload = _with_leadership_role_keywords(pin_payload_seniority_bands(payload, pinned_bands))
+    if db_path is not None:
+        payload = apply_card_edits(payload, {"filters": edits["filters"]}, out_dir)
+        payload, removed_scope_keys = prepare_local_payload(payload)
+        payload = with_hard_traits(payload)
+        write_json(payload_json, payload)
+        expand = read_json(expand_json) or {}
+        extra = (f"--backend local --db {shlex.quote(str(db_path))} "
+                 f"--query {shlex.quote(args.query)} --payload-json {shlex.quote(str(payload_json))} --execute-approved")
+    else:
+        set_id = set_id or payload_filters(payload).get("set_id")
+        if set_id:
+            payload = pin_payload_set_id(payload, set_id)
+        payload = with_hard_traits(apply_card_edits(payload, {"filters": edits["filters"]}, out_dir))
+        write_json(payload_json, payload)
+        extra = f"--query {shlex.quote(args.query)} --payload-json {shlex.quote(str(payload_json))} --execute-approved"
+        if set_id:
+            extra += f" --set-id {shlex.quote(set_id)}"
+    extra += execution_contract_suffix(args)
+    if getattr(args, "limit", 0):
+        extra += f" --limit {int(args.limit)}"
+    if pinned_bands:
+        extra += f" --seniority-bands {shlex.quote(','.join(pinned_bands))}"
+    if db_path is not None:
+        emit({"primitive": "search_network_pipeline", "status": "preview_ready", "mode": "local_duckdb",
+              "query": args.query, "duckdb": str(db_path), "payload_json": str(payload_json),
+              "expand_json": str(expand_json), "expand_prompt_bundle": str(out_dir / "expand-prompts"),
+              "expand_prompt_bundle_sha256": (expand.get("prompt_bundle") or {}).get("bundle_sha256"),
+              "ledger": str(ledger), "ignored_remote_scope_keys": removed_scope_keys,
+              "preview": compact_preview_local(payload, payload_json, db_path, removed_scope_keys),
+              "execute_command": uv_python_command(args, "run", ledger, extra)})
+    else:
+        emit({"primitive": "search_network_pipeline", "status": "preview_ready",
+              "message": "Say: Search prepared. Execute or modify?", "query": args.query,
+              "payload_json": str(payload_json), "expand_json": str(expand_json), "ledger": str(ledger),
+              "quality_issues": [], "preview": compact_preview(payload, payload_json, []),
+              "execute_command": uv_python_command(args, "run", ledger, extra)})
+    return 0
+
+
 def cmd_prepare(args):
     """Run extraction and emit a compact preview without requiring repo inspection."""
     try:
@@ -1354,6 +1434,8 @@ def cmd_prepare(args):
         expand_json=out_dir/"expand_search_request.full.json"
         ledger=out_dir/"pipeline.ledger.json"
         set_id=getattr(args,"set_id",None)
+        if _can_fast_patch_prepare(args, out_dir):
+            return _emit_fast_patched_prepare(args, out_dir, payload_json, expand_json, ledger, set_id=set_id)
         expand,_=_expand_query(args,out_dir)
         payload=normalize_query_expansion_payload(payload_from_expand_output(expand), query=args.query)
         clusters = []
@@ -1408,6 +1490,8 @@ def cmd_prepare_local(args):
         payload_json=out_dir/"expand_search_request.json"
         expand_json=out_dir/"expand_search_request.full.json"
         ledger=out_dir/"pipeline.ledger.json"
+        if _can_fast_patch_prepare(args, out_dir):
+            return _emit_fast_patched_prepare(args, out_dir, payload_json, expand_json, ledger, db_path=db_path)
         expand,prompt_snapshot=_expand_query(args,out_dir)
         payload=normalize_query_expansion_payload(payload_from_expand_output(expand, backend="local"), query=args.query)
         if getattr(args,"preserve_query_semantic",False):

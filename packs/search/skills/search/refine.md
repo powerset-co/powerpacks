@@ -16,8 +16,9 @@ Two tools narrow or re-order the people a quick search already found. Both run t
 then one line to the user. `<run_id>` is the id in the chat's "About the search saved in
 .powerpacks/deep-search/<run_id>" line. "Undo" / "go back to …" is `rerank --run-dir … --use <step>`,
 the step chosen from `steps` in `.powerpacks/deep-search/<run_id>/results.json` by matching the user's
-words to `criteria`; the original search is `s1`. Never show step ids to the user. New retrieval
-terms (a new place, company, "also include") need a new `prepare`.
+words to `criteria`; the original search is `s1`. Never show step ids to the user. Only
+broadening to unretrieved people (switching to a place or company excluded by the original search,
+or "also include") needs `prepare` with filter edits.
 
 `--criteria` names the step: a short noun phrase for the people kept, as the trail tag and the
 chat read it, never the user's sentence. "show me people who are under 40" → `'people under 40'`;
@@ -30,8 +31,15 @@ CEOs'`; "who has the strongest AI background" → `'strongest AI background'`; "
 Ask: can this be answered by checking a field value (a name, a number, a category)?
 
 - **Yes → SQL**: `--criteria '<label>' --sql '<DuckDB SELECT>'`. Free, exact, instant.
-  "only engineers", "remove founders", "Stanford grads", "under 35", "VP and above", "series B or
-  later", "in San Francisco", "10+ years experience", "sort by age / headcount / funding / tenure".
+  Narrowing already-fetched results by structured fields — location/city/state/metro ("in
+  California", "in San Francisco"), company, school ("Stanford grads"), seniority ("VP and above"),
+  age ("under 35"), title ("only engineers", "remove founders"), stage ("series B or later"),
+  "10+ years experience", or "sort by age / headcount / funding / tenure" — always uses
+  `rerank --sql` rather than re-running `prepare`.
+- **Broadening to unretrieved people → `prepare` with filter edits**: if the original search
+  already excluded the target location/company (e.g. changing a New York search to California, or
+  "also include Boston"), `rerank --sql` cannot retrieve missing rows; use `prepare` with
+  `--edits-json` (keeping the original `--query` for filter-only changes).
 - **No → the judge**: `--criteria '<label>'` alone. It reads every profile with OpenAI and
   costs money, so never use it for a criterion SQL can answer. Ability, potential, fit, quality,
   relevance: "strongest AI background", "best fit for a VP role", "most entrepreneurial", "who has

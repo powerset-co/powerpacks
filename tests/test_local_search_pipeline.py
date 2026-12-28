@@ -1600,6 +1600,85 @@ class ScopeIsAnArgumentTests(unittest.TestCase):
         self.assertEqual(pipeline.compact_preview(payload, Path("/p.json"), [])["set_scope"], "abc")
 
 
+class PrepareFastPatchTests(unittest.TestCase):
+    def _seed_preview(self, out_dir: Path, *, set_id: str | None = None) -> None:
+        filters = {"bm25_queries": ["social media manager"], "local_title_clustering_status": {"status": "completed"},
+                   "role_core_patterns": [{"regex": r"\bsocial\ media\ manager\b", "examples": ["Social Media Manager"]}],
+                   **({"set_id": set_id} if set_id else {})}
+        payload = {"intent_type": "role_search", "normalized_query": "social media manager",
+                   "traits": [{"value": "Social media manager", "temporal": "current", "meaning": "role"}],
+                   "role_search_filters": filters,
+                   **({"api_filters": {"company_ids": [{"id": "c1", "display_value": "Acme"}]}} if set_id else {})}
+        (out_dir / "expand_search_request.json").write_text(json.dumps(payload))
+        (out_dir / "expand_search_request.full.json").write_text(json.dumps(
+            {"status": "completed", "query": "social media manager", "prompt_bundle": {"bundle_sha256": "abc123"}}))
+
+    def test_prepare_local_fast_patches_filters_without_llm_re_expand(self) -> None:
+        mod = load_pipeline_module()
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ):
+            root, db, out_dir = Path(directory), Path(directory) / "local.duckdb", Path(directory) / "preview"
+            write_local_search_db(db); out_dir.mkdir(); self._seed_preview(out_dir)
+            edits = root / "card-edits.json"
+            edits.write_text(json.dumps({"filters": {"metro_areas": ["San Francisco Bay Area"], "investor_names": ["Sequoia"]}}))
+            args = mod.build_parser().parse_args(["prepare", "--backend", "local", "--db", str(db),
+                "--query", "social media manager", "--output-dir", str(out_dir), "--edits-json", str(edits)])
+            emitted: list[dict] = []
+            with mock.patch.object(mod, "_expand_query") as exp, mock.patch.object(mod, "_local_title_clusters") as lc, \
+                    mock.patch.object(mod, "_apply_title_clusters") as tc, mock.patch.object(mod, "emit", side_effect=emitted.append):
+                self.assertEqual(mod.cmd_prepare(args), 0)
+            exp.assert_not_called(); lc.assert_not_called(); tc.assert_not_called()
+            self.assertEqual((emitted[0]["status"], emitted[0]["ignored_remote_scope_keys"],
+                              emitted[0]["preview"]["filters"]["metro_areas"]),
+                             ("preview_ready", ["investor_names"], ["San Francisco Bay Area"]))
+            pool = emitted[0]["preview"]["pool_estimate"]
+            self.assertEqual(pool["status"], "completed")
+            self.assertTrue(0 < pool["matched_people"] < pool["total_people"])
+            saved = json.loads((out_dir / "expand_search_request.json").read_text())
+            self.assertEqual(saved["role_search_filters"]["metro_areas"], ["San Francisco Bay Area"])
+            self.assertNotIn("investor_names", saved["role_search_filters"])
+            self.assertEqual(saved["role_search_filters"]["bm25_queries"], ["social media manager"])
+            self.assertEqual([t["value"] for t in saved["traits"]], ["Social media manager", "Based in San Francisco Bay Area"])
+
+    def test_prepare_powerset_fast_patches_and_guards_fallback(self) -> None:
+        mod = load_pipeline_module()
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ):
+            root, out_dir, edits = Path(directory), Path(directory) / "preview", Path(directory) / "card-edits.json"
+            out_dir.mkdir(); self._seed_preview(out_dir, set_id="s1")
+            base = ["prepare", "--backend", "powerset", "--set-id", "s1", "--output-dir", str(out_dir), "--edits-json", str(edits)]
+            edits.write_text(json.dumps({"filters": {"states": ["California"]}}))
+            ok_args = mod.build_parser().parse_args([*base, "--query", "social media manager"])
+            emitted: list[dict] = []
+            with mock.patch.object(mod, "_expand_query") as exp, mock.patch.object(mod.cloud_search, "resolve") as res, \
+                    mock.patch.object(mod, "_drop_unintended_places") as drop, mock.patch.object(mod, "_apply_title_clusters") as tc, \
+                    mock.patch.object(mod, "emit", side_effect=emitted.append):
+                self.assertEqual(mod.cmd_prepare(ok_args), 0)
+            exp.assert_not_called(); res.assert_not_called(); drop.assert_not_called(); tc.assert_not_called()
+            self.assertEqual((emitted[0]["status"], emitted[0]["preview"]["filters"]["states"]), ("preview_ready", ["California"]))
+            self.assertIn("--set-id s1", emitted[0]["execute_command"])
+            saved = json.loads((out_dir / "expand_search_request.json").read_text())
+            self.assertEqual(saved["api_filters"], {"company_ids": [{"id": "c1", "display_value": "Acme"}]})
+            self.assertEqual([t["value"] for t in saved["traits"]], ["Social media manager", "Based in California"])
+            self.assertTrue(mod._can_fast_patch_prepare(ok_args, out_dir))
+            self.assertFalse(mod._can_fast_patch_prepare(mod.build_parser().parse_args([*base, "--query", "social media manager in California"]), out_dir))
+            for bad in ({"filters": {"states": ["California"]}, "traits": [{"value": "TikTok", "temporal": "all", "meaning": "skill"}]},
+                        {"filters": {"states": ["California"]}, "traits": []},
+                        {"filters": {"states": ["California"]}, "query": "growth marketers"}, {"filters": {}}):
+                edits.write_text(json.dumps(bad)); self.assertFalse(mod._can_fast_patch_prepare(ok_args, out_dir))
+            edits.write_text(json.dumps({"filters": {"states": ["California"]}, "traits": [{"value": "TikTok", "temporal": "all", "meaning": "skill"}]}))
+            expanded = {"status": "completed", "traits": [{"value": "TikTok", "temporal": "all", "meaning": "skill"}],
+                        "role_search_filters": {"bm25_queries": ["social media manager"]}}
+            with mock.patch.object(mod, "_expand_query", return_value=(expanded, out_dir / "expand-prompts")) as exp, \
+                    mock.patch.object(mod.cloud_search, "resolve", side_effect=lambda _env, p, _sid: (p, [], [])), \
+                    mock.patch.object(mod, "_drop_unintended_places", side_effect=lambda p, **_: p), \
+                    mock.patch.object(mod, "_apply_title_clusters", side_effect=lambda p, *_, **__: p), mock.patch.object(mod, "emit"):
+                self.assertEqual(mod.cmd_prepare(ok_args), 0)
+            exp.assert_called_once()
+            edits.write_text(json.dumps({"filters": {"states": ["California"]}}))
+            (out_dir / "pipeline.ledger.json").write_text("{}"); self.assertFalse(mod._can_fast_patch_prepare(ok_args, out_dir))
+            (out_dir / "pipeline.ledger.json").unlink(); (out_dir / "expand_search_request.full.json").unlink()
+            self.assertFalse(mod._can_fast_patch_prepare(ok_args, out_dir))
+
+
 def pipeline_default_db() -> str:
     from packs.search.primitives.search_network_pipeline import search_network_pipeline as pipeline
 
