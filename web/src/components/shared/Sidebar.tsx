@@ -32,6 +32,7 @@ import { SidebarFooter } from "./SidebarFooter"
 
 // Below this width the nav is always the icon rail; the pages' own panels need the room.
 const RAIL_ONLY_QUERY = "(max-width: 900px)"
+const RAIL_WIDTH = 56
 
 const ICONS: Record<PageKey, ComponentType<SVGProps<SVGSVGElement>>> = {
   agent: ChatIcon,
@@ -87,6 +88,13 @@ export function Sidebar() {
   // Open, the nav is as wide as it was last dragged.
   const [width, setWidth] = useStoredSize(WIDTH_KEY, DEFAULT_WIDTH)
   const bounded = (next: number) => Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(next)))
+  const sidebarWidth = rail ? RAIL_WIDTH : bounded(width)
+  useEffect(() => {
+    document.documentElement.style.setProperty("--sidebar-w", `${sidebarWidth}px`)
+    return () => {
+      document.documentElement.style.removeProperty("--sidebar-w")
+    }
+  }, [sidebarWidth])
   const [nav, setNav] = useState<HTMLElement | null>(null)
   const toggle = () => {
     setCollapsed(!collapsed)

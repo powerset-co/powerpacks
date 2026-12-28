@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 
 import { useDismiss } from "@/hooks/useDismiss"
@@ -45,6 +45,17 @@ function DesktopDebugMenu() {
   const close = useCallback(() => setOpen(false), [])
   useDismiss(open, panel, anchor, close)
 
+  const enabled = Boolean(state.data?.enabled)
+
+  useEffect(() => {
+    if (!enabled) return
+    const root = document.documentElement
+    root.style.setProperty("--debug-menu-clearance", "40px")
+    return () => {
+      root.style.removeProperty("--debug-menu-clearance")
+    }
+  }, [enabled])
+
   if (!state.data?.enabled) return null
   const skipped = state.data.setupSkipped
 
@@ -71,7 +82,7 @@ function DesktopDebugMenu() {
   }
 
   return (
-    <div className="fixed bottom-14 right-4 z-[75] flex flex-col items-end gap-2">
+    <div className="fixed bottom-14 right-4 z-[85] flex flex-col items-end gap-2">
       {open && (
         <div
           ref={panel}
