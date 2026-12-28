@@ -93,7 +93,7 @@ function failed(state: AgentState, text: string): AgentState {
 
 /** The transcript after one Codex event; events for another thread change nothing. */
 export function reduce(state: AgentState, event: AgentEvent): AgentState {
-  if ("threadId" in event && state.threadId !== null && event.threadId !== state.threadId) return state
+  if ("threadId" in event && (state.threadId === null || event.threadId !== state.threadId)) return state
   switch (event.type) {
     case "turnStarted":
       return { ...state, running: true, turnId: event.turnId }
@@ -162,11 +162,41 @@ let state: AgentState = {
   model: recalled(MODEL_KEY) || null,
   effort: recalled(EFFORT_KEY) || null,
 }
+let activeId: string | null = null
+let draft: AgentState = state
+let draftId = 0
+let runningThreads: ReadonlySet<string> = new Set()
+const threads = new Map<string, AgentState>()
+const [loaded, direct, stopped] = [new Set<string>(), new Set<string>(), new Set<string>()]
 const listeners = new Set<() => void>()
+
+const prefs = () => ({ fullAccess: state.fullAccess, model: state.model, effort: state.effort })
+const blank = (p: Partial<AgentState> = {}): AgentState => ({ ...EMPTY_AGENT, ...prefs(), ...p })
+const onDraft = (id: number): boolean => activeId === null && draftId === id
 
 function set(next: AgentState): void {
   state = next
+  if (activeId === null) draft = next
   for (const listener of listeners) listener()
+}
+
+function sync(activeChanged: boolean): void {
+  const next = new Set([...threads].filter(([, t]) => t.running).map(([id]) => id))
+  const runningChanged = next.size !== runningThreads.size || [...next].some((id) => !runningThreads.has(id))
+  if (activeChanged) state = { ...((activeId ? threads.get(activeId) : draft) ?? draft), ...prefs() }
+  if (runningChanged) runningThreads = next
+  if (activeChanged || runningChanged) for (const listener of listeners) listener()
+}
+
+function setThread(threadId: string, next: AgentState): void {
+  if (threads.get(threadId) === next) return
+  threads.set(threadId, next)
+  sync(activeId === threadId)
+}
+
+function failThread(threadId: string, error: unknown): void {
+  const cur = threads.get(threadId)
+  if (cur) setThread(threadId, failed(cur, errorText(error)))
 }
 
 let wired = false
@@ -174,26 +204,44 @@ function wire(): void {
   if (wired) return
   wired = true
   const reopen = recalled(OPEN_CHAT_KEY)
-  if (reopen && state.threadId === null) void openChat(reopen)
+  if (reopen && activeId === null && !draft.running) void openChat(reopen)
   onAgentEvent((event) => {
-    set(reduce(state, event))
+    if (!("threadId" in event) || !event.threadId) return
+    const { threadId } = event
+    const prev = threads.get(threadId) ?? blank({ threadId })
+    const next = reduce(prev, event)
+    if (next === prev && threads.has(threadId)) return
+    setThread(threadId, next)
     // A search the app ran itself has no agent turn: when it ends, the agent is told so it replies.
-    if (event.type !== "turnCompleted" || !direct || state.running) return
-    direct = false
-    const note = event.error === null && !stopped ? runNote(state.entries.at(-1)) : null
-    if (note) void send(note)
+    if (event.type !== "turnCompleted" || !direct.has(threadId) || next.running) return
+    direct.delete(threadId)
+    const note = event.error === null && !stopped.delete(threadId) ? runNote(next.entries.at(-1)) : null
+    if (note) void send(note, threadId)
   })
   onApproval((approval) => {
     // A turn started before Full access was switched on still asks; approve it for the chat.
     // A change to the email archive always asks.
-    if (state.fullAccess && approval.kind !== "tool") void answerApproval(approval, "session")
-    else set({ ...state, approvals: [...state.approvals, approval] })
+    if (state.fullAccess && approval.kind !== "tool") return void answerApproval(approval, "session")
+    const owner =
+      approval.threadId !== null && approval.threadId !== ""
+        ? approval.threadId
+        : runningThreads.size === 1
+          ? ([...runningThreads][0] ?? null)
+          : null
+    if (!owner) return void answerApproval(approval, "decline")
+    const cur = threads.get(owner) ?? blank({ threadId: owner })
+    setThread(owner, { ...cur, approvals: [...cur.approvals, approval] })
   })
   onCodexExit(() => {
-    if (state.threadId !== null)
-      set(
-        failed({ ...state, threadId: null, approvals: [] }, "Codex stopped. Send again to start a new chat."),
-      )
+    const had = (activeId ? threads.get(activeId) : undefined) ?? (draft.running ? draft : undefined)
+    for (const s of [threads, loaded, direct, stopped]) s.clear()
+    if (had) {
+      activeId = null
+      draftId += 1
+      const msg = "Codex stopped. Send again to start a new chat."
+      draft = failed({ ...had, threadId: null, approvals: [] }, msg)
+    }
+    sync(Boolean(had))
   })
 }
 
@@ -208,6 +256,12 @@ export function useAgent(): AgentState {
   return useSyncExternalStore(subscribe, () => state)
 }
 
+/** Threads with a turn running right now, including ones continuing in the background. */
+export function useRunningThreads(): ReadonlySet<string> {
+  useEffect(wire, [])
+  return useSyncExternalStore(subscribe, () => runningThreads)
+}
+
 /** What the model picker shows: every turn runs exactly that model and effort. */
 async function pickerChoice(): Promise<TurnChoice> {
   const [list, defaults] = await Promise.all([fetchModels(), fetchDefaults()])
@@ -215,37 +269,54 @@ async function pickerChoice(): Promise<TurnChoice> {
   return { model: choice?.model.id ?? null, effort: choice?.effort ?? null }
 }
 
-export async function send(message: string): Promise<void> {
-  wire()
+export async function send(message: string, targetId: string | null = activeId): Promise<void> {
+  const originId = draftId
+  const cur = targetId ? threads.get(targetId) : draft
+  if (!cur) return
+  const { scope, searchRun } = cur
   // A chat opened from a saved search names its folder, so Codex reads it and the chat keeps it.
   const text =
-    state.threadId === null && state.searchRun !== null
-      ? `About the search saved in .powerpacks/deep-search/${state.searchRun}: ${message}`
+    !targetId && searchRun
+      ? `About the search saved in .powerpacks/deep-search/${searchRun}: ${message}`
       : message
-  set({ ...state, running: true, entries: [...state.entries, { kind: "user", id: localId("user"), text }] })
+  const seeded: Entry[] = [...cur.entries, { kind: "user", id: localId("user"), text }]
+  if (targetId) setThread(targetId, { ...cur, running: true, entries: seeded })
+  else set({ ...cur, running: true, entries: seeded })
+  wire()
+  let threadId = targetId
   try {
-    const threadId = state.threadId ?? (await startThread(state.scope))
-    set({ ...state, threadId })
-    remember(OPEN_CHAT_KEY, threadId)
-    if (state.searchRun) writeStored("local", `search-thread:${state.searchRun}`, threadId)
+    if (!threadId) {
+      threadId = await startThread(scope)
+      loaded.add(threadId)
+      const still = onDraft(originId)
+      const prev = threads.get(threadId)
+      const entries = [...(still ? draft.entries : seeded), ...(prev?.entries ?? [])]
+      threads.set(threadId, { ...(prev ?? blank({ threadId })), running: true, scope, searchRun, entries })
+      if (still) {
+        activeId = threadId
+        draftId += 1
+        draft = blank({ scope: recalledScope() })
+      }
+      sync(still)
+    }
+    if (activeId === threadId) remember(OPEN_CHAT_KEY, threadId)
+    if (searchRun) writeStored("local", `search-thread:${searchRun}`, threadId)
     await startTurn(threadId, text, state.fullAccess, await pickerChoice())
   } catch (error: unknown) {
-    set(failed(state, errorText(error)))
+    if (threadId) failThread(threadId, error)
+    else if (onDraft(originId)) set(failed(draft, errorText(error)))
   }
 }
-
-// A command the app is running itself, and whether Stop ended it.
-let direct = false
-let stopped = false
 
 /** A search pipeline command run on the open chat straight away, with no model turn; false when it did not start. */
 export async function runCommand(command: string): Promise<boolean> {
   wire()
-  if (state.threadId === null) return false
+  const threadId = activeId
+  if (threadId === null) return false
   try {
-    await runShellCommand(state.threadId, command)
-    direct = true
-    stopped = false
+    await runShellCommand(threadId, command)
+    direct.add(threadId)
+    stopped.delete(threadId)
     return true
   } catch {
     return false
@@ -253,17 +324,25 @@ export async function runCommand(command: string): Promise<boolean> {
 }
 
 export async function stop(): Promise<void> {
-  if (state.threadId === null || state.turnId === null) return
-  stopped = true
-  await interruptTurn(state.threadId, state.turnId)
+  const thread = activeId ? threads.get(activeId) : undefined
+  if (!thread?.threadId || !thread.turnId) return
+  stopped.add(thread.threadId)
+  await interruptTurn(thread.threadId, thread.turnId)
 }
 
 export async function answer(approval: Approval, choice: ApprovalChoice): Promise<void> {
-  set({ ...state, approvals: state.approvals.filter(({ requestId }) => requestId !== approval.requestId) })
+  const target =
+    (approval.threadId && threads.has(approval.threadId) ? approval.threadId : null) ??
+    [...threads.values()].find((t) => t.approvals.some((a) => a.requestId === approval.requestId))
+      ?.threadId ??
+    activeId
+  const cur = target ? threads.get(target) : undefined
+  const keep = ({ requestId }: Approval) => requestId !== approval.requestId
+  if (target && cur) setThread(target, { ...cur, approvals: cur.approvals.filter(keep) })
   try {
     await answerApproval(approval, choice)
   } catch (error: unknown) {
-    set(failed(state, errorText(error)))
+    if (target) failThread(target, error)
   }
 }
 
@@ -296,13 +375,17 @@ export function setScope(scope: ChatScope): void {
 
 /** Clears the screen; the next message starts a new thread. A running turn carries on in Codex. */
 export function newChat(): void {
-  set({ ...EMPTY_AGENT, fullAccess: state.fullAccess, scope: recalledScope() })
+  activeId = null
+  draftId += 1
+  set(blank({ scope: recalledScope() }))
   remember(OPEN_CHAT_KEY, "")
 }
 
 /** Shows a saved search beside a new chat about it. */
 export function openSearch(runId: string): void {
-  set({ ...EMPTY_AGENT, fullAccess: state.fullAccess, searchRun: runId, scope: recalledScope() })
+  activeId = null
+  draftId += 1
+  set(blank({ searchRun: runId, scope: recalledScope() }))
   remember(OPEN_CHAT_KEY, "")
   const saved = readStored("local", `search-thread:${runId}`, (value) =>
     typeof value === "string" ? value : null,
@@ -312,14 +395,32 @@ export function openSearch(runId: string): void {
 
 /** Opens a past chat with its history; later messages continue it. */
 export async function openChat(threadId: string, searchRun: string | null = null): Promise<void> {
-  if (threadId === state.threadId) return
-  wire()
-  set({ ...EMPTY_AGENT, fullAccess: state.fullAccess, threadId, searchRun, loading: true })
+  const cur = threads.get(threadId)
+  if (threadId === activeId) {
+    if (cur && searchRun && cur.searchRun !== searchRun) setThread(threadId, { ...cur, searchRun })
+    return
+  }
   remember(OPEN_CHAT_KEY, threadId)
+  const cached = Boolean(cur && (loaded.has(threadId) || cur.running || cur.loading))
+  const next = cur ?? blank({ threadId })
+  threads.set(threadId, { ...next, searchRun: searchRun ?? next.searchRun, loading: !cached || next.loading })
+  activeId = threadId
+  wire()
+  sync(true)
+  if (cached) return
   try {
     const { entries, scope } = await openThread(threadId)
-    if (state.threadId === threadId) set({ ...state, entries, scope, loading: false })
+    const latest = threads.get(threadId)
+    if (!latest) return
+    loaded.add(threadId)
+    const keep = latest.running
+    setThread(threadId, {
+      ...latest,
+      entries: keep ? latest.entries : entries,
+      scope: keep ? (latest.scope ?? scope) : scope,
+      loading: false,
+    })
   } catch (error: unknown) {
-    if (state.threadId === threadId) set(failed(state, errorText(error)))
+    failThread(threadId, error)
   }
 }

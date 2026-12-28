@@ -103,11 +103,12 @@ describe("decodeRequest", () => {
     const raw = {
       id: 7,
       method: "item/commandExecution/requestApproval",
-      params: { command: "uv sync", reason: "needs network" },
+      params: { threadId: "t1", command: "uv sync", reason: "needs network" },
     }
     expect(decodeRequest(raw)).toEqual({
       kind: "command",
       requestId: 7,
+      threadId: "t1",
       command: "uv sync",
       reason: "needs network",
     })
@@ -118,11 +119,12 @@ describe("decodeRequest", () => {
     const raw = {
       id: "r1",
       method: "item/permissions/requestApproval",
-      params: { reason: null, permissions },
+      params: { threadId: "t2", reason: null, permissions },
     }
     expect(decodeRequest(raw)).toEqual({
       kind: "permissions",
       requestId: "r1",
+      threadId: "t2",
       reason: null,
       network: true,
       paths: [],
@@ -160,6 +162,7 @@ describe("decodeThreadSummary", () => {
     expect(decodeRequest(raw)).toEqual({
       kind: "tool",
       requestId: 9,
+      threadId: "t1",
       reason: "Create a draft?",
       details: [],
       confirm: { confirm: true },
@@ -183,6 +186,7 @@ describe("decodeThreadSummary", () => {
     expect(decodeRequest(approval)).toEqual({
       kind: "tool",
       requestId: 0,
+      threadId: null,
       reason: 'Allow the msgvault MCP server to run tool "draft_reply"?',
       details: ['to: ["casey@example.com"]', "subject: Hello"],
       confirm: {},

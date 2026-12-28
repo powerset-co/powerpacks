@@ -37,11 +37,12 @@ export type RequestId = string | number
 
 /** Something Codex is waiting on the user for; answered through lib/agent/store `answer`. */
 export type Approval =
-  | { kind: "command"; requestId: RequestId; command: string; reason: string | null }
-  | { kind: "files"; requestId: RequestId; reason: string | null }
+  | { kind: "command"; requestId: RequestId; threadId: string | null; command: string; reason: string | null }
+  | { kind: "files"; requestId: RequestId; threadId: string | null; reason: string | null }
   | {
       kind: "permissions"
       requestId: RequestId
+      threadId: string | null
       reason: string | null
       network: boolean
       paths: string[]
@@ -53,6 +54,7 @@ export type Approval =
   | {
       kind: "tool"
       requestId: RequestId
+      threadId: string | null
       reason: string | null
       details: string[]
       confirm: Record<string, unknown>
