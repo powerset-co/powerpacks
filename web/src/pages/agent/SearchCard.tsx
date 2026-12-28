@@ -40,7 +40,7 @@ import { titleCase } from "@/lib/people/copy"
 import { cn, isRecord } from "@/lib/utils"
 import type { FilterValue } from "@/types/searches"
 
-import { EditFiltersModal } from "./EditFiltersModal"
+import { EditFiltersModal, type FilterSection } from "./EditFiltersModal"
 
 /** Display names for the ids the modal shows as chips: bands, degrees, entity and sector types. */
 const LABELS: Record<string, Record<string, string>> = {
@@ -647,31 +647,141 @@ function TraitChip({
   )
 }
 
-/** A filter as a trait: the all-time trait chip without a temporal to cycle. × removes its filters. */
+const SECTION_KEYS: [FilterSection, string[]][] = [
+  ["person-location", ["metro_areas", "cities", "states", "countries", "macro_regions"]],
+  [
+    "education",
+    [
+      "education_names",
+      "education_ids",
+      "degree_levels",
+      "fields_of_study",
+      "graduation_year_min",
+      "graduation_year_max",
+    ],
+  ],
+  [
+    "company",
+    [
+      "company_names",
+      "company_ids",
+      "investor_names",
+      "company_metro_areas",
+      "company_cities",
+      "company_states",
+      "company_countries",
+      "company_macro_regions",
+      "sector_types",
+      "entity_types",
+      "technology_types",
+      "customer_types",
+      "customer_type",
+      "funding_stage_min",
+      "funding_stage_max",
+      "funding_amount_min",
+      "funding_amount_max",
+      "headcount_min",
+      "headcount_max",
+      "valuation_min",
+      "valuation_max",
+      "founded_year_min",
+      "founded_year_max",
+      "last_funding_after",
+      "last_funding_before",
+      "stages",
+      "company_stages",
+      "stage",
+      "yc_batches",
+      "accelerators",
+    ],
+  ],
+  [
+    "social",
+    [
+      "x_followers_min",
+      "x_followers_max",
+      "li_followers_min",
+      "li_followers_max",
+      "li_connections_min",
+      "li_connections_max",
+      "ig_followers_min",
+      "ig_followers_max",
+    ],
+  ],
+  [
+    "interactions",
+    ["operator_interaction_min", "operator_interaction_max", "set_interaction_min", "set_interaction_max"],
+  ],
+]
+
+const KEY_SECTION = new Map<string, FilterSection>(
+  SECTION_KEYS.flatMap(([section, keys]) => keys.map((key): [string, FilterSection] => [key, section])),
+)
+
+function filterSectionFor(keys: readonly string[]): FilterSection {
+  for (const key of keys) {
+    const section = KEY_SECTION.get(key)
+    if (section !== undefined) return section
+  }
+  return "roles"
+}
+
+/** A filter as a trait: dot, icon, value and temporal; clicking or pencil opens its Edit Filters
+ *  section, × removes its filters. */
 function HardChip({
   trait,
   editable,
+  onEdit,
   onRemove,
 }: {
   trait: FilterTrait
   editable: boolean
+  onEdit: () => void
   onRemove: () => void
 }) {
-  const all = TEMPORAL.all
-  if (!all) return null
-  const Icon = all.icon
+  const temporal = TEMPORAL[trait.temporal] ?? TEMPORAL.all
+  if (!temporal) return null
+  const Icon = temporal.icon
+  const body = (
+    <>
+      <span className={cn("size-1.5 shrink-0 rounded-full", temporal.dot)} />
+      <Icon className="size-3 shrink-0 opacity-70" />
+      <span className="truncate">{trait.value}</span>
+      <span className="shrink-0 text-[10px] font-medium uppercase tracking-wider opacity-60">
+        {temporal.label}
+      </span>
+    </>
+  )
   return (
     <span
       className={cn(
         "group inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs leading-5",
-        all.chip,
+        temporal.chip,
       )}
     >
-      <span className={cn("size-1.5 shrink-0 rounded-full", all.dot)} />
-      <Icon className="size-3 shrink-0 opacity-70" />
-      <span className="truncate">{trait.value}</span>
+      {editable ? (
+        <button
+          type="button"
+          aria-label={`${trait.value}: ${temporal.label.toLowerCase()}`}
+          title="Click to edit filter"
+          onClick={onEdit}
+          className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-inherit"
+        >
+          {body}
+        </button>
+      ) : (
+        body
+      )}
       {editable && (
-        <span className="inline-flex max-w-0 items-center overflow-hidden opacity-0 transition-all duration-med group-focus-within:max-w-[20px] group-focus-within:opacity-100 group-hover:max-w-[20px] group-hover:opacity-100">
+        <span className="inline-flex max-w-0 items-center gap-0.5 overflow-hidden opacity-0 transition-all duration-med group-focus-within:max-w-[40px] group-focus-within:opacity-100 group-hover:max-w-[40px] group-hover:opacity-100">
+          <button
+            type="button"
+            aria-label={`Edit ${trait.value}`}
+            onClick={onEdit}
+            className={cn(REMOVE, "hover:text-foreground")}
+          >
+            <Pencil className="size-3" />
+          </button>
           <button type="button" aria-label={`Remove ${trait.value}`} onClick={onRemove} className={REMOVE}>
             <X className="size-3" />
           </button>
@@ -690,6 +800,7 @@ function Traits({
   typed,
   onTyped,
   onChange,
+  onEditFilter,
   onRemoveFilter,
 }: {
   traits: SearchTrait[]
@@ -698,6 +809,7 @@ function Traits({
   typed: string
   onTyped: (value: string) => void
   onChange: (traits: SearchTrait[]) => void
+  onEditFilter: (keys: string[]) => void
   onRemoveFilter: (keys: string[]) => void
 }) {
   const [adding, setAdding] = useState(false)
@@ -727,6 +839,7 @@ function Traits({
             key={filter.value}
             trait={filter}
             editable={editable}
+            onEdit={() => onEditFilter(filter.keys)}
             onRemove={() => onRemoveFilter(filter.keys)}
           />
         ))}
@@ -818,6 +931,7 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
   const [newTrait, setNewTrait] = useState("")
   // The Edit Filters modal works on a copy; Apply writes it back, Cancel drops it.
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const [modalSection, setModalSection] = useState<FilterSection>("roles")
   const [modalFilters, setModalFilters] = useState<ExpandedFilters | null>(null)
   // What sits in each row's add field, by the row's label, so Run Search keeps it without an Enter.
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
@@ -911,6 +1025,12 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
   const dirty =
     JSON.stringify(edits) !==
     JSON.stringify(modifyEdits(search, search.query, prepared, softTraits(search.traits)))
+
+  function openFilters(section: FilterSection = "roles") {
+    setModalSection(section)
+    setModalFilters(toExpanded(valuesWithDrafts(), LABELS))
+    setFiltersOpen(true)
+  }
 
   function reset() {
     setQuery(search.query)
@@ -1052,6 +1172,7 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
                 }
                 setTraits([...merged, ...queue])
               }}
+              onEditFilter={(keys) => openFilters(filterSectionFor(keys))}
               onRemoveFilter={removeFilter}
             />
           )}
@@ -1115,15 +1236,7 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
 
       {actions && (
         <div className="flex min-w-0 gap-2 pt-5">
-          <Button
-            variant="outline"
-            size="lg"
-            className="flex-1"
-            onClick={() => {
-              setModalFilters(toExpanded(valuesWithDrafts(), LABELS))
-              setFiltersOpen(true)
-            }}
-          >
+          <Button variant="outline" size="lg" className="flex-1" onClick={() => openFilters("roles")}>
             Edit Filters
           </Button>
           {search.blockers.length === 0 ? (
@@ -1150,6 +1263,7 @@ export function SearchCard({ search, actions, step }: SearchCardProps) {
           <EditFiltersModal
             open={filtersOpen}
             onOpenChange={setFiltersOpen}
+            section={modalSection}
             local={search.local}
             filters={modalFilters ?? toExpanded(values, LABELS)}
             // Functional: the modal fires several updates in one event (a clear, a location edit).

@@ -328,10 +328,53 @@ export function fieldText(field: Field, values: Values): string {
   }
 }
 
-/** A filter as the card shows it: a hard trait's text and the filter keys it stands for. */
+const LOCATION_KEY_SET = new Set(Object.keys(LOCATION_KINDS))
+
+const COMPANY_KEY_SET = new Set([
+  "company_names",
+  "company_ids",
+  "investor_names",
+  ...Object.keys(COMPANY_LOCATION_KINDS),
+  "sector_types",
+  "entity_types",
+  "technology_types",
+  "customer_types",
+  "customer_type",
+  "funding_stage_min",
+  "funding_stage_max",
+  "funding_amount_min",
+  "funding_amount_max",
+  "headcount_min",
+  "headcount_max",
+  "valuation_min",
+  "valuation_max",
+  "founded_year_min",
+  "founded_year_max",
+  "last_funding_after",
+  "last_funding_before",
+  "stages",
+  "company_stages",
+  "stage",
+  "yc_batches",
+  "accelerators",
+])
+
+function companyTemporal(values: Values): string {
+  const current = values.get("is_current_company")
+  return current === true ? "current" : current === false ? "past" : "all"
+}
+
+function derivedTemporal(keys: readonly string[], values: Values): string {
+  if (keys.some((key) => LOCATION_KEY_SET.has(key))) return "current"
+  if (keys.some((key) => COMPANY_KEY_SET.has(key))) return companyTemporal(values)
+  return "all"
+}
+
+/** A filter as the card shows it: a hard trait's text, temporal, and the filter keys it stands for. */
 export interface FilterTrait {
   value: string
   keys: string[]
+  temporal: string
 }
 
 /**
@@ -341,7 +384,7 @@ export interface FilterTrait {
  * filter rows (Seniority, Role Keywords), the role query and the hidden keys make none.
  */
 export function filterTraits(
-  traits: readonly { value: string; hard?: boolean; keys?: string[] }[],
+  traits: readonly { value: string; temporal?: string; hard?: boolean; keys?: string[] }[],
   values: Values,
   prepared: Values,
 ): FilterTrait[] {
@@ -349,10 +392,14 @@ export function filterTraits(
     const value = values.get(key)
     return value !== null && value !== undefined && !(Array.isArray(value) && value.length === 0)
   }
-  const derived = (field: Field): FilterTrait => ({
-    value: `${previewTitle(field)}: ${fieldText(field, values)}`,
-    keys: fieldKeys(field),
-  })
+  const derived = (field: Field): FilterTrait => {
+    const keys = fieldKeys(field)
+    return {
+      value: `${previewTitle(field)}: ${fieldText(field, values)}`,
+      keys,
+      temporal: derivedTemporal(keys, values),
+    }
+  }
   const out: FilterTrait[] = []
   const covered = new Set<string>()
   for (const trait of traits) {
@@ -363,7 +410,8 @@ export function filterTraits(
     const same = keys.every(
       (key) => JSON.stringify(values.get(key) ?? null) === JSON.stringify(prepared.get(key) ?? null),
     )
-    if (same) out.push({ value: trait.value, keys })
+    if (same)
+      out.push({ value: trait.value, keys, temporal: trait.temporal ?? derivedTemporal(keys, values) })
     else
       out.push(
         ...FIELDS.filter(
