@@ -1,0 +1,7 @@
+{
+  "productName": "Powerpacks RC",
+  "identifier": "co.powerset.powerpacks.rc",
+  "bundle": {
+    "createUpdaterArtifacts": false
+  }
+}

@@ -8,6 +8,11 @@ export const DEBUG_KEY = ["desktop-debug"] as const
 export interface DebugState {
   enabled: boolean
   setupSkipped: boolean
+  rc?: boolean
+}
+
+export function isRcRuntime(state?: DebugState): boolean {
+  return state?.rc === true || (typeof window !== "undefined" && window.location.port === "8766")
 }
 
 export async function fetchDebugState(): Promise<DebugState> {
@@ -15,6 +20,7 @@ export async function fetchDebugState(): Promise<DebugState> {
   return {
     enabled: isRecord(state) && state.enabled === true,
     setupSkipped: isRecord(state) && state.setupSkipped === true,
+    rc: isRecord(state) && state.rc === true,
   }
 }
 

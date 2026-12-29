@@ -28,7 +28,7 @@ use crate::paths;
 use crate::source::{self, Plan};
 
 pub const HOST: &str = "127.0.0.1";
-pub const PORT: u16 = 8765;
+pub const PORT: u16 = if crate::RC_BUILD { 8766 } else { 8765 };
 const BOOT_EVENT: &str = "boot://state";
 /// The health identity every Powerpacks page answers with (server.py PRIMITIVE).
 const PAGE_PRIMITIVE: &str = "reconcile_review_web";
@@ -163,7 +163,11 @@ fn run(app: &AppHandle, boot: &Boot) -> Result<(), String> {
     }
     source::ensure_env(&root)?;
     // Codex's skills (~/.agents/skills) are links into the code just installed: this version's.
-    if let Some(home) = dirs::home_dir() {
+    // RC builds keep skills isolated under their own root (`~/.powerpacks/app-rc/.agents/skills`)
+    // so QA never overwrites the main stable app's global skills.
+    if crate::RC_BUILD {
+        source::link_skills(&root, &root, &version)?;
+    } else if let Some(home) = dirs::home_dir() {
         source::link_skills(&root, &home, &version)?;
     }
 

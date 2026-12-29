@@ -11,7 +11,11 @@ use std::process::{Command, Stdio};
 /// The app's own Powerpacks folder, beside the credentials in `~/.powerpacks`. A checkout at
 /// `~/powerpacks` belongs to the command-line install and may be any version, so the app never
 /// touches it; `POWERPACKS_REPO_ROOT` points the app at a checkout on purpose (development).
-const DEFAULT_ROOT: &str = ".powerpacks/app";
+const DEFAULT_ROOT: &str = if crate::RC_BUILD {
+    ".powerpacks/app-rc"
+} else {
+    ".powerpacks/app"
+};
 const ROOT_OVERRIDE: &str = "POWERPACKS_REPO_ROOT";
 const PATH_MARKER: &str = "__POWERPACKS_PATH__";
 

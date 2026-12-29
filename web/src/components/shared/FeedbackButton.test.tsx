@@ -29,6 +29,7 @@ vi.mock("@/lib/desktop", () => ({
 vi.mock("@/lib/api/debug", () => ({
   DEBUG_KEY: ["debug"],
   fetchDebugState: debugMocks.fetchDebugState,
+  isRcRuntime: (state?: { rc?: boolean }) => state?.rc === true,
   resetData: debugMocks.resetData,
   skipSetup: debugMocks.skipSetup,
 }))
