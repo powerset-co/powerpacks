@@ -157,9 +157,12 @@ async fn codex_threads(
     codex.threads(&app, &boot::require_root(&boot)?).await
 }
 
-/// Test builds show a debug menu (CI sets POWERPACKS_DEBUG_MENU; debug builds always do).
+/// Standalone RC build (`POWERPACKS_RC=1`): separate bundle id, port 8766, `~/.powerpacks/app-rc`.
+pub(crate) const RC_BUILD: bool = option_env!("POWERPACKS_RC").is_some();
+
+/// Test builds show a debug menu (CI sets POWERPACKS_DEBUG_MENU or POWERPACKS_RC; debug builds always do).
 pub(crate) const DEBUG_MENU: bool =
-    cfg!(debug_assertions) || option_env!("POWERPACKS_DEBUG_MENU").is_some();
+    cfg!(debug_assertions) || option_env!("POWERPACKS_DEBUG_MENU").is_some() || RC_BUILD;
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -287,7 +290,11 @@ fn open_outside(app: &AppHandle, url: &Url) {
 fn main_window(app: &AppHandle) -> tauri::Result<()> {
     let (navigation_app, popup_app) = (app.clone(), app.clone());
     let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App(SPLASH_PAGE.into()))
-        .title("Powerpacks")
+        .title(if RC_BUILD {
+            "Powerpacks RC"
+        } else {
+            "Powerpacks"
+        })
         .inner_size(WINDOW_SIZE.0, WINDOW_SIZE.1)
         .min_inner_size(WINDOW_MIN_SIZE.0, WINDOW_MIN_SIZE.1)
         .background_color(tauri::window::Color(0x1a, 0x16, 0x14, 0xff))

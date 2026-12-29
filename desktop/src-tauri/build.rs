@@ -30,6 +30,8 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=POWERPACKS_RC");
+    println!("cargo:rerun-if-env-changed=POWERPACKS_DEBUG_MENU");
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),

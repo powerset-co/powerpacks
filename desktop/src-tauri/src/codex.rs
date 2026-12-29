@@ -31,9 +31,18 @@ pub const CREDENTIALS_IN_FILE: &str = "cli_auth_credentials_store=file";
 /// belongs to OpenAI's standalone `codex` binary and prompts on every Powerpacks build.
 pub const MCP_OAUTH_IN_FILE: &str = "mcp_oauth_credentials_store=file";
 /// How this app, and only this app, starts Codex: what to stop from an earlier run.
-const APP_SERVER_PATTERN: &str = "codex -c cli_auth_credentials_store=file app-server";
+/// RC uses a distinct flag prefix so stable and RC Codex app-servers never stop each other.
+const APP_SERVER_PATTERN: &str = if crate::RC_BUILD {
+    "codex -c mcp_oauth_credentials_store=file -c cli_auth_credentials_store=file app-server"
+} else {
+    "codex -c cli_auth_credentials_store=file app-server"
+};
 const CLIENT_NAME: &str = "powerpacks_desktop";
-const CLIENT_TITLE: &str = "Powerpacks";
+const CLIENT_TITLE: &str = if crate::RC_BUILD {
+    "Powerpacks RC"
+} else {
+    "Powerpacks"
+};
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const NOTIFICATION_EVENT: &str = "codex://notification";
 const REQUEST_EVENT: &str = "codex://request";
@@ -432,13 +441,23 @@ fn config_value(config: &str, key: &str) -> Option<String> {
 /// storage (never macOS Keychain), preserving the `APP_SERVER_PATTERN` prefix so upgrades stop
 /// orphaned app-server processes from earlier versions.
 fn app_server_args(own_config: &str) -> Vec<String> {
-    let mut args = vec![
-        "-c".to_owned(),
-        CREDENTIALS_IN_FILE.to_owned(),
-        "app-server".to_owned(),
-        "-c".to_owned(),
-        MCP_OAUTH_IN_FILE.to_owned(),
-    ];
+    let mut args = if crate::RC_BUILD {
+        vec![
+            "-c".to_owned(),
+            MCP_OAUTH_IN_FILE.to_owned(),
+            "-c".to_owned(),
+            CREDENTIALS_IN_FILE.to_owned(),
+            "app-server".to_owned(),
+        ]
+    } else {
+        vec![
+            "-c".to_owned(),
+            CREDENTIALS_IN_FILE.to_owned(),
+            "app-server".to_owned(),
+            "-c".to_owned(),
+            MCP_OAUTH_IN_FILE.to_owned(),
+        ]
+    };
     args.extend(default_model_args(own_config));
     args
 }

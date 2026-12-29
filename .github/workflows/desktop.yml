@@ -15,6 +15,10 @@ on:
         description: Git ref to build.
         type: string
         required: true
+      rc:
+        description: Build standalone Powerpacks RC app (separate bundle id, port 8766, ~/.powerpacks/app-rc).
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -25,12 +29,16 @@ on:
         description: A build for people to download, without the test builds' debug menu.
         type: boolean
         default: false
+      rc:
+        description: Build standalone Powerpacks RC app (separate bundle id, port 8766, ~/.powerpacks/app-rc).
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ inputs.ref }}
+  group: desktop-${{ inputs.ref }}-${{ inputs.rc && 'rc' || 'std' }}
   cancel-in-progress: true
 
 jobs:
@@ -69,18 +77,36 @@ jobs:
                       APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_CONTENT; do
             [ -n "${!name}" ] || unset "$name"
           done
-          # Test builds carry the debug menu (page jumps, skip setup); release builds do not.
+          # Test and RC builds carry the debug menu (page jumps, skip setup); release builds do not.
           [ "$RELEASE" = "true" ] || export POWERPACKS_DEBUG_MENU=1
-          config=()
+          if [ "$RC" = "true" ]; then
+            export POWERPACKS_RC=1
+            export POWERPACKS_DEBUG_MENU=1
+          fi
           if [ -n "$APPLE_SIGNING_IDENTITY" ]; then
             printf '%s' "$APPLE_API_KEY_CONTENT" > "$RUNNER_TEMP/AuthKey.p8"
             export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
-            config=(--config "{\"bundle\":{\"macOS\":{\"signingIdentity\":\"$APPLE_SIGNING_IDENTITY\"}}}")
+          fi
+          config=()
+          python3 - <<'PY'
+          import json, os
+          cfg = json.load(open("src-tauri/tauri.rc.conf.json")) if os.environ.get("RC") == "true" else {}
+          ident = os.environ.get("APPLE_SIGNING_IDENTITY") or ""
+          if ident:
+              cfg.setdefault("bundle", {}).setdefault("macOS", {})["signingIdentity"] = ident
+          if cfg:
+              out = os.path.join(os.environ["RUNNER_TEMP"], "tauri-override.json")
+              with open(out, "w", encoding="utf-8") as fh:
+                  json.dump(cfg, fh)
+          PY
+          if [ -f "$RUNNER_TEMP/tauri-override.json" ]; then
+            config=(--config "$RUNNER_TEMP/tauri-override.json")
           fi
           pnpm tauri build --bundles app "${config[@]}"
         shell: bash
         env:
           RELEASE: ${{ inputs.release }}
+          RC: ${{ inputs.rc }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           # Powerpacks' Google OAuth client for Gmail (a Desktop-app client in the same Google
           # Cloud project as search.powerset.dev), baked into the app; unset builds skip Gmail.
@@ -105,21 +131,30 @@ jobs:
           mkdir -p "$out"
           python3 -m venv "$RUNNER_TEMP/dmgbuild"
           "$RUNNER_TEMP/dmgbuild/bin/pip" install --quiet dmgbuild
-          PP_APP=$BUNDLE/macos/Powerpacks.app \
+          if [ "$RC" = "true" ]; then
+            APP_NAME="Powerpacks RC"
+            DMG_FILE="$out/Powerpacks-RC-macos-$ARCH.dmg"
+          else
+            APP_NAME="Powerpacks"
+            DMG_FILE="$out/Powerpacks-macos-$ARCH.dmg"
+          fi
+          PP_APP="$BUNDLE/macos/$APP_NAME.app" \
           PP_BG=dmg/dmg-background.png \
           PP_ICON=src-tauri/icons/icon.icns \
-            "$RUNNER_TEMP/dmgbuild/bin/dmgbuild" -s dmg/settings.py Powerpacks "$out/Powerpacks-macos-$ARCH.dmg"
+            "$RUNNER_TEMP/dmgbuild/bin/dmgbuild" -s dmg/settings.py "$APP_NAME" "$DMG_FILE"
         shell: bash
         env:
           BUNDLE: src-tauri/target/release/bundle
           ARCH: arm64
+          RC: ${{ inputs.rc }}
       - uses: actions/upload-artifact@v4
         with:
-          name: Powerpacks-macos-arm64
+          name: ${{ inputs.rc && 'Powerpacks-RC-macos-arm64' || 'Powerpacks-macos-arm64' }}
           path: desktop/src-tauri/target/release/bundle/dmg/*.dmg
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.rc }}
         with:
           name: Powerpacks-macos-arm64-updater
           path: |
