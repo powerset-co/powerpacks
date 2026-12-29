@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query"
 
 import { ACCOUNT_KEY, fetchAccount } from "@/lib/api/account"
 import { fetchAccounts } from "@/lib/api/accounts"
+import { DEBUG_KEY, fetchDebugState, isRcRuntime } from "@/lib/api/debug"
 import { AGENT, PAGES, type Page, type PageKey } from "@/lib/nav"
 import { COLLAPSED_KEY, DEFAULT_WIDTH, MAX_WIDTH, MIN_WIDTH, WIDTH_KEY } from "@/lib/sidebar"
 import { readStored, writeStored } from "@/lib/storage"
@@ -68,6 +69,8 @@ export function Sidebar() {
   const features = useFeatures()
   // The Team page is the Powerset team's: shown to a signed-in @powerset.co account.
   const account = useQuery({ queryKey: ACCOUNT_KEY, queryFn: ({ signal }) => fetchAccount(signal) })
+  const debug = useQuery({ queryKey: DEBUG_KEY, queryFn: fetchDebugState, enabled: isDesktop() })
+  const rc = isRcRuntime(debug.data)
   const accounts = useQuery({
     queryKey: ["accounts", "sidebar"],
     queryFn: ({ signal }) => fetchAccounts(signal),
@@ -131,15 +134,25 @@ export function Sidebar() {
       >
         <NavLink
           to={AGENT.href}
-          aria-label="Powerset home"
+          aria-label={rc ? "Release Candidate home" : "Powerset home"}
           className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[var(--radius-s)]"
         >
           <PowersetMark className="size-7" />
-          {!rail && (
-            <span className="min-w-0 flex-1 truncate font-mono text-[11px] font-bold tracking-[.14em] text-foreground">
-              POWERSET
+          {!rail ? (
+            rc ? (
+              <span className="min-w-0 flex-1 truncate font-mono text-[11px] font-bold tracking-[.12em] text-amber-400">
+                RELEASE CANDIDATE
+              </span>
+            ) : (
+              <span className="min-w-0 flex-1 truncate font-mono text-[11px] font-bold tracking-[.14em] text-foreground">
+                POWERSET
+              </span>
+            )
+          ) : rc ? (
+            <span className="rounded bg-amber-400 px-1 py-0.5 font-mono text-[9px] font-black tracking-[.1em] text-zinc-950">
+              RC
             </span>
-          )}
+          ) : null}
         </NavLink>
         <button
           type="button"

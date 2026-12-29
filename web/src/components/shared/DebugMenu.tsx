@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 
 import { useDismiss } from "@/hooks/useDismiss"
-import { DEBUG_KEY, fetchDebugState, resetData, skipSetup } from "@/lib/api/debug"
+import { DEBUG_KEY, fetchDebugState, isRcRuntime, resetData, skipSetup } from "@/lib/api/debug"
 import { errorText } from "@/lib/api/http"
 import { desktopPlatform, isDesktop } from "@/lib/desktop"
 
@@ -58,6 +58,7 @@ function DesktopDebugMenu() {
 
   if (!state.data?.enabled) return null
   const skipped = state.data.setupSkipped
+  const rc = isRcRuntime(state.data)
 
   const reset = () => {
     if (
@@ -156,10 +157,15 @@ function DesktopDebugMenu() {
         type="button"
         aria-label="Debug menu"
         aria-expanded={open}
+        title={rc ? "Powerpacks Release Candidate (click for debug menu)" : "Debug menu"}
         onClick={() => setOpen((value) => !value)}
-        className="grid size-8 cursor-pointer place-items-center rounded-full border border-line-strong bg-card font-mono text-[11px] font-bold text-muted-foreground shadow-[var(--shadow-2)] transition-colors duration-fast ease-out hover:text-foreground aria-expanded:border-[color-mix(in_srgb,var(--primary)_55%,var(--line-strong))] aria-expanded:text-foreground"
+        className={
+          rc
+            ? "inline-flex h-8 cursor-pointer items-center justify-center rounded-full border border-amber-400/70 bg-amber-400 px-3 font-mono text-[13px] font-black tracking-[.12em] text-zinc-950 shadow-[var(--shadow-2)] transition-colors duration-fast ease-out hover:bg-amber-300"
+            : "grid size-8 cursor-pointer place-items-center rounded-full border border-line-strong bg-card font-mono text-[11px] font-bold text-muted-foreground shadow-[var(--shadow-2)] transition-colors duration-fast ease-out hover:text-foreground aria-expanded:border-[color-mix(in_srgb,var(--primary)_55%,var(--line-strong))] aria-expanded:text-foreground"
+        }
       >
-        {"{}"}
+        {rc ? "RC" : "{}"}
       </button>
     </div>
   )

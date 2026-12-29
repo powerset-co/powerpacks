@@ -169,6 +169,7 @@ pub(crate) const DEBUG_MENU: bool =
 struct DebugState {
     enabled: bool,
     setup_skipped: bool,
+    rc: bool,
 }
 
 #[tauri::command]
@@ -177,6 +178,7 @@ fn debug_state(boot: State<'_, Arc<Boot>>) -> DebugState {
     DebugState {
         enabled: DEBUG_MENU,
         setup_skipped,
+        rc: RC_BUILD,
     }
 }
 
