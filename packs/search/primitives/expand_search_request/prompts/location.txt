@@ -46,10 +46,11 @@ When location is mentioned with `"in [location]"`, `"[location]-based <role>"`, 
   - "community lead at a dating startup in New York" → cities: ["New York City"], company_metro_areas: [] (person only!)
 
 **COMPANY LOCATION (requires explicit HQ / adjective phrasing):**
-Only populate company location fields when headquarters or adjective-attached company origin is explicit:
+Only populate company location fields when headquarters or adjective-attached company origin is explicit for the target person's OWN EMPLOYER:
 - "headquartered in [location]" → always company location
 - "companies based in [location]" or "startups headquartered in [location]" → company location
 - "[location] companies" or "[location]-based startups" (location as adjective before companies/startups) → company location
+- ❌ **NOT portfolio or client locations**: Do NOT populate `company_*` location fields from companies an investor backs/invests in or that a banker/attorney/consultant advises (e.g., `"venture capital investor backing Israeli startups"` → `company_countries: []`; `"early-stage VC partner investing in Emerging Europe"` → `company_macro_regions: []`).
 
 Examples:
 - "engineers at companies headquartered in SF" → company_metro_areas: ["San Francisco Bay Area"], cities: [] (company only)

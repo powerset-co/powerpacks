@@ -356,16 +356,33 @@ def _merge(
         filters["company_semantic_queries"] = csq
     if company.get("investors"):
         filters["investor_names"] = company["investors"]
+    entity_types: list[str] = []
     if company.get("entity_types"):
         # Fix common mistakes
-        et = [("venture_backed_startup" if t == "startup" else t) for t in company["entity_types"]]
-        filters["entity_types"] = et
-    if company.get("sector_types"):
-        filters["sector_types"] = company["sector_types"]
-    if company.get("funding_stage_min"):
-        filters["funding_stage_min"] = company["funding_stage_min"]
-    if company.get("funding_stage_max"):
-        filters["funding_stage_max"] = company["funding_stage_max"]
+        entity_types = [("venture_backed_startup" if t == "startup" else t) for t in company["entity_types"]]
+    # Drop redundant startup entity_type when an explicit investor filter is present
+    # (mirrors cloud drop_redundant_startup_entity_type_for_investors).
+    if filters.get("investor_names") and entity_types:
+        entity_types = [t for t in entity_types if t != "venture_backed_startup"]
+    if entity_types:
+        filters["entity_types"] = entity_types
+    sector_types = list(company.get("sector_types") or [])
+    funding_stage_min = company.get("funding_stage_min")
+    funding_stage_max = company.get("funding_stage_max")
+    # Investor entity guardrail (mirrors cloud company_extraction.py):
+    # VC/PE/family office firms invest across sectors & stages rather than operating in them.
+    investor_entity_types = {"vc_firm", "pe_firm", "family_office", "sovereign_wealth_fund"}
+    if entity_types and (set(entity_types) & investor_entity_types):
+        sector_types = []
+        if "venture_backed_startup" not in entity_types:
+            funding_stage_min = None
+            funding_stage_max = None
+    if sector_types:
+        filters["sector_types"] = sector_types
+    if funding_stage_min:
+        filters["funding_stage_min"] = funding_stage_min
+    if funding_stage_max:
+        filters["funding_stage_max"] = funding_stage_max
     if company.get("funding_amount_min") is not None:
         filters["funding_amount_min"] = company["funding_amount_min"]
     if company.get("funding_amount_max") is not None:
@@ -1199,9 +1216,19 @@ async def expand_query_parallel(
         filters["company_adjacency_queries"] = adjacency["adjacency_queries"]
     filters.update(interaction)
 
-    # Extract traits and has_domain_intent from trait generator
+    # Extract traits and has_domain_intent from trait generator.
+    # Deterministically enable domain intent when soft industry/domain company
+    # signals are present without explicit named companies or investor filters,
+    # so callers keep company_signal and domain union retrieval enabled.
     generated_traits = traits.get("traits") or []
-    has_domain_intent = bool(traits.get("has_domain_intent", False))
+    has_soft_domain_company = bool(
+        (filters.get("company_semantic_queries") or filters.get("sector_types"))
+        and not filters.get("company_names")
+        and not filters.get("company_ids")
+        and not filters.get("investor_names")
+        and not filters.get("investors")
+    )
+    has_domain_intent = bool(traits.get("has_domain_intent", False) or has_soft_domain_company)
     # Keep the flag in the executable filter object for existing search-mode
     # consumers, and at the top level for parity with production /expand.
     filters["has_domain_intent"] = has_domain_intent

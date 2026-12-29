@@ -1633,6 +1633,45 @@
     ],
     "madrid|community of madrid|spain": [
       "Madrid Metropolitan Area"
+    ],
+    "south san francisco|california|united states": [
+      "San Francisco Bay Area"
+    ],
+    "burlingame|california|united states": [
+      "San Francisco Bay Area"
+    ],
+    "montara|california|united states": [
+      "San Francisco Bay Area"
+    ],
+    "portola valley|california|united states": [
+      "San Francisco Bay Area"
+    ],
+    "san bruno|california|united states": [
+      "San Francisco Bay Area"
+    ],
+    "half moon bay|california|united states": [
+      "San Francisco Bay Area"
+    ],
+    "hillsborough|california|united states": [
+      "San Francisco Bay Area"
+    ],
+    "culver city|california|united states": [
+      "Los Angeles Metropolitan Area"
+    ],
+    "miami beach|florida|united states": [
+      "Miami Metropolitan Area"
+    ],
+    "coral gables|florida|united states": [
+      "Miami Metropolitan Area"
+    ],
+    "boca raton|florida|united states": [
+      "Miami Metropolitan Area"
+    ],
+    "aventura|florida|united states": [
+      "Miami Metropolitan Area"
+    ],
+    "doral|florida|united states": [
+      "Miami Metropolitan Area"
     ]
   },
   "location_raw_overrides": {
@@ -4582,14 +4621,18 @@
     {
       "canonical": "Madrid",
       "aliases": [
-        "Madrid, Community of Madrid"
+        "Madrid, Community of Madrid",
+        "Greater Madrid Metropolitan Area",
+        "Madrid Metropolitan Area"
       ],
       "country": "Spain"
     },
     {
       "canonical": "Barcelona",
       "aliases": [
-        "Barcelona, Catalonia"
+        "Barcelona, Catalonia",
+        "Greater Barcelona Metropolitan Area",
+        "Barcelona Metropolitan Area"
       ],
       "country": "Spain"
     },
@@ -4607,6 +4650,57 @@
         "Hong Kong SAR"
       ],
       "country": "Hong Kong"
+    },
+    {
+      "canonical": "London",
+      "aliases": [
+        "Greater London",
+        "Greater London, England",
+        "London Metropolitan Area",
+        "London Area",
+        "London Area, United Kingdom"
+      ],
+      "country": "United Kingdom"
+    },
+    {
+      "canonical": "Abu Dhabi",
+      "aliases": [
+        "Abu Dhabi Emirate"
+      ],
+      "country": "United Arab Emirates"
+    },
+    {
+      "canonical": "Delhi",
+      "aliases": [
+        "New Delhi",
+        "West Delhi",
+        "South Delhi",
+        "North Delhi",
+        "East Delhi",
+        "Central Delhi",
+        "South West Delhi",
+        "North West Delhi",
+        "South East Delhi",
+        "North East Delhi",
+        "Delhi NCR",
+        "Delhi Metropolitan Area",
+        "Greater Delhi Area"
+      ],
+      "country": "India"
+    },
+    {
+      "canonical": "Jakarta",
+      "aliases": [
+        "Jakarta Metropolitan Area",
+        "Greater Jakarta",
+        "South Jakarta",
+        "Central Jakarta",
+        "West Jakarta",
+        "North Jakarta",
+        "East Jakarta",
+        "DKI Jakarta"
+      ],
+      "country": "Indonesia"
     }
   ],
   "metro_aliases": {
@@ -4667,7 +4761,17 @@
     "greater zurich area": "Zurich Metropolitan Area",
     "greater bengaluru area": "Bengaluru Metropolitan Area",
     "greater munich metropolitan area": "Munich Metropolitan Area",
-    "frankfurt/rhein-main": "Frankfurt Rhine-Main Metropolitan Area"
+    "frankfurt/rhein-main": "Frankfurt Rhine-Main Metropolitan Area",
+    "greater london, england": "London Metropolitan Area",
+    "greater barcelona metropolitan area": "Barcelona Metropolitan Area",
+    "barcelona metropolitan area": "Barcelona Metropolitan Area",
+    "delhi national capital region": "Delhi Metropolitan Area",
+    "delhi ncr": "Delhi Metropolitan Area",
+    "delhi metropolitan area": "Delhi Metropolitan Area",
+    "greater los angeles area": "Los Angeles Metropolitan Area",
+    "los angeles area, ca": "Los Angeles Metropolitan Area",
+    "jakarta metropolitan area": "Jakarta Metropolitan Area",
+    "greater jakarta": "Jakarta Metropolitan Area"
   },
   "legacy_metro_spellings": {
     "Amsterdam Metropolitan Area": [
@@ -4684,7 +4788,9 @@
     ],
     "London Metropolitan Area": [
       "London Area",
-      "London Area, United Kingdom"
+      "London Area, United Kingdom",
+      "Greater London",
+      "Greater London, England"
     ],
     "Mexico City Metropolitan Area": [
       "Área Metropolitana De Ciudad De México"
@@ -4722,6 +4828,20 @@
     "Washington D.C. Metropolitan Area": [
       "Washington Dc-Baltimore Area",
       "Washington DC-Baltimore Area"
+    ],
+    "Los Angeles Metropolitan Area": [
+      "Greater Los Angeles Area",
+      "Los Angeles area, CA"
+    ],
+    "Barcelona Metropolitan Area": [
+      "Greater Barcelona Metropolitan Area"
+    ],
+    "Delhi Metropolitan Area": [
+      "Delhi National Capital Region",
+      "Delhi NCR"
+    ],
+    "Jakarta Metropolitan Area": [
+      "Greater Jakarta"
     ]
   },
   "region_aliases": {

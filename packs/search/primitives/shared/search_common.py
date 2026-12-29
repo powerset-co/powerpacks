@@ -355,7 +355,12 @@ def location_filter_from_payload(payload: dict[str, Any], mapping: list[tuple[st
             expanded = list(dict.fromkeys(
                 variant for v in raw_values for variant in expand_metro_variants(v)
             ))
-            metro_group: list[tuple] = [comparison(field, op, expanded)]
+            # LinkedIn literal metro strings ("Detroit Metropolitan Area", "Jakarta Metropolitan Area",
+            # "Greater London", etc.) are sometimes indexed into `city` with `metro_areas=[]`.
+            metro_group: list[tuple] = [
+                comparison(field, op, expanded),
+                comparison("city", "In", expanded),
+            ]
             for v in raw_values:
                 for fb in metro_suburb_fallbacks(v):
                     fb_parts: list[tuple] = []

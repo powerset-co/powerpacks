@@ -13,10 +13,8 @@ These are NOT company signals. By themselves they must leave every company field
   managers", "engineering leaders", "sales leaders", "software engineers", "mechanical engineers".
 - A programming language, framework, tool, or spoken language: "python developers", "react engineers",
   "backend engineers who know Kubernetes", "people who speak Spanish".
-- What an investor does: the check they write or the round they lead ("can lead our Series B with a
-  $20M check", "investors who write seed checks"). Stage, size, and funding fields describe the
-  person's EMPLOYER only; never fill them from an investor's check size or from the round the
-  searcher is raising.
+- What an investor invests in or backs: the stage, check size, round they lead, or type/sector of portfolio companies they invest in ("can lead our Series B with a $20M check", "early-stage VC investor", "pre-seed deep-tech investor", "angel investor backing early-stage health tech startups", "portfolio manager investing in late-stage venture-backed companies", "VC investor backing Israeli startups"). Stage (`funding_stage_min/max`), `entity_types: ["venture_backed_startup"]`, `sector_types`, and funding fields describe the person's OWN EMPLOYER only — NEVER populate them from who an investor backs or invests in!
+- Companies an advisor, banker, attorney, consultant, tax partner, or fractional executive ADVISES or SERVES as clients ("investment banker advising venture-backed tech companies", "tax partner advising venture capital and private equity funds", "corporate attorney advising startups", "fractional head of people for founder-led startups"). Those companies are CLIENTS, not the candidate's employer — NEVER extract `entity_types` (`venture_backed_startup`, `vc_firm`, `pe_firm`) or `funding_stage` for advised/client companies.
 
 **COMPANY GROUP & ACRONYM EXPANSION:**
 When a query mentions a **group acronym** or shorthand, expand it to the full list of companies.
@@ -283,8 +281,11 @@ Extract funding stage as a range using min/max:
 - Examples:
   - "Series B companies" → funding_stage_min: "series_b", funding_stage_max: "series_b"
   - "Series B or later" → funding_stage_min: "series_b", funding_stage_max: null
-  - "early stage" → funding_stage_min: null, funding_stage_max: "seed"
-  - "pre-seed to Series A" → funding_stage_min: "pre_seed", funding_stage_max: "series_a"
+  - "early stage startups" (when searching for employees/founders AT startups) → funding_stage_min: null, funding_stage_max: "seed"
+  - "pre-seed to Series A startups" → funding_stage_min: "pre_seed", funding_stage_max: "series_a"
+- ❌ **DO NOT set `funding_stage_min/max` in these two cases:**
+  1. **Investor thesis / check stage**: "early-stage VC", "pre-seed investor", "seed-stage managing partner", "late-stage venture investor", "angel investor backing early-stage startups" → `funding_stage_min: null, funding_stage_max: null` (describes portfolio companies they invest in, NOT their own employer!).
+  2. **Personal founder exit phrasing**: "exited founder", "founder with an exit", "repeat founder with an exit", "previously sold a company" → `funding_stage_min: null, funding_stage_max: null` (most small/medium acquisitions and past exits do not have `funding_stage="exited"` populated on the company record, and the founder may now run a new company; leave exit evaluation to semantic search and reranking. Only use `"exited"` when explicitly filtering for employees of acquired/IPO'd companies like "engineers at recently acquired startups").
 
 **HEADCOUNT (Range Filter):**
 Extract company headcount as a range:
@@ -417,11 +418,14 @@ When a query contains a domain-specific role, extract sector_types regardless of
   - "healthcare leader" = "healthcare leaders" → sector_types: ["health_tech", "therapies", "diagnostics", "medical_devices", "oncology"]
 The sector extraction should be based on the DOMAIN, not whether the role is singular or plural.
 
-**IMPORTANT RULE FOR INVESTOR ENTITIES:**
-If entity_types includes investor types (vc_firm, pe_firm, family_office, sovereign_wealth_fund),
-do NOT extract sector_types. Investors don't operate in sectors - they invest across them.
-- "healthcare VCs" → entity_types: ["vc_firm"], sector_types: [] (NOT ["health_tech"])
-- "fintech PE firms" → entity_types: ["pe_firm"], sector_types: [] (NOT ["fintech"])
+**IMPORTANT RULE FOR INVESTOR & ADVISOR QUERIES:**
+If the target person is an investor (VC, angel, PE, family office, growth equity, portfolio manager) or entity_types includes investor types (`vc_firm`, `pe_firm`, `family_office`, `sovereign_wealth_fund`), do NOT extract `sector_types`, `funding_stage_min/max`, or `entity_types: ["venture_backed_startup"]` from the companies they invest in or back. Investors don't operate as startups — they invest across them.
+- "healthcare VCs" → entity_types: ["vc_firm"], sector_types: [], funding_stage_min: null, funding_stage_max: null
+- "early-stage VC investor in AI and robotics" → entity_types: ["vc_firm"], sector_types: [], funding_stage_min: null, funding_stage_max: null
+- "angel investor backing early-stage health tech startups" → entity_types: [], sector_types: [], funding_stage_min: null, funding_stage_max: null
+- "pre-seed hardware and deep-tech investor" → entity_types: [], sector_types: [], funding_stage_min: null, funding_stage_max: null
+- "tax partner advising venture capital and private equity funds" → entity_types: [], sector_types: [] (VC/PE funds are clients, not the tax partner's employer)
+- "investment banker advising venture-backed tech companies" → entity_types: [], sector_types: [] (startups are banking clients, not the banker's employer)
 
 **YC BATCHES:**
 Extract YC batch cohorts if mentioned:

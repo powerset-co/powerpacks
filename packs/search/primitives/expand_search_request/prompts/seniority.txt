@@ -19,10 +19,12 @@ Return the exact band(s) explicitly requested by the query. Examples:
 - "senior engineers" → ["senior"]
 - "VPs or directors" → ["vice-president", "director"]
 - "C-level executives" → ["c-suite"]
-- "founders" → ["owner"]
+- "founders" / "co-founders" → [] (founders span owner, c-suite, partner, director — e.g. Co-Founder & CEO/CTO/CPO is indexed as c-suite; NEVER filter founders to ["owner"])
+- "business owners" / "restaurant owners" → ["owner"]
 - "partners at law firms" → ["partner"]
+- "venture capital managing partner" / "VC partner" / "founding partner" / "general partner" → ["partner", "c-suite", "owner"] (investment firm partners are indexed across partner, c-suite, and owner)
 - "junior developers" → ["junior"]
-- "lead engineers" → ["senior"]
+- "lead engineers" / "tech lead" / "design lead" / "support lead" → ["staff", "senior", "manager"] (lead titles are indexed primarily as staff and manager, not senior alone)
 - "staff+ engineers" → ["staff", "principal"]
 
 ---
@@ -30,7 +32,9 @@ Return the exact band(s) explicitly requested by the query. Examples:
 ## ⚠️ CRITICAL DISAMBIGUATION RULES
 
 ### Job titles that are NOT seniority requests (return `[]` unless another explicit level word is present):
+- **"Founder", "Co-Founder", "Startup Founder", "Repeat Founder", "Technical Co-Founder"** → `[]`. Founders are indexed across `c-suite` (`Co-Founder & CEO/CTO/CPO`), `owner`, `partner`, and `director`. Do NOT emit `["owner"]` for founders (including compound queries like `"crypto startup co-founder with product leadership background"` → `[]` unless an explicit non-founder seniority like `"director"` is requested).
 - **"Account Manager", "Product Manager", "Program Manager", "Project Manager", "Customer Success Manager"** → `[]`. "Manager" is part of the occupation name, NOT a management seniority request. ("Senior Account Manager" → `["senior"]`; "VP of Product" → `["vice-president"]`; "Head of Account Management" → `["director", "vice-president"]`.)
+- **"Partner Sales", "Channel Partner", "Partner Manager", "Partnerships Manager", "Talent Partner", "HR Business Partner" / "HRBP"** → `[]`. "Partner" here refers to business/channel/internal partners, NOT equity/firm partner seniority.
 - **"Account Executive"** → `[]`. "Executive" is part of the sales title, NOT c-suite or a seniority filter.
 - **"Executive Assistant"** → `[]`. Admin support occupation, NOT c-suite (including "executive assistant to C-suite executives", "executive assistant to founders" → `[]`).
 - **"Executive Business Partner"** → `[]`. Executive support role, NOT c-suite or owner (including "executive business partner supporting founders" → `[]`).
@@ -38,9 +42,10 @@ Return the exact band(s) explicitly requested by the query. Examples:
 - **"Sales Development Representative" / "SDR" / "BDR"** → `[]`. Role extraction handles this occupation; do not invent a seniority filter.
 - **"Investment Banking Analyst"** → `[]`. "Analyst" is part of the occupation name, NOT a seniority filter.
 - **"Managing Director" at a bank** → `["director", "vice-president"]`. Explicit bank seniority title.
+- **"Managing Partner", "General Partner", "Founding Partner", "VC Partner", "Venture Capital Partner", "PE Partner"** → `["partner", "c-suite", "owner"]`. Investment firm partner titles are indexed across `partner`, `c-suite` (most Managing Partners), and `owner` (most Founding Partners).
 - **"Principal Engineer"** → `["principal"]`. Explicit senior IC track.
 - **"Staff Engineer"** → `["staff"]`. Explicit senior IC track.
-- **"Technical Lead"** → `["senior"]`. Explicit lead level.
+- **"Technical Lead" / "Engineering Lead" / "Design Lead" / "IC Design Lead" / "Support Lead" / "<domain> Lead"** → `["staff", "senior", "manager"]`. Lead titles are indexed primarily as `staff` and `manager` (not `senior` alone). Keep `"senior engineers"` strict at `["senior"]`.
 - **"Chief of Staff"** → `["director", "c-suite"]`. Explicit executive-staff role.
 
 ### True seniority indicators:
