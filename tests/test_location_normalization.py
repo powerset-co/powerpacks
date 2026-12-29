@@ -439,6 +439,54 @@ class TestLocationNormalization(unittest.TestCase):
         for absent in ('states: ["California"], countries: ["United States"]', 'states: ["Ontario"], countries: ["Canada"]'):
             self.assertNotIn(absent, prompt)
 
+    def test_empty_state_city_split_literal_metros_country_junk_and_expanded_metros(self):
+        # Empty-state trailing ", <state>" splitting recovers Culver City -> LA metro
+        cc = loc.normalize_location_fields(city="Culver City, California", state="", country="United States")
+        self.assertEqual(cc["city"], "Culver City")
+        self.assertEqual(cc["state"], "California")
+        self.assertEqual(cc["metro_areas"], ["Los Angeles Metropolitan Area"])
+
+        amh = loc.normalize_location_fields(city="Amherst, Massachusetts", state="", country="United States")
+        self.assertEqual(amh["city"], "Amherst")
+        self.assertEqual(amh["state"], "Massachusetts")
+
+        # Literal canonical metro strings stored in city resolve cleanly
+        det = loc.normalize_location_fields(city="Detroit Metropolitan Area", state="", country="United States")
+        self.assertEqual(det["metro_areas"], ["Detroit Metropolitan Area"])
+        nash = loc.normalize_location_fields(city="Nashville Metropolitan Area", state="", country="United States")
+        self.assertEqual(nash["metro_areas"], ["Nashville Metropolitan Area"])
+
+        # Country-as-city junk clears city while city-states are preserved
+        us_junk = loc.normalize_location_fields(city="United States", state="", country="United States")
+        self.assertEqual(us_junk["city"], "")
+        sg = loc.normalize_location_fields(city="Singapore", state="", country="Singapore")
+        self.assertEqual(sg["city"], "Singapore")
+        self.assertEqual(sg["metro_areas"], ["Singapore Metropolitan Area"])
+
+        # Expanded major world & US cities/suburbs resolve to canonical metros
+        for kwargs, expected_metro in (
+            ({"city": "Dubai", "state": "", "country": "United Arab Emirates"}, "Dubai Metropolitan Area"),
+            ({"city": "Paris", "state": "Île-de-France", "country": "France"}, "Paris Metropolitan Area"),
+            ({"city": "Toronto", "state": "Ontario", "country": "Canada"}, "Toronto Metropolitan Area"),
+            ({"city": "Houston", "state": "Texas", "country": "United States"}, "Houston Metropolitan Area"),
+            ({"city": "Salt Lake City", "state": "Utah", "country": "United States"}, "Salt Lake City Metropolitan Area"),
+            ({"city": "Mumbai", "state": "Maharashtra", "country": "India"}, "Mumbai Metropolitan Area"),
+            ({"city": "Berlin", "state": "Berlin", "country": "Germany"}, "Berlin Metropolitan Area"),
+            ({"city": "Bellevue", "state": "Washington", "country": "United States"}, "Seattle Metropolitan Area"),
+            ({"city": "Arlington", "state": "Virginia", "country": "United States"}, "Washington D.C. Metropolitan Area"),
+            ({"city": "Greenwich", "state": "Connecticut", "country": "United States"}, "New York Metropolitan Area"),
+            ({"city": "Burlingame", "state": "California", "country": "United States"}, "San Francisco Bay Area"),
+            ({"city": "Miami Beach", "state": "Florida", "country": "United States"}, "Miami Metropolitan Area"),
+        ):
+            with self.subTest(kwargs=kwargs):
+                out = loc.normalize_location_fields(**kwargs)
+                self.assertIn(expected_metro, out["metro_areas"])
+
+        # Coverage tracking distinguishes mapped, verified non-metro, and unseen cities
+        self.assertFalse(loc.is_unmapped_city("Burlingame", "California", "United States"))
+        self.assertFalse(loc.is_unmapped_city("Portland", "Maine", "United States"))
+        self.assertTrue(loc.is_unmapped_city("Atlantisville", "Oregon", "United States"))
+
 
 if __name__ == "__main__":
     unittest.main()

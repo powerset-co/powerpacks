@@ -313,13 +313,14 @@ for _table in STATE_MAPS_BY_COUNTRY.values():
 def clear_location_caches() -> None:
     """Reset in-memory caches (primarily for isolated unit tests)."""
     global _mapping_cache, _country_cache, _continent_cache
-    global _city_metro_cache, _exonym_cache, _metro_vocab_cache
+    global _city_metro_cache, _exonym_cache, _metro_vocab_cache, _non_metro_cache
     _mapping_cache = None
     _country_cache = None
     _continent_cache = None
     _city_metro_cache = None
     _exonym_cache = None
     _metro_vocab_cache = None
+    _non_metro_cache = None
 
 
 def read_location_data_text(filename: str) -> str:
@@ -761,10 +762,17 @@ def _resolve_metro(value: str) -> tuple[dict[str, Any], str] | None:
             fix = metro_map.get(head_folded)
             if isinstance(fix, dict) and _clean(fix.get("metro")):
                 return fix, _clean(fix["metro"])
-    # Also recognize canonical metro names or metro_aliases directly
-    alias_target = (mapping.get("metro_aliases") or {}).get(folded)
+    # Also recognize canonical metro names or metro_aliases directly (including metros
+    # that only appear as targets in city_to_metro, such as 'Detroit Metropolitan Area').
+    alias_target = (mapping.get("metro_aliases") or {}).get(folded) or metro_vocabulary().get(folded)
     if alias_target:
         return {}, alias_target
+    if "," in value:
+        head_folded = fold_location(value.split(",", 1)[0])
+        if head_folded:
+            alias_target = (mapping.get("metro_aliases") or {}).get(head_folded) or metro_vocabulary().get(head_folded)
+            if alias_target:
+                return {}, alias_target
     return None
 
 
@@ -947,12 +955,25 @@ def normalize_location_fields(
 
     country_text = normalize_country(country_text)
     state_text = expand_state(state_text, country_text)
-    # Strip duplicated trailing ", <state>" from dirty LinkedIn city values
-    # e.g. city="Madrid, Community of Madrid", state="Community of Madrid" -> "Madrid"
-    if city_text and state_text and "," in city_text:
+    # Strip trailing ", <state>" from dirty LinkedIn city values even when state_text
+    # is empty (e.g. city="Culver City, California", state="" -> city="Culver City", state="California").
+    if city_text and "," in city_text:
         head, tail = city_text.rsplit(",", 1)
-        if fold_location(tail) == fold_location(state_text) and head.strip():
-            city_text = head.strip()
+        tail_clean = tail.strip()
+        if head.strip() and tail_clean:
+            if state_text and fold_location(tail_clean) == fold_location(state_text):
+                city_text = head.strip()
+            elif not state_text:
+                expanded_tail = expand_state(tail_clean, country_text)
+                known_state = _KNOWN_FULL_STATES_BY_FOLDED.get(fold_location(expanded_tail))
+                if known_state and (not country_text or known_state in (STATE_MAPS_BY_COUNTRY.get(country_text) or {}).values()):
+                    city_text = head.strip()
+                    state_text = known_state
+    # Clear country-as-city junk (e.g. city="United States", country="United States")
+    # while preserving real city-states (Singapore, Hong Kong, Monaco, Macao, Vatican City).
+    if city_text and country_text and fold_location(city_text) == fold_location(country_text):
+        if fold_location(city_text) not in {fold_location(cs) for cs in CITY_STATES}:
+            city_text = ""
     city_text = resolve_city_alias(city_text, country=country_text)
 
     # Authoritative city -> metro assignment (city_to_metro only; never _metro_inverse)
@@ -968,6 +989,42 @@ def normalize_location_fields(
         "metro_areas": metros,
         "macro_region": macro_text,
     }
+
+
+def is_known_non_metro_city(city: Any, state: Any = "", country: Any = "") -> bool:
+    """Return True if (city, state, country) was explicitly verified as outside any canonical metro."""
+    city_key = fold_location(city)
+    if not city_key:
+        return True
+    norm_country = normalize_country(country)
+    state_key = fold_location(expand_state(_clean(state), norm_country))
+    country_key = fold_location(norm_country)
+    non_metros = load_location_mapping().get("no_metro_cities") or []
+    # Lazily check folded pipe keys
+    key = f"{city_key}|{state_key}|{country_key}"
+    return key in _non_metro_set(non_metros)
+
+
+_non_metro_cache: frozenset[str] | None = None
+
+
+def _non_metro_set(raw_list: list[str]) -> frozenset[str]:
+    global _non_metro_cache
+    if _non_metro_cache is None:
+        _non_metro_cache = frozenset(
+            "|".join(fold_location(p) for p in str(item).split("|"))
+            for item in raw_list
+            if item
+        )
+    return _non_metro_cache
+
+
+def is_unmapped_city(city: Any, state: Any = "", country: Any = "", metro_areas: Any = None) -> bool:
+    """Return True when a non-empty city has no metro_areas AND is not in no_metro_cities."""
+    norm = normalize_location_fields(city=city, state=state, country=country, metro_areas=metro_areas)
+    if not norm["city"] or norm["metro_areas"]:
+        return False
+    return not is_known_non_metro_city(norm["city"], norm["state"], norm["country"])
 
 
 def normalize_city(
