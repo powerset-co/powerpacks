@@ -249,26 +249,6 @@ export function FeedbackButton() {
     handleOpenChange(!open)
   }
 
-  const oppositeSide: DockSide = side === "right" ? "left" : "right"
-  const quickDockButton = (
-    <button
-      type="button"
-      aria-label={oppositeSide === "left" ? "Dock left" : "Dock right"}
-      title={oppositeSide === "left" ? "Dock left" : "Dock right"}
-      onClick={() => dockTo(oppositeSide)}
-      className={cn(
-        "grid w-7 cursor-pointer place-items-center rounded-none border-0 bg-transparent text-muted-foreground transition-colors duration-fast ease-out hover:bg-surface-2 hover:text-foreground",
-        side === "right" ? "border-r border-line" : "border-l border-line",
-      )}
-    >
-      {oppositeSide === "left" ? (
-        <PanelLeft className="size-3.5" aria-hidden="true" />
-      ) : (
-        <PanelRight className="size-3.5" aria-hidden="true" />
-      )}
-    </button>
-  )
-
   return (
     <DialogPrimitive.Root open={open} onOpenChange={handleOpenChange} modal={false}>
       {drag ? (
@@ -280,38 +260,29 @@ export function FeedbackButton() {
         />
       ) : null}
 
-      <div
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label="Send feedback"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        title="Send feedback · drag to dock left or right"
         data-feedback-dock={side}
         data-dragging={drag ? "true" : undefined}
+        data-feedback-button
         style={dockPosition(side, drag?.offsetX ?? null)}
+        onPointerDown={onTriggerPointerDown}
+        onClick={handleTriggerClick}
         className={cn(
-          "fixed bottom-4 z-[75] inline-flex h-8 items-stretch rounded-none border border-line-strong bg-card shadow-[var(--shadow-2)]",
-          drag ? "select-none transition-none" : "transition-[left] duration-med ease-out",
+          "fixed bottom-4 z-[75] grid size-8 touch-none place-items-center rounded-none border border-line-strong bg-card shadow-[var(--shadow-2)] transition-colors duration-fast ease-out hover:bg-surface-2 hover:text-foreground",
+          drag
+            ? "cursor-grabbing select-none transition-none"
+            : "cursor-pointer transition-[left,background-color,color] duration-med ease-out",
+          open ? "bg-surface-2 text-foreground" : "text-muted-foreground",
         )}
       >
-        {!open && side === "right" ? quickDockButton : null}
-        <button
-          ref={triggerRef}
-          type="button"
-          aria-label="Send feedback"
-          aria-expanded={open}
-          aria-haspopup="dialog"
-          title="Send feedback · drag to dock left or right"
-          data-feedback-button
-          onPointerDown={onTriggerPointerDown}
-          onClick={handleTriggerClick}
-          className={cn(
-            "inline-flex touch-none items-center gap-1.5 rounded-none border-0 bg-transparent px-2.5 text-[12px] font-medium transition-colors duration-fast ease-out hover:bg-surface-2 hover:text-foreground",
-            drag ? "cursor-grabbing" : "cursor-pointer",
-            open ? "bg-surface-2 text-foreground" : "text-muted-foreground",
-          )}
-        >
-          <GripVertical className="size-3 shrink-0 text-faint" aria-hidden="true" />
-          <FlagIcon className="size-[13px] shrink-0" />
-          <span>Feedback</span>
-        </button>
-        {!open && side === "left" ? quickDockButton : null}
-      </div>
+        <FlagIcon className="size-3.5 shrink-0" />
+      </button>
 
       <DialogPrimitive.Portal>
         <DialogPrimitive.Content

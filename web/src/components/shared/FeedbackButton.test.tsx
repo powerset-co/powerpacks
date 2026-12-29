@@ -143,37 +143,34 @@ describe("FeedbackButton", () => {
     )
   })
 
-  it("defaults to right-side non-modal docking and switches sides with quick dock controls", () => {
+  it("renders a square icon-only trigger docked right by default and switches sides from the panel", () => {
     render(
       <MemoryRouter initialEntries={["/agent"]}>
         <FeedbackButton />
       </MemoryRouter>,
     )
 
-    const dock = document.querySelector("[data-feedback-dock]")
-    expect(dock?.getAttribute("data-feedback-dock")).toBe("right")
-    expect(dock instanceof HTMLElement ? dock.style.right : null).toBe("16px")
+    const trigger = screen.getByRole("button", { name: "Send feedback" })
+    expect(trigger.textContent).toBe("")
+    expect(trigger.className).toContain("size-8")
+    expect(trigger.getAttribute("data-feedback-dock")).toBe("right")
+    expect(trigger.style.right).toBe("16px")
 
-    // Quick dock button on collapsed bar switches to left without opening the panel.
-    fireEvent.click(screen.getByRole("button", { name: "Dock left" }))
-    expect(dock?.getAttribute("data-feedback-dock")).toBe("left")
-    expect(dock instanceof HTMLElement ? dock.style.left : null).toBe("calc(var(--sidebar-w, 0px) + 16px)")
-    expect(screen.queryByRole("dialog")).toBeNull()
-
-    // Open panel stays non-modal (does not disable page pointer events) and reflects left dock.
-    fireEvent.click(screen.getByRole("button", { name: "Send feedback" }))
+    // Open panel stays non-modal (does not disable page pointer events) and reflects right dock.
+    fireEvent.click(trigger)
     const dialog = screen.getByRole("dialog", { name: "Send feedback" })
-    expect(dialog.getAttribute("data-dock-side")).toBe("left")
+    expect(dialog.getAttribute("data-dock-side")).toBe("right")
     expect(document.body.style.pointerEvents).toBe("")
-    expect(screen.getByRole("button", { name: "Dock left" }).getAttribute("aria-pressed")).toBe("true")
-    expect(screen.getByRole("button", { name: "Dock right" }).getAttribute("aria-pressed")).toBe("false")
+    expect(screen.getByRole("button", { name: "Dock right" }).getAttribute("aria-pressed")).toBe("true")
+    expect(screen.getByRole("button", { name: "Dock left" }).getAttribute("aria-pressed")).toBe("false")
 
     // Switching sides while open keeps the draft text intact.
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Draft stays intact." } })
-    fireEvent.click(screen.getByRole("button", { name: "Dock right" }))
-    expect(dialog.getAttribute("data-dock-side")).toBe("right")
-    expect(dock?.getAttribute("data-feedback-dock")).toBe("right")
-    expect(screen.getByRole("button", { name: "Dock right" }).getAttribute("aria-pressed")).toBe("true")
+    fireEvent.click(screen.getByRole("button", { name: "Dock left" }))
+    expect(dialog.getAttribute("data-dock-side")).toBe("left")
+    expect(trigger.getAttribute("data-feedback-dock")).toBe("left")
+    expect(trigger.style.left).toBe("calc(var(--sidebar-w, 0px) + 16px)")
+    expect(screen.getByRole("button", { name: "Dock left" }).getAttribute("aria-pressed")).toBe("true")
     expect(screen.getByDisplayValue("Draft stays intact.")).toBeTruthy()
   })
 
@@ -227,6 +224,7 @@ describe("FeedbackButton", () => {
         <FeedbackButton />
       </MemoryRouter>,
     )
+    fireEvent.click(screen.getByRole("button", { name: "Send feedback" }))
     fireEvent.click(screen.getByRole("button", { name: "Dock left" }))
     expect(localStorage.getItem(DOCK_SIDE_KEY)).toBe('"left"')
     first.unmount()
@@ -273,8 +271,8 @@ describe("FeedbackButton", () => {
       )
 
       // Dock left and verify keydown isolation + context-aware submission.
-      fireEvent.click(screen.getByRole("button", { name: "Dock left" }))
       fireEvent.click(screen.getByRole("button", { name: "Send feedback" }))
+      fireEvent.click(screen.getByRole("button", { name: "Dock left" }))
       const textbox = screen.getByRole("textbox")
       fireEvent.keyDown(textbox, { key: "j" })
       expect(pageKeySpy).not.toHaveBeenCalled()
@@ -294,8 +292,8 @@ describe("FeedbackButton", () => {
       expect(screen.queryByRole("dialog")).toBeNull()
 
       // Switch to right side, verify Escape closes panel without leaking to page shortcuts, then submit.
-      fireEvent.click(screen.getByRole("button", { name: "Dock right" }))
       fireEvent.click(screen.getByRole("button", { name: "Send feedback" }))
+      fireEvent.click(screen.getByRole("button", { name: "Dock right" }))
       fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" })
       expect(screen.queryByRole("dialog")).toBeNull()
       expect(pageKeySpy).not.toHaveBeenCalled()
