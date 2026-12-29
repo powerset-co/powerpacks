@@ -1,0 +1,368 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { EntityNotes, type EntityNote } from "./EntityNotes"
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+function makeNote(overrides: Partial<EntityNote> = {}): EntityNote {
+  return {
+    id: "note-1",
+    entity_type: "company",
+    entity_id: "comp-1",
+    body: "Default note",
+    visibility: "set",
+    local_only: false,
+    scope: "set-team",
+    set_id: "set-team",
+    author_id: "auth0|me",
+    author_name: "Arthur",
+    author_email: "arthur@powerset.co",
+    can_edit: true,
+    created_at: "2026-12-29T10:00:00Z",
+    updated_at: "2026-12-29T10:00:00Z",
+    ...overrides,
+  }
+}
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  })
+}
+
+function parseJsonBody(init: RequestInit | undefined): unknown {
+  if (typeof init?.body !== "string") throw new Error("Expected string request body")
+  const parsed: unknown = JSON.parse(init.body)
+  return parsed
+}
+
+function getCheckbox(name: RegExp | string): HTMLInputElement {
+  const element = screen.getByRole("checkbox", { name })
+  if (!(element instanceof HTMLInputElement)) {
+    throw new Error("Expected checkbox to be an HTMLInputElement")
+  }
+  return element
+}
+
+function createClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  })
+}
+
+function renderNotes(
+  props: { entityType?: "person" | "company"; entityId?: string; scope?: string } = {},
+  client = createClient(),
+) {
+  const entityType = props.entityType ?? "company"
+  const entityId = props.entityId ?? "comp-1"
+  const scope = props.scope ?? "set-team"
+  const view = render(
+    <QueryClientProvider client={client}>
+      <EntityNotes entityType={entityType} entityId={entityId} scope={scope} />
+    </QueryClientProvider>,
+  )
+  return { ...view, client }
+}
+
+function urlOf(input: string | URL | Request): string {
+  if (typeof input === "string") return input
+  if (input instanceof URL) return input.toString()
+  return input.url
+}
+
+describe("EntityNotes", () => {
+  it("defaults 'Local only' unchecked in set scope and creates a set-visible note", async () => {
+    let notes: EntityNote[] = []
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = urlOf(input)
+      if (url.startsWith("/api/notes?")) {
+        return Promise.resolve(jsonResponse({ notes }))
+      }
+      if (url === "/api/notes" && init?.method === "POST") {
+        const created = makeNote({ id: "note-set-1", body: "Warm intro via board member" })
+        notes = [created, ...notes]
+        return Promise.resolve(jsonResponse({ note: created }))
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+
+    renderNotes({ entityType: "company", entityId: "comp-1", scope: "set-team" })
+
+    await screen.findByText("No notes yet.")
+    const checkbox = getCheckbox(/local only/i)
+    expect(checkbox.checked).toBe(false)
+    expect(checkbox.disabled).toBe(false)
+    expect(screen.getByText("Visible to everyone in this set")).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText("Add a note"), {
+      target: { value: "Warm intro via board member" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }))
+
+    await screen.findByText("Warm intro via board member")
+    expect(screen.getByText("Set visible")).toBeTruthy()
+    expect(screen.getByText("Arthur")).toBeTruthy()
+
+    const postCall = fetchSpy.mock.calls.find(
+      ([req, init]) => urlOf(req) === "/api/notes" && init?.method === "POST",
+    )
+    expect(postCall).toBeTruthy()
+    expect(parseJsonBody(postCall?.[1])).toEqual({
+      entity_type: "company",
+      entity_id: "comp-1",
+      body: "Warm intro via board member",
+      scope: "set-team",
+      local_only: false,
+    })
+  })
+
+  it("supports opting into 'Local only' in set scope and shows visibility badges and edit ACLs", async () => {
+    let notes: EntityNote[] = [
+      makeNote({
+        id: "remote-1",
+        body: "Teammate insight",
+        visibility: "set",
+        local_only: false,
+        author_name: "Jake",
+        can_edit: false,
+      }),
+      makeNote({
+        id: "local:1",
+        body: "Existing private note",
+        visibility: "local",
+        local_only: true,
+        scope: "local",
+        set_id: null,
+        can_edit: true,
+      }),
+    ]
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = urlOf(input)
+      if (url.startsWith("/api/notes?")) {
+        return Promise.resolve(jsonResponse({ notes }))
+      }
+      if (url === "/api/notes" && init?.method === "POST") {
+        const created = makeNote({
+          id: "local:2",
+          body: "Private reminder",
+          visibility: "local",
+          local_only: true,
+          scope: "local",
+          set_id: null,
+        })
+        notes = [created, ...notes]
+        return Promise.resolve(jsonResponse({ note: created }))
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+
+    renderNotes({ entityType: "person", entityId: "p-1", scope: "set-team" })
+
+    await screen.findByText("Teammate insight")
+    expect(screen.getByText("Existing private note")).toBeTruthy()
+    expect(screen.getByText("Set visible")).toBeTruthy()
+    expect(screen.getAllByText("Local only").length).toBeGreaterThanOrEqual(2)
+    // Only the editable note exposes Edit/Delete actions.
+    expect(screen.getAllByRole("button", { name: "Edit note" })).toHaveLength(1)
+    expect(screen.getAllByRole("button", { name: "Delete note" })).toHaveLength(1)
+
+    const checkbox = getCheckbox(/local only/i)
+    fireEvent.click(checkbox)
+    expect(checkbox.checked).toBe(true)
+    expect(screen.getByText("Only visible on this Mac")).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText("Add a note"), {
+      target: { value: "Private reminder" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }))
+
+    await screen.findByText("Private reminder")
+    const postCall = fetchSpy.mock.calls.find(
+      ([req, init]) => urlOf(req) === "/api/notes" && init?.method === "POST",
+    )
+    expect(parseJsonBody(postCall?.[1])).toEqual({
+      entity_type: "person",
+      entity_id: "p-1",
+      body: "Private reminder",
+      scope: "set-team",
+      local_only: true,
+    })
+  })
+
+  it("locks 'Local only' checked and disabled when scope is 'local'", async () => {
+    let notes: EntityNote[] = []
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = urlOf(input)
+      if (url.startsWith("/api/notes?")) {
+        return Promise.resolve(jsonResponse({ notes }))
+      }
+      if (url === "/api/notes" && init?.method === "POST") {
+        const created = makeNote({
+          id: "local:3",
+          entity_type: "person",
+          entity_id: "p-local",
+          body: "Local person note",
+          visibility: "local",
+          local_only: true,
+          scope: "local",
+          set_id: null,
+        })
+        notes = [created]
+        return Promise.resolve(jsonResponse({ note: created }))
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+
+    renderNotes({ entityType: "person", entityId: "p-local", scope: "local" })
+
+    await screen.findByText("No notes yet.")
+    const checkbox = getCheckbox(/local only/i)
+    expect(checkbox.checked).toBe(true)
+    expect(checkbox.disabled).toBe(true)
+    expect(screen.getByText("Only visible on this Mac")).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText("Add a note"), {
+      target: { value: "Local person note" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }))
+
+    await screen.findByText("Local person note")
+    const postCall = fetchSpy.mock.calls.find(
+      ([req, init]) => urlOf(req) === "/api/notes" && init?.method === "POST",
+    )
+    expect(parseJsonBody(postCall?.[1])).toEqual({
+      entity_type: "person",
+      entity_id: "p-local",
+      body: "Local person note",
+      scope: "local",
+      local_only: true,
+    })
+  })
+
+  it("updates and deletes an existing note with its scope and visibility routing", async () => {
+    let notes: EntityNote[] = [
+      makeNote({ id: "note-edit-1", body: "Original text", visibility: "set", local_only: false }),
+    ]
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = urlOf(input)
+      if (url.startsWith("/api/notes?")) {
+        return Promise.resolve(jsonResponse({ notes }))
+      }
+      if (url === "/api/notes/update" && init?.method === "POST") {
+        const updated = makeNote({
+          id: "note-edit-1",
+          body: "Edited text",
+          updated_at: "2026-12-29T12:00:00Z",
+        })
+        notes = [updated]
+        return Promise.resolve(jsonResponse({ note: updated }))
+      }
+      if (url === "/api/notes/delete" && init?.method === "POST") {
+        notes = []
+        return Promise.resolve(jsonResponse({ ok: true, id: "note-edit-1" }))
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+
+    renderNotes({ entityType: "company", entityId: "comp-1", scope: "set-team" })
+
+    await screen.findByText("Original text")
+    fireEvent.click(screen.getByRole("button", { name: "Edit note" }))
+    fireEvent.change(screen.getByLabelText("Edit note body"), { target: { value: "Edited text" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+
+    await screen.findByText("Edited text")
+    const updateCall = fetchSpy.mock.calls.find(([req]) => urlOf(req) === "/api/notes/update")
+    expect(parseJsonBody(updateCall?.[1])).toEqual({
+      id: "note-edit-1",
+      body: "Edited text",
+      scope: "set-team",
+      local_only: false,
+    })
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete note" }))
+    await screen.findByText("No notes yet.")
+    const deleteCall = fetchSpy.mock.calls.find(([req]) => urlOf(req) === "/api/notes/delete")
+    expect(parseJsonBody(deleteCall?.[1])).toEqual({
+      id: "note-edit-1",
+      scope: "set-team",
+      local_only: false,
+    })
+  })
+
+  it("resets the 'Local only' toggle when switching scope or entity", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(jsonResponse({ notes: [] })))
+
+    const { rerender, client } = renderNotes({ entityType: "company", entityId: "c-1", scope: "set-a" })
+    await screen.findByText("No notes yet.")
+
+    const checkboxA = getCheckbox(/local only/i)
+    fireEvent.click(checkboxA)
+    expect(checkboxA.checked).toBe(true)
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <EntityNotes entityType="company" entityId="c-1" scope="set-b" />
+      </QueryClientProvider>,
+    )
+    await screen.findByText("No notes yet.")
+    const checkboxB = getCheckbox(/local only/i)
+    expect(checkboxB.checked).toBe(false)
+    expect(checkboxB.disabled).toBe(false)
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <EntityNotes entityType="company" entityId="c-1" scope="local" />
+      </QueryClientProvider>,
+    )
+    await screen.findByText("No notes yet.")
+    const checkboxLocal = getCheckbox(/local only/i)
+    expect(checkboxLocal.checked).toBe(true)
+    expect(checkboxLocal.disabled).toBe(true)
+  })
+
+  it("displays load errors with retry and surfaces mutation errors", async () => {
+    let getAttempts = 0
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = urlOf(input)
+      if (url.startsWith("/api/notes?")) {
+        getAttempts += 1
+        if (getAttempts === 1) {
+          return Promise.resolve(jsonResponse({ error: "Not a member of this set" }, 403))
+        }
+        return Promise.resolve(jsonResponse({ notes: [] }))
+      }
+      if (url === "/api/notes" && init?.method === "POST") {
+        return Promise.resolve(jsonResponse({ error: "Sign in to Powerset to view or save set notes." }, 401))
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+
+    renderNotes({ entityType: "company", entityId: "comp-1", scope: "set-team" })
+
+    const alert = await screen.findByRole("alert")
+    expect(alert.textContent).toContain("Not a member of this set")
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    await screen.findByText("No notes yet.")
+
+    fireEvent.change(screen.getByLabelText("Add a note"), { target: { value: "Blocked note" } })
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }))
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Sign in to Powerset to view or save set notes.",
+      )
+    })
+  })
+})
