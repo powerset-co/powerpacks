@@ -196,6 +196,57 @@ _BOSTON_FALLBACK_CITIES: tuple[str, ...] = (
     "Swampscott", "Lynn", "Revere", "Chelsea", "Everett", "Winthrop", "Westford",
 )
 
+_SF_BAY_AREA_FALLBACK_CITIES: tuple[str, ...] = (
+    "San Francisco", "South San Francisco", "Burlingame", "Montara", "Portola Valley",
+    "Millbrae", "San Bruno", "Pacifica", "Half Moon Bay", "Hillsborough", "San Mateo",
+    "Foster City", "Belmont", "San Carlos", "Redwood City", "Woodside", "Atherton",
+    "Menlo Park", "Palo Alto", "East Palo Alto", "Stanford", "Daly City", "Colma",
+    "Brisbane", "El Granada", "Moss Beach", "Los Altos", "Los Altos Hills",
+    "Mountain View", "Sunnyvale", "Cupertino", "Santa Clara", "San Jose", "Campbell",
+    "Los Gatos", "Monte Sereno", "Saratoga", "Milpitas", "Morgan Hill", "Fremont",
+    "Newark", "Union City", "Hayward", "Castro Valley", "San Leandro", "San Lorenzo",
+    "Oakland", "Berkeley", "Emeryville", "Alameda", "Piedmont", "Albany", "El Cerrito",
+    "Richmond", "San Pablo", "Pinole", "Hercules", "Orinda", "Lafayette", "Moraga",
+    "Walnut Creek", "Pleasant Hill", "Concord", "Clayton", "Martinez", "Danville",
+    "Alamo", "San Ramon", "Dublin", "Pleasanton", "Livermore", "Sausalito",
+    "Mill Valley", "Tiburon", "Belvedere", "Corte Madera", "Larkspur", "Kentfield",
+    "Greenbrae", "Ross", "San Anselmo", "Fairfax", "San Rafael", "Novato",
+    "Benicia", "Vallejo", "Napa", "Petaluma", "Santa Rosa",
+)
+
+_LA_FALLBACK_CITIES: tuple[str, ...] = (
+    "Los Angeles", "Culver City", "Culver City, California", "Santa Monica",
+    "Beverly Hills", "West Hollywood", "Pasadena", "South Pasadena", "Burbank",
+    "Glendale", "Long Beach", "El Segundo", "Manhattan Beach", "Hermosa Beach",
+    "Redondo Beach", "Torrance", "Venice", "Marina del Rey", "Playa Vista",
+    "Playa del Rey", "Brentwood", "Century City", "Westwood", "Sherman Oaks",
+    "Studio City", "Encino", "Tarzana", "Woodland Hills", "Calabasas", "Malibu",
+    "Inglewood", "Hawthorne", "North Hollywood", "Van Nuys", "Chatsworth",
+    "Northridge", "Alhambra", "Arcadia", "Monrovia", "Claremont", "Pomona",
+    "Whittier", "Downey", "Carson", "Palos Verdes Estates", "Rancho Palos Verdes",
+    "Rolling Hills", "Rolling Hills Estates", "Westlake Village", "Agoura Hills",
+    "Thousand Oaks", "Santa Clarita", "Valencia", "La Canada Flintridge",
+    "San Gabriel", "San Marino", "Sierra Madre", "Irvine", "Newport Beach",
+    "Costa Mesa", "Anaheim", "Huntington Beach", "Laguna Beach", "Orange",
+    "Fullerton", "Tustin", "Santa Ana", "Aliso Viejo", "Mission Viejo",
+    "Lake Forest", "San Clemente", "Dana Point", "Laguna Niguel", "Yorba Linda",
+    "Brea", "Fountain Valley", "Garden Grove", "Westminster", "Seal Beach",
+    "Cypress", "Los Alamitos",
+)
+
+_MIAMI_FALLBACK_CITIES: tuple[str, ...] = (
+    "Miami", "Miami Beach", "Coral Gables", "Fort Lauderdale", "Boca Raton",
+    "Hollywood", "Aventura", "Doral", "Hialeah", "Key Biscayne", "Sunny Isles Beach",
+    "Hallandale Beach", "Pembroke Pines", "Miramar", "Plantation", "Weston",
+    "Sunrise", "Delray Beach", "West Palm Beach", "Palm Beach", "Palm Beach Gardens",
+    "Pompano Beach", "Deerfield Beach", "Miami Lakes", "Pinecrest", "South Miami",
+    "North Miami", "North Miami Beach", "Bay Harbor Islands", "Bal Harbour",
+    "Surfside", "Coconut Grove", "Brickell", "Homestead", "Cutler Bay",
+    "Palmetto Bay", "Davie", "Cooper City", "Coral Springs", "Parkland", "Margate",
+    "Tamarac", "Coconut Creek", "Oakland Park", "Wilton Manors", "Boynton Beach",
+    "Wellington", "Jupiter", "Lake Worth", "Miami Gardens", "Miami Shores",
+)
+
 _LATIN_TRANSLIT = str.maketrans({
     "ø": "o",
     "ł": "l",
@@ -663,6 +714,12 @@ def metro_suburb_fallbacks(metro: Any) -> list[dict[str, Any]]:
     canonical = resolve_metro_alias(metro) or _clean(metro)
     if canonical == "Boston Metropolitan Area":
         return [{"cities": list(_BOSTON_FALLBACK_CITIES), "states": ["Massachusetts", "MA"]}]
+    if canonical == "San Francisco Bay Area":
+        return [{"cities": list(_SF_BAY_AREA_FALLBACK_CITIES), "states": ["California", "CA"]}]
+    if canonical == "Los Angeles Metropolitan Area":
+        return [{"cities": list(_LA_FALLBACK_CITIES), "states": ["California", "CA"]}]
+    if canonical == "Miami Metropolitan Area":
+        return [{"cities": list(_MIAMI_FALLBACK_CITIES), "states": ["Florida", "FL"]}]
     if canonical == "Manila Metropolitan Area":
         return [{"states": ["National Capital Region", "Metro Manila", "Manila"], "country": "Philippines"}]
     return []

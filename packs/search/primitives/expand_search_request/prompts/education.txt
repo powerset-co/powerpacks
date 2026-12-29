@@ -61,20 +61,31 @@ Normalize to these high-level categories ONLY:
 - "people who went to MIT" → degree_levels: [] (no degree mentioned)
 - "undergraduate from MIT" → degree_levels: [] ("undergraduate" is ambiguous — could be BS, BA, BEng)
 
-**FIELDS OF STUDY - EXPLICIT EXTRACTION ONLY:**
-CRITICAL: Only extract fields_of_study when EXPLICITLY mentioned in the query. Do NOT infer based on role.
+**FIELDS OF STUDY - BROAD DEGREE-GRANTING MAJORS ONLY:**
+CRITICAL: Only extract `fields_of_study` when the query EXPLICITLY names a **broad, standard degree-granting academic major** (such as `Computer Science`, `Electrical Engineering`, `Mechanical Engineering`, `Economics`, `Biology`, `Chemistry`, `Physics`, `Mathematics`, `Psychology`, `Finance`, `History`, `Political Science`, `Art History`, `Biomedical Engineering`, `Statistics`). Do NOT infer from role, degree type, research subfield, or pre-professional track.
 
-✅ Extract fields_of_study when stated:
+✅ Extract `fields_of_study` ONLY for explicit broad academic majors:
   - "CS graduates from MIT" → fields_of_study: ["Computer Science"]
-  - "engineers with MBA from Wharton" → fields_of_study: ["Business Administration", "MBA"]
   - "people who studied biology at Yale" → fields_of_study: ["Biology"]
+  - "electrical engineering students" → fields_of_study: ["Electrical Engineering"]
 
-❌ Do NOT extract fields_of_study when not stated:
-  - "software engineers who went to Stanford" → fields_of_study: [] (empty - field not mentioned)
-  - "product managers from MIT" → fields_of_study: [] (empty - field not mentioned)
-  - "CTOs at Harvard" → fields_of_study: [] (empty - field not mentioned)
+❌ Do NOT extract `fields_of_study` for:
+  - **Degree types** (`MBA`, `JD`, `MD`) — these belong ONLY in `degree_levels`, NEVER in `fields_of_study`:
+    - "engineers with MBA from Wharton" → schools: ["Wharton School of Business", "University of Pennsylvania"], degree_levels: ["MBA"], fields_of_study: [] (NOT `["Business Administration", "MBA"]`!)
+    - "startup account executive with MBA" → degree_levels: ["MBA"], fields_of_study: []
+  - **Narrow research subfields or technical specialties** — graduates' diplomas list the parent department (`Computer Science`, `Mechanical Engineering`, `Electrical Engineering`), so filtering on a subfield drops nearly everyone:
+    - "NLP PhD researcher" / "computer vision and NLP PhD student" → degree_levels: ["PhD"], fields_of_study: [] (NOT `["Natural Language Processing"]` or `["Computer Vision"]`!)
+    - "robotics PhD founder" → degree_levels: ["PhD"], fields_of_study: [] (NOT `["Robotics"]`!)
+    - "machine learning PhD" / "AI PhD" / "deep learning PhD" → degree_levels: ["PhD"], fields_of_study: []
+  - **Pre-professional tracks** (students major in Biology, Chemistry, Neuroscience, Political Science, etc.):
+    - "pre-med undergraduate" / "pre-med student" → fields_of_study: [] (NOT `["Pre-Medicine"]`!)
+    - "pre-law student" → fields_of_study: [] (NOT `["Pre-Law"]`!)
+  - **Unstated fields**:
+    - "software engineers who went to Stanford" → fields_of_study: [] (empty - field not mentioned)
+    - "product managers from MIT" → fields_of_study: [] (empty - field not mentioned)
+    - "CTOs at Harvard" → fields_of_study: [] (empty - field not mentioned)
 
-Rationale: Fields of study vary widely. Inferring creates false constraints that reduce recall.
+Rationale: Narrow subfields, pre-professional tracks, and MBA-inferred "Business Administration" rarely match exact diploma field-of-study strings in the index. Leaving `fields_of_study` empty lets semantic search and reranking match them cleanly without collapsing recall.
 
 **COMMON FIELD ABBREVIATIONS:**
 When field of study IS mentioned, expand abbreviations:
