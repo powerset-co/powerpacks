@@ -926,9 +926,18 @@ class LocalDuckDBBackendTests(LocalDuckDBFixtureMixin, unittest.TestCase):
         self.assertEqual(filters[0], "And")
         location = next(clause for clause in filters[1] if clause[0] == "Or")
         self.assertIn(("city", "In", ["San Francisco"]), location[1])
+        metro_clauses = [
+            sub
+            for clause in location[1]
+            for sub in (clause[1] if isinstance(clause, tuple) and clause[0] == "Or" else [clause])
+        ]
         self.assertIn(
             ("metro_areas", "ContainsAny", ["New York Metropolitan Area", "New York City Metropolitan Area"]),
-            location[1],
+            metro_clauses,
+        )
+        self.assertIn(
+            ("city", "In", ["New York Metropolitan Area", "New York City Metropolitan Area"]),
+            metro_clauses,
         )
 
         rows = asyncio.run(local_backend.filter_only_rows_for_namespace(
