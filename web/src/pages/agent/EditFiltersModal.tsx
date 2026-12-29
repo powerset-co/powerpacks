@@ -68,11 +68,13 @@ interface EditFiltersModalV2Props {
     values: EntityItem[] | string[] | number | boolean | string | null,
   ) => void
   onApply: () => void
+  /** The section to show when opening; defaults to Experience ("roles"). */
+  section?: FilterSection
   /** The search runs on the local index: no investors, no interaction counts. */
   local?: boolean
 }
 
-type FilterSection = "roles" | "education" | "person-location" | "company" | "social" | "interactions"
+export type FilterSection = "roles" | "education" | "person-location" | "company" | "social" | "interactions"
 
 interface SectionConfig {
   id: FilterSection
@@ -178,9 +180,16 @@ export function EditFiltersModalV2({
   filters,
   onUpdate,
   onApply,
+  section,
   local = false,
 }: EditFiltersModalV2Props) {
-  const [activeSection, setActiveSection] = useState<FilterSection>("roles")
+  const targetSection = section ?? "roles"
+  const [activeSection, setActiveSection] = useState<FilterSection>(targetSection)
+  const [prevSync, setPrevSync] = useState({ open, section: targetSection })
+  if (prevSync.open !== open || prevSync.section !== targetSection) {
+    setPrevSync({ open, section: targetSection })
+    if (open) setActiveSection(targetSection)
+  }
   // Helper functions
   const toEntityItems = (values: EntityValue[]): EntityItem[] =>
     values.map((v) => ({
