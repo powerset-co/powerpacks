@@ -73,6 +73,7 @@ from openai_client import (  # noqa: E402
 from search_common import load_env_file  # noqa: E402
 from usage_pricing import load_prices, row_cost_usd  # noqa: E402
 from packs.indexing.lib.openai_stream import drain_pool  # noqa: E402
+from packs.ingestion.primitives.common.jsonio import write_json as _atomic_write_json  # noqa: E402
 from packs.search.core.jd_scoring import blend_jd_screen_and_domain  # noqa: E402
 from packs.shared import models  # noqa: E402
 from packs.search.primitives.shared.human_ratings import QUALIFICATION_SCORE_TYPE, score_1_to_5  # noqa: E402
@@ -154,8 +155,7 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def _write_json(path: Path, value: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    _atomic_write_json(path, value)
 
 
 def resolve_artifact_path(value: Any) -> Path:
@@ -1665,12 +1665,19 @@ def run_pond(*, run_dir: Path, env_file: str, backend: str | None = None,
         results["status"] = "completed"
     else:
         results["status"] = "awaiting_diagnosis"
+    results["summary"] = build_saved_search_summary(results, run_dir)
+    attribution = HydratePersonAttribution(
+        run_dir, env_file=Path(env_file), results=results,
+    ).run()
+    if attribution["status"] == "failed":
+        error = str(attribution.get("error") or "Network attribution lookup failed")
+        results["person_attribution_error"] = error
+        print(f"[person-attribution] {error}", file=sys.stderr)
+    else:
+        results.pop("person_attribution_error", None)
     _save(results, run_dir)
     if team_future is not None:
         _finish_team(run_dir, results, team_future)
-    attribution = HydratePersonAttribution(run_dir, env_file=Path(env_file)).run()
-    if attribution["status"] == "failed":
-        print(f"[person-attribution] {attribution['error']}", file=sys.stderr)
     return run_dir / "results.json"
 
 

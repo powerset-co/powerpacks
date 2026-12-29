@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
 from packs.search.primitives.deep_search import person_attribution as attribution
+from packs.shared import powerset_api
 
 
 class PersonAttributionTests(unittest.TestCase):
@@ -250,6 +253,120 @@ class PersonAttributionTests(unittest.TestCase):
         with mock.patch.object(attribution.powerset_api, 'person_attribution', return_value={}) as fetch:
             self.assertEqual(self.hydrator.run()["fetched"], 1)
         self.assertEqual(fetch.call_args.args[2], ["p2"])
+
+    def test_in_memory_hydration_updates_results_without_writing_disk(self) -> None:
+        before = self.results_path.read_bytes()
+        in_memory = dict(self.results, person_attribution_error="stale error")
+        response = {"p1": {"person_id": "p1", "sources": [], "operators": [], "total_interactions": 4, "warmth": 2.9}}
+        hydrator = attribution.HydratePersonAttribution(self.run_dir, results=in_memory)
+        with mock.patch.object(attribution.powerset_api, "person_attribution", return_value=response):
+            output = hydrator.run()
+        self.assertEqual(output["status"], "hydrated")
+        self.assertEqual(in_memory["person_attribution"]["p1"]["warmth"], 2.9)
+        self.assertNotIn("person_attribution_error", in_memory)
+        self.assertEqual(self.results_path.read_bytes(), before)
+
+
+def _http_error(code: int, message: str = "boom") -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(
+        "https://api.powerset.example/v2/sets/s1/person-attribution",
+        code, message, hdrs={}, fp=io.BytesIO(b""),
+    )
+
+
+class PowersetApiPersonAttributionTests(unittest.TestCase):
+    def test_retries_transient_errors_and_succeeds(self) -> None:
+        calls = 0
+
+        def flaky(_env, _path, body, **_kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise urllib.error.URLError("temporary reset")
+            if calls == 2:
+                raise _http_error(503, "Service Unavailable")
+            return [{"person_id": pid, "warmth": 3.2} for pid in body["person_ids"]]
+
+        with (mock.patch.object(powerset_api, "call", side_effect=flaky),
+              mock.patch.object(powerset_api.time, "sleep") as sleep_mock):
+            out = powerset_api.person_attribution(None, "set-1", ["p1", "p2"])
+
+        self.assertEqual(calls, 3)
+        self.assertEqual(sleep_mock.call_count, 2)
+        self.assertEqual(set(out), {"p1", "p2"})
+        self.assertEqual(out["p1"]["warmth"], 3.2)
+
+    def test_preserves_succeeded_chunks_on_partial_chunk_failure(self) -> None:
+        def fail_second_chunk(_env, _path, body, **_kwargs):
+            ids = body["person_ids"]
+            if "p3" in ids:
+                raise urllib.error.URLError("gateway drop")
+            return [{"person_id": pid, "warmth": 2.5} for pid in ids]
+
+        stderr = io.StringIO()
+        with (mock.patch.object(powerset_api, "call", side_effect=fail_second_chunk),
+              mock.patch.object(powerset_api.time, "sleep"),
+              mock.patch("sys.stderr", stderr)):
+            out = powerset_api.person_attribution(None, "set-1", ["p1", "p2", "p3", "p4"], chunk_size=2)
+
+        self.assertEqual(set(out), {"p1", "p2"})
+        self.assertIn("skipped 2/4 people", stderr.getvalue())
+
+    def test_bisects_failing_batch_to_isolate_single_bad_person(self) -> None:
+        for code in (500, 422):
+            with self.subTest(status=code):
+                def poison_p3(_env, _path, body, **_kwargs):
+                    ids = body["person_ids"]
+                    if "p3" in ids:
+                        raise _http_error(code, "bad row")
+                    return [{"person_id": pid, "warmth": 4.1} for pid in ids]
+
+                stderr = io.StringIO()
+                with (mock.patch.object(powerset_api, "call", side_effect=poison_p3),
+                      mock.patch.object(powerset_api.time, "sleep"),
+                      mock.patch("sys.stderr", stderr)):
+                    out = powerset_api.person_attribution(
+                        None, "set-1", ["p0", "p1", "p2", "p3", "p4", "p5"],
+                    )
+
+                self.assertEqual(set(out), {"p0", "p1", "p2", "p4", "p5"})
+                self.assertNotIn("p3", out)
+                self.assertIn("skipped 1/6 people", stderr.getvalue())
+
+    def test_raises_on_total_outage_and_trips_bisect_circuit_breaker(self) -> None:
+        calls = 0
+
+        def always_500(_env, _path, _body, **_kwargs):
+            nonlocal calls
+            calls += 1
+            raise _http_error(500, "outage")
+
+        ids = [f"p{i}" for i in range(20)]
+        with (mock.patch.object(powerset_api, "call", side_effect=always_500),
+              mock.patch.object(powerset_api.time, "sleep")):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                powerset_api.person_attribution(None, "set-1", ids, tries=2)
+
+        self.assertEqual(ctx.exception.code, 500)
+        # 2 retries on parent chunk + capped at 4 zero-success bisect probes = 6 calls (not 39).
+        self.assertEqual(calls, 6)
+
+    def test_raises_immediately_on_auth_error_without_retry_or_bisect(self) -> None:
+        calls = 0
+
+        def forbidden(_env, _path, _body, **_kwargs):
+            nonlocal calls
+            calls += 1
+            raise _http_error(403, "Forbidden")
+
+        with (mock.patch.object(powerset_api, "call", side_effect=forbidden),
+              mock.patch.object(powerset_api.time, "sleep") as sleep_mock):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                powerset_api.person_attribution(None, "set-1", ["p1", "p2", "p3"])
+
+        self.assertEqual(ctx.exception.code, 403)
+        self.assertEqual(calls, 1)
+        sleep_mock.assert_not_called()
 
 
 if __name__ == "__main__":

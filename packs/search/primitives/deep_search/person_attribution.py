@@ -125,13 +125,16 @@ def local_network_attribution(db_path: Path, person_ids: list[str]) -> dict[str,
 
 
 class HydratePersonAttribution:
-    def __init__(self, run_dir: Path, *, env_file: Path | None = None) -> None:
+    def __init__(self, run_dir: Path, *, env_file: Path | None = None,
+                 results: dict[str, Any] | None = None) -> None:
         self.run_dir = run_dir
         self.env_file = env_file
+        self._results = results
 
     def run(self, *, refresh: bool = False) -> dict[str, Any]:
         path = self.run_dir / "results.json"
-        results = json.loads(path.read_text(encoding="utf-8"))
+        in_memory = self._results is not None
+        results = self._results if in_memory else json.loads(path.read_text(encoding="utf-8"))
         retrieval = results.get("retrieval") or {}
         local = retrieval.get("backend") == "local"
         set_id = retrieval.get("set_id")
@@ -169,7 +172,9 @@ class HydratePersonAttribution:
                                "total_interactions": 0} for person_id in missing}
         fetched.update(rows)
         results["person_attribution"] = saved | fetched
-        write_json(path, results)
+        results.pop("person_attribution_error", None)
+        if not in_memory:
+            write_json(path, results)
         return {"status": "hydrated", "people": len(results["person_attribution"]),
                 "fetched": len(fetched), "with_sources": sum(bool(row["sources"]) for row in fetched.values())}
 
