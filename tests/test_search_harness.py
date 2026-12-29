@@ -92,10 +92,12 @@ def _start(directory: Path) -> Path:
 
 class SearchHarnessTests(unittest.TestCase):
     def setUp(self) -> None:
-        patcher = mock.patch.object(search_harness.HydratePersonAttribution, "run",
-                                    return_value={"status": "hydrated"})
-        self.hydrate_attribution = patcher.start()
-        self.addCleanup(patcher.stop)
+        self._hydrate_patcher = mock.patch.object(
+            search_harness.HydratePersonAttribution, "run",
+            return_value={"status": "hydrated"},
+        )
+        self.hydrate_attribution = self._hydrate_patcher.start()
+        self.addCleanup(self._hydrate_patcher.stop)
 
     def test_summary_preserves_candidate_judgment_across_ponds_without_group_arbitration(self) -> None:
         results = {"iterations": [
@@ -1214,6 +1216,113 @@ class SearchHarnessTests(unittest.TestCase):
         self.assertIn("user_requested_another_round", search_harness.NEXT_SEARCH_PROMPT)
         self.assertIn("Return strict JSON only with exactly diagnosis, action, next_query,",
                       search_harness.NEXT_SEARCH_PROMPT)
+
+    def test_run_pond_hydrates_attribution_before_saving_results(self) -> None:
+        from packs.search.primitives.deep_search import person_attribution as attribution
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            run_dir = root / "deep-search" / "run-1"
+            run_dir.mkdir(parents=True)
+            _start(run_dir)
+            payload_path = run_dir / "ponds" / "pond-01" / "payload.json"
+            payload_path.parent.mkdir(parents=True)
+            payload_path.write_text(json.dumps(_payload()), encoding="utf-8")
+            rows_path = run_dir / "rows.jsonl"
+            rows_path.write_text(json.dumps({
+                "person_id": "p1", "name": "Jordan Bravo", "final_score": .91,
+                "linkedin_url": "https://www.linkedin.com/in/jordan-bravo/",
+                "current_titles": "Senior Software Engineer", "current_companies": "Alpha",
+            }) + "\n", encoding="utf-8")
+            results = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
+            results["status"] = "ready_to_run"
+            results["hiring_company_ref"] = {"verified_domain": "acme.example"}
+            results["person_attribution_error"] = "stale prior error"
+            results["pending_payload"] = {
+                "pond_n": 1, "query": results["pending_query"]["query"],
+                "payload_json": str(payload_path), "ledger": "ledger", "payload": _payload(),
+                "rerank_exclusions": [], "rerank_only": False, "limit": 1000, "pattern_default_edits": [],
+            }
+            (run_dir / "results.json").write_text(json.dumps(results), encoding="utf-8")
+
+            api_response = {
+                "p1": {
+                    "person_id": "p1", "total_interactions": 9, "warmth": 3.4,
+                    "sources": [{"channel": "gmail", "total_interactions": 9, "operator_count": 1}],
+                    "operators": [{"operator_id": "op-1", "operator_name": "Jake",
+                                   "channels": ["gmail"], "gmail_interactions": 9, "warmth": 3.4}],
+                }
+            }
+            saved_snapshots: list[dict] = []
+            real_save = search_harness._save
+
+            def spy_save(state: dict, target_dir: Path) -> None:
+                saved_snapshots.append(deepcopy(state))
+                real_save(state, target_dir)
+
+            self._hydrate_patcher.stop()
+            try:
+                with (mock.patch.object(attribution.powerset_api, "person_attribution", return_value=api_response),
+                      mock.patch.object(search_harness.team_similarity, "prepare_team",
+                                        return_value={"employees": []}),
+                      mock.patch.object(search_harness, "_save", side_effect=spy_save),
+                      mock.patch.object(search_harness, "_run_command", return_value={
+                          "artifacts": {"jsonl": str(rows_path)},
+                      }),
+                      mock.patch.object(search_harness, "_ensure_hiring_company_context")):
+                    search_harness.run_pond(run_dir=run_dir, env_file=str(root / ".env"))
+            finally:
+                self._hydrate_patcher.start()
+
+            persisted = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(len(saved_snapshots), 2)
+        for snapshot in saved_snapshots:
+            self.assertIn("person_attribution", snapshot)
+            self.assertEqual(snapshot["person_attribution"]["p1"]["warmth"], 3.4)
+            self.assertNotIn("person_attribution_error", snapshot)
+        self.assertEqual(persisted["person_attribution"]["p1"]["warmth"], 3.4)
+        self.assertEqual(persisted["person_attribution"]["p1"]["operators"][0]["warmth"], 3.4)
+        self.assertNotIn("person_attribution_error", persisted)
+
+    def test_run_pond_records_person_attribution_error_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            run_dir = Path(raw)
+            _start(run_dir)
+            payload_path = run_dir / "ponds" / "pond-01" / "payload.json"
+            payload_path.parent.mkdir(parents=True)
+            payload_path.write_text(json.dumps(_payload()), encoding="utf-8")
+            rows_path = run_dir / "rows.jsonl"
+            rows_path.write_text(json.dumps({
+                "person_id": "p1", "name": "Jordan Bravo", "final_score": .91,
+            }) + "\n", encoding="utf-8")
+            results = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
+            results["status"] = "ready_to_run"
+            results["hiring_company_ref"] = {"verified_domain": ""}
+            results["pending_payload"] = {
+                "pond_n": 1, "query": results["pending_query"]["query"],
+                "payload_json": str(payload_path), "ledger": "ledger", "payload": _payload(),
+                "rerank_exclusions": [], "rerank_only": False, "limit": 1000, "pattern_default_edits": [],
+            }
+            (run_dir / "results.json").write_text(json.dumps(results), encoding="utf-8")
+
+            self.hydrate_attribution.return_value = {
+                "status": "failed",
+                "error": "Network attribution lookup failed (RuntimeError)",
+            }
+            with (mock.patch.object(search_harness, "_run_command", return_value={
+                      "artifacts": {"jsonl": str(rows_path)},
+                  }),
+                  mock.patch.object(search_harness, "_ensure_hiring_company_context")):
+                search_harness.run_pond(run_dir=run_dir, env_file=".env")
+
+            persisted = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(
+            persisted["person_attribution_error"],
+            "Network attribution lookup failed (RuntimeError)",
+        )
+        self.assertNotIn("person_attribution", persisted)
 
 
 if __name__ == "__main__":
