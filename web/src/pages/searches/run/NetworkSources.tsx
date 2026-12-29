@@ -18,9 +18,7 @@ export function NetworkSources({ attribution, name }: NetworkSourcesProps) {
   return (
     <span className="result-network inline-flex items-center gap-2.5">
       {operators.length > 0 ? <OperatorBadges operators={operators} personName={name} /> : null}
-      {topWarmth !== null ? (
-        <WarmthCell warmth={topWarmth} operators={operators} personName={name} align="left" />
-      ) : null}
+      <WarmthCell warmth={topWarmth} operators={operators} personName={name} align="left" />
     </span>
   )
 }
