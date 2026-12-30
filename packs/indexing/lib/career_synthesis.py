@@ -16,8 +16,9 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from packs.shared import models
+
 CAREER_SYNTHESIS_VERSION = "v3_synth_v3"
-DEFAULT_CAREER_SYNTHESIS_MODEL = "gpt-6-luna"
 DEFAULT_MAX_COMPLETION_TOKENS = 400
 
 SYNTH_SYSTEM_PROMPT_V3 = """You write concise, factual, open-vocabulary career syntheses for a professional search index.
@@ -156,8 +157,8 @@ def _default_openai_call(compact_text: str, *, model: str, api_key: str) -> str:
             {"role": "user", "content": compact_text},
         ],
     }
-    if any(tok in model.lower() for tok in ("gpt-5", "gpt-6", "o1", "o3")):
-        payload["reasoning_effort"] = "none"
+    if models.takes_reasoning_effort(model):
+        payload["reasoning_effort"] = models.INDEX_CAREER_SYNTHESIS_EFFORT
     req = urllib.request.Request(
         "https://api.openai.com/v1/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
@@ -206,7 +207,7 @@ def synthesize_career_summaries(
     company_lookup: Mapping[str, Mapping[str, Any]] | None = None,
     cache_path: Path | None = None,
     seed_cache_paths: Sequence[Path] = (),
-    model: str = DEFAULT_CAREER_SYNTHESIS_MODEL,
+    model: str = models.INDEX_CAREER_SYNTHESIS,
     api_key: str | None = None,
     allow_llm: bool = True,
     concurrency: int = 48,
