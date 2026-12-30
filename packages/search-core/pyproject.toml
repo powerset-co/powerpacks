@@ -30,4 +30,5 @@ bypass-selection = true
 "../../packs/search/core/data/__init__.py" = "packs/search/core/data/__init__.py"
 "../../packs/search/core/data/location/__init__.py" = "packs/search/core/data/location/__init__.py"
 "../../packs/search/core/data/location/location_normalization_map.json" = "packs/search/core/data/location/location_normalization_map.json"
+"../../packs/search/core/data/location/geo_city_to_metro.json.gz" = "packs/search/core/data/location/geo_city_to_metro.json.gz"
 "../../packs/search/core/data/location/country_macro_region.csv" = "packs/search/core/data/location/country_macro_region.csv"

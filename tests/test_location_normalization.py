@@ -388,6 +388,10 @@ class TestLocationNormalization(unittest.TestCase):
                         "assert r['macro_region'] == 'Western Europe', r; "
                         "assert len(expand_region_alias('LATAM')[1]) == 21; "
                         "assert expand_city_variants('Bangalore') == ['Bengaluru', 'Bangalore']; "
+                        "assert normalize_location_fields(city='Aliso Viejo', state='California', country='US')['metro_areas'] == ['Los Angeles Metropolitan Area']; "
+                        "assert normalize_location_fields(city='Clemmons', state='North Carolina', country='US')['metro_areas'] == ['Winston-Salem Metropolitan Area']; "
+                        "assert normalize_location_fields(city='Hilo', state='Hawaii', country='US')['metro_areas'] == []; "
+                        "assert normalize_location_fields(city='Chiang Mai', state='', country='Thailand')['metro_areas'] == []; "
                         "print('WHEEL_OK')"
                     ),
                 ],
@@ -486,6 +490,135 @@ class TestLocationNormalization(unittest.TestCase):
         self.assertFalse(loc.is_unmapped_city("Burlingame", "California", "United States"))
         self.assertFalse(loc.is_unmapped_city("Portland", "Maine", "United States"))
         self.assertTrue(loc.is_unmapped_city("Atlantisville", "Oregon", "United States"))
+
+    def test_canonical_geo_map_blocks_stretches_collisions_and_fixes_bad_inputs(self):
+        # 1. Zero PII / LLM prose / oversized keys in location_normalization_map.json
+        raw = json.loads(loc.read_location_data_text("location_normalization_map.json"))
+        forbidden = ("linkedin", "cluster", "candidate cities", "most likely", "http", "office ", ";")
+        for section in ("city_to_metro", "no_metro_cities", "city_overrides"):
+            entries = raw.get(section) or {}
+            keys = entries.keys() if isinstance(entries, dict) else entries
+            for key in keys:
+                k_low = str(key).lower()
+                self.assertLessEqual(len(k_low), 65, f"Oversized key in {section}: {key!r}")
+                for bad in forbidden:
+                    self.assertNotIn(bad, k_low, f"Forbidden token {bad!r} in {section}: {key!r}")
+
+        # 2. Extreme distance stretches stay unmapped (never forced into distant big metros)
+        for city, state, country in (
+            ("Hilo", "Hawaii", "United States"),
+            ("Kahului", "Hawaii", "United States"),
+            ("Juneau", "Alaska", "United States"),
+            ("Fairbanks", "Alaska", "United States"),
+            ("Roswell", "New Mexico", "United States"),
+            ("Lewes", "Delaware", "United States"),
+            ("Chiang Mai", "", "Thailand"),
+            ("Baguio", "", "Philippines"),
+            ("Cagayan de Oro", "", "Philippines"),
+            ("Medellín", "", "Colombia"),
+            ("Kaohsiung", "", "Taiwan"),
+            ("Córdoba", "", "Argentina"),
+            ("Odense", "", "Denmark"),
+        ):
+            with self.subTest(stretch=(city, state, country)):
+                out = loc.normalize_location_fields(city=city, state=state, country=country)
+                self.assertEqual(out["metro_areas"], [], f"Expected no metro stretch for {(city, state, country)}, got {out}")
+
+        # 3. Cross-country metro buckets never collide
+        self.assertEqual(
+            loc.normalize_location_fields(city="Athens", state="Attica", country="Greece")["metro_areas"],
+            ["Athens Metropolitan Area"],
+        )
+        self.assertEqual(
+            loc.normalize_location_fields(city="Athens", state="Georgia", country="United States")["metro_areas"],
+            [],
+        )
+        self.assertEqual(
+            loc.normalize_location_fields(city="Birmingham", state="Alabama", country="United States")["metro_areas"],
+            ["Birmingham Metropolitan Area"],
+        )
+        self.assertEqual(
+            loc.normalize_location_fields(city="Birmingham", state="England", country="United Kingdom")["metro_areas"],
+            ["West Midlands Metropolitan Area"],
+        )
+        self.assertEqual(
+            loc.normalize_location_fields(city="Hamilton", state="Ontario", country="Canada")["metro_areas"],
+            ["Hamilton Metropolitan Area"],
+        )
+        self.assertEqual(
+            loc.normalize_location_fields(city="Hamilton", state="Waikato", country="New Zealand")["metro_areas"],
+            [],
+        )
+        self.assertEqual(
+            loc.normalize_location_fields(city="Pasadena", state="", country="United States")["metro_areas"],
+            [],
+        )
+        self.assertEqual(
+            loc.normalize_location_fields(city="Pasadena", state="California", country="United States")["metro_areas"],
+            ["Los Angeles Metropolitan Area"],
+        )
+        self.assertEqual(
+            loc.normalize_location_fields(city="Pasadena", state="Texas", country="United States")["metro_areas"],
+            ["Houston Metropolitan Area"],
+        )
+
+        # 4. Wrong-metro bugs fixed to exact canonical metro
+        for kwargs, expected in (
+            ({"city": "Aliso Viejo", "state": "California", "country": "United States"}, "Los Angeles Metropolitan Area"),
+            ({"city": "Claremont", "state": "California", "country": "United States"}, "Los Angeles Metropolitan Area"),
+            ({"city": "Clemmons", "state": "North Carolina", "country": "United States"}, "Winston-Salem Metropolitan Area"),
+            ({"city": "Leiden", "state": "South Holland", "country": "Netherlands"}, "Rotterdam-The Hague Metropolitan Area"),
+            ({"city": "Westborough", "state": "Massachusetts", "country": "United States"}, "Worcester Metropolitan Area"),
+            ({"city": "Bethesda", "state": "Maryland", "country": "United States"}, "Washington D.C. Metropolitan Area"),
+            ({"city": "Henderson", "state": "Nevada", "country": "United States"}, "Las Vegas Metropolitan Area"),
+            ({"city": "Bloomington", "state": "Minnesota", "country": "United States"}, "Minneapolis-Saint Paul Metropolitan Area"),
+            ({"city": "Spring", "state": "Texas", "country": "United States"}, "Houston Metropolitan Area"),
+            ({"city": "Kenosha", "state": "Wisconsin", "country": "United States"}, "Chicago Metropolitan Area"),
+            ({"city": "Tel Aviv District", "state": "", "country": "Israel"}, "Tel Aviv Metropolitan Area"),
+            ({"city": "National Capital Region", "state": "", "country": "Philippines"}, "Manila Metropolitan Area"),
+            ({"city": "San Diego County", "state": "California", "country": "United States"}, "San Diego Metropolitan Area"),
+            ({"city": "İstanbul", "state": "İstanbul", "country": "Türkiye"}, "Istanbul Metropolitan Area"),
+            ({"city": "Ra\u2018ananna", "state": "Central", "country": "Israel"}, "Tel Aviv Metropolitan Area"),
+        ):
+            with self.subTest(fixed=kwargs):
+                out = loc.normalize_location_fields(**kwargs)
+                self.assertEqual(out["metro_areas"], [expected])
+
+        # 5. Bad-input data hygiene (truncations, boroughs, typos, ZIPs, dirty provinces, junk)
+        for kwargs, exp_city, exp_state, exp_country, exp_metro in (
+            ({"city": "York", "state": "NY", "country": "US"}, "New York", "New York", "United States", ["New York Metropolitan Area"]),
+            ({"city": "Francisco", "state": "CA", "country": "US"}, "San Francisco", "California", "United States", ["San Francisco Bay Area"]),
+            ({"city": "Angeles", "state": "CA", "country": "US"}, "Los Angeles", "California", "United States", ["Los Angeles Metropolitan Area"]),
+            ({"city": "Diego", "state": "CA", "country": "US"}, "San Diego", "California", "United States", ["San Diego Metropolitan Area"]),
+            ({"city": "Queens", "state": "New York", "country": "United States"}, "Queens", "New York", "United States", ["New York Metropolitan Area"]),
+            ({"city": "Bronx", "state": "New York", "country": "United States"}, "Bronx", "New York", "United States", ["New York Metropolitan Area"]),
+            ({"city": "Manhattan", "state": "New York", "country": "United States"}, "Manhattan", "New York", "United States", ["New York Metropolitan Area"]),
+            ({"city": "Orange County", "state": "California", "country": "United States"}, "Orange County", "California", "United States", ["Los Angeles Metropolitan Area"]),
+            ({"city": "San Francisco", "state": "CA 94107", "country": "United States"}, "San Francisco", "California", "United States", ["San Francisco Bay Area"]),
+            ({"city": "San Francisco", "state": "Californa", "country": "United States"}, "San Francisco", "California", "United States", ["San Francisco Bay Area"]),
+            ({"city": "San Francisco", "state": "California", "country": "United Kingdom"}, "San Francisco", "California", "United States", ["San Francisco Bay Area"]),
+            ({"city": "New York", "state": "New York", "country": "India"}, "New York", "New York", "United States", ["New York Metropolitan Area"]),
+            ({"city": "Edinburgh", "state": "Edinburgh, City of", "country": "United Kingdom"}, "Edinburgh", "Edinburgh, City of", "United Kingdom", ["Edinburgh Metropolitan Area"]),
+            ({"city": "Buenos Aires", "state": "Buenos Aires, Ciudad Autónoma de", "country": "Argentina"}, "Buenos Aires", "Buenos Aires, Ciudad Autónoma de", "Argentina", ["Buenos Aires Metropolitan Area"]),
+            ({"city": "United States", "state": "Karnataka", "country": "India"}, "", "Karnataka", "India", []),
+            ({"city": "California", "state": "", "country": "United States"}, "", "California", "United States", []),
+        ):
+            with self.subTest(bad_input=kwargs):
+                out = loc.normalize_location_fields(**kwargs)
+                self.assertEqual(out["city"], exp_city)
+                self.assertEqual(out["state"], exp_state)
+                self.assertEqual(out["country"], exp_country)
+                self.assertEqual(out["metro_areas"], exp_metro)
+
+        # LLM disambiguation prose is cleared safely instead of leaking
+        prose = loc.normalize_location_fields(
+            city="Most likely: Melbourne (if the sample linkedin profile is the match) other candidate cities: York, SF",
+            state="",
+            country="Most likely Australia for the sample cluster; other candidate locations: United Kingdom and United States",
+        )
+        self.assertEqual(prose["city"], "")
+        self.assertEqual(prose["country"], "")
+        self.assertEqual(prose["metro_areas"], [])
 
 
 if __name__ == "__main__":
