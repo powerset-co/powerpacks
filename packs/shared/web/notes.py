@@ -1,36 +1,78 @@
-"""Entity notes service for people and companies.
+"""Local-first entity notes service for people and companies.
 
-Local-only notes are stored atomically in `.powerpacks/notes/entity-notes.json`.
-Set-visible notes (`scope != "local"` and not `local_only`) proxy to the Powerset API
-at `/v2/sets/{set_id}/notes` via `packs.shared.powerset_api.call`. Listing notes in a
-set scope merges set-visible notes from the API with any local-only notes for the same
-entity on this Mac.
+All notes are stored first in local SQLite at `.powerpacks/notes/entity-notes.sqlite`
+(auto-migrating any legacy `.powerpacks/notes/entity-notes.json` records on first open).
+
+- Local-only notes (`scope == "local"` or `local_only=True`) never leave this Mac.
+- Set-visible notes (`scope != "local"` and not `local_only`) write to local SQLite
+  immediately with a client-generated UUID and mirror best-effort to the Powerset
+  cloud relay (`/v2/sets/{set_id}/notes`) so teammates in the same set see each
+  other's shared notes, edits, and deletes.
+- If the cloud relay is unreachable, not yet deployed, or the user is signed out,
+  local reads and writes still succeed immediately and pending mutations flush
+  automatically on the next online fetch.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
+import sqlite3
 import threading
+import urllib.error
 import urllib.parse
 import uuid
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from packs.ingestion.primitives.common.jsonio import write_json
 from packs.shared import powerset_api
 from packs.shared.web import account
 
-LOCAL_NOTES_PATH = Path(".powerpacks/notes/entity-notes.json")
+LOCAL_NOTES_DB_PATH = Path(".powerpacks/notes/entity-notes.sqlite")
+LEGACY_NOTES_JSON_PATH = Path(".powerpacks/notes/entity-notes.json")
+LOCAL_NOTES_PATH = LOCAL_NOTES_DB_PATH
+
 ENTITY_TYPES = frozenset({"person", "company"})
 MAX_NOTE_BODY_LENGTH = 10_000
 MAX_IDENTIFIER_LENGTH = 500
-_LOCAL_STORE_VERSION = 1
-_LOCAL_STORE_LOCK = threading.Lock()
+CLOUD_RELAY_TIMEOUT_SECONDS = 6
+_REMOTE_LIST_LIMIT = 200
+_LOCAL_STORE_LOCK = threading.RLock()
+
+_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS entity_notes (
+    id TEXT PRIMARY KEY,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    body TEXT NOT NULL,
+    local_only INTEGER NOT NULL DEFAULT 1,
+    set_id TEXT,
+    author_id TEXT,
+    author_name TEXT,
+    author_email TEXT,
+    can_edit INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    sync_state TEXT NOT NULL DEFAULT 'local',
+    sync_error TEXT,
+    synced_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_entity_notes_entity
+    ON entity_notes (entity_type, entity_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_entity_notes_sync
+    ON entity_notes (set_id, sync_state);
+CREATE TABLE IF NOT EXISTS entity_notes_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
 
 
 class LocalNotesStoreError(RuntimeError):
-    """Raised when an existing local notes file cannot be read or parsed."""
+    """Raised when the local notes SQLite DB or legacy JSON file cannot be read or parsed."""
 
 
 def _now_iso() -> str:
@@ -41,8 +83,12 @@ def _root_dir(root: Path | None) -> Path:
     return (root or Path.cwd()).resolve()
 
 
-def _store_path(root: Path | None) -> Path:
-    return _root_dir(root) / LOCAL_NOTES_PATH
+def _db_path(root: Path | None) -> Path:
+    return _root_dir(root) / LOCAL_NOTES_DB_PATH
+
+
+def _legacy_json_path(root: Path | None) -> Path:
+    return _root_dir(root) / LEGACY_NOTES_JSON_PATH
 
 
 def _env_path(root: Path | None) -> Path:
@@ -113,24 +159,77 @@ def _current_subject(root: Path) -> str | None:
         return None
 
 
-def _normalize_local_note(raw: dict[str, Any]) -> dict[str, Any]:
-    created_at = str(raw.get("created_at") or "")
-    updated_at = str(raw.get("updated_at") or created_at)
+def _read_legacy_json_records(path: Path) -> list[dict[str, Any]]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if path.is_symlink():
+            raise LocalNotesStoreError(f"Legacy local notes store ({path.name}) is a broken symlink.")
+        return []
+    except (OSError, UnicodeDecodeError) as error:
+        raise LocalNotesStoreError(f"Could not read legacy local notes store ({path.name}): {error}") from error
+
+    try:
+        raw = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise LocalNotesStoreError(f"Legacy local notes store ({path.name}) contains invalid JSON: {error}") from error
+
+    if isinstance(raw, list):
+        rows = raw
+    elif isinstance(raw, dict) and isinstance(raw.get("notes"), list):
+        rows = raw["notes"]
+    else:
+        raise LocalNotesStoreError(f"Legacy local notes store ({path.name}) has an invalid format.")
+
+    records: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict) or not _optional_str(row.get("id")):
+            raise LocalNotesStoreError(f"Legacy local notes store ({path.name}) contains an invalid note entry.")
+        created_at = str(row.get("created_at") or "")
+        updated_at = str(row.get("updated_at") or created_at)
+        records.append(
+            {
+                "id": str(row.get("id") or ""),
+                "entity_type": str(row.get("entity_type") or ""),
+                "entity_id": str(row.get("entity_id") or ""),
+                "body": str(row.get("body") or ""),
+                "local_only": 1,
+                "set_id": None,
+                "author_id": _optional_str(row.get("author_id")),
+                "author_name": _optional_str(row.get("author_name")),
+                "author_email": _optional_str(row.get("author_email")),
+                "can_edit": 1,
+                "created_at": created_at,
+                "updated_at": updated_at,
+                "deleted_at": None,
+                "sync_state": "local",
+                "sync_error": None,
+                "synced_at": None,
+            }
+        )
+    return records
+
+
+def _row_to_note(row: sqlite3.Row) -> dict[str, Any]:
+    local_only = bool(row["local_only"])
+    set_id = None if local_only else _optional_str(row["set_id"])
     return {
-        "id": str(raw.get("id") or ""),
-        "entity_type": str(raw.get("entity_type") or ""),
-        "entity_id": str(raw.get("entity_id") or ""),
-        "body": str(raw.get("body") or ""),
-        "visibility": "local",
-        "local_only": True,
-        "scope": "local",
-        "set_id": None,
-        "author_id": _optional_str(raw.get("author_id")),
-        "author_name": _optional_str(raw.get("author_name")),
-        "author_email": _optional_str(raw.get("author_email")),
-        "can_edit": True,
-        "created_at": created_at,
-        "updated_at": updated_at,
+        "id": str(row["id"]),
+        "entity_type": str(row["entity_type"]),
+        "entity_id": str(row["entity_id"]),
+        "body": str(row["body"]),
+        "visibility": "local" if local_only else "set",
+        "local_only": local_only,
+        "scope": "local" if local_only else (set_id or "local"),
+        "set_id": set_id,
+        "author_id": _optional_str(row["author_id"]),
+        "author_name": _optional_str(row["author_name"]),
+        "author_email": _optional_str(row["author_email"]),
+        "can_edit": bool(row["can_edit"]),
+        "created_at": str(row["created_at"] or ""),
+        "updated_at": str(row["updated_at"] or row["created_at"] or ""),
+        "sync_state": str(row["sync_state"] or ("local" if local_only else "synced")),
+        "sync_error": _optional_str(row["sync_error"]),
     }
 
 
@@ -189,6 +288,8 @@ def _normalize_remote_note(
         "can_edit": can_edit,
         "created_at": created_at,
         "updated_at": updated_at,
+        "sync_state": "synced",
+        "sync_error": None,
     }
 
 
@@ -203,6 +304,15 @@ def _extract_remote_rows(payload: Any) -> list[dict[str, Any]]:
     return []
 
 
+def _extract_deleted_ids(payload: Any) -> set[str]:
+    if not isinstance(payload, dict):
+        return set()
+    raw = payload.get("deleted_ids")
+    if not isinstance(raw, list):
+        return set()
+    return {str(item).strip() for item in raw if isinstance(item, str) and item.strip()}
+
+
 def _extract_remote_note(payload: Any) -> dict[str, Any]:
     if isinstance(payload, dict):
         nested = payload.get("note")
@@ -210,40 +320,6 @@ def _extract_remote_note(payload: Any) -> dict[str, Any]:
             return nested
         return payload
     return {}
-
-
-def _read_local_records(path: Path) -> list[dict[str, Any]]:
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        if path.is_symlink():
-            raise LocalNotesStoreError(f"Local notes store ({path.name}) is a broken symlink.")
-        return []
-    except (OSError, UnicodeDecodeError) as error:
-        raise LocalNotesStoreError(f"Could not read local notes store ({path.name}): {error}") from error
-
-    try:
-        raw = json.loads(text)
-    except json.JSONDecodeError as error:
-        raise LocalNotesStoreError(f"Local notes store ({path.name}) contains invalid JSON: {error}") from error
-
-    if isinstance(raw, list):
-        rows = raw
-    elif isinstance(raw, dict) and isinstance(raw.get("notes"), list):
-        rows = raw["notes"]
-    else:
-        raise LocalNotesStoreError(f"Local notes store ({path.name}) has an invalid format.")
-
-    records: list[dict[str, Any]] = []
-    for row in rows:
-        if not isinstance(row, dict) or not _optional_str(row.get("id")):
-            raise LocalNotesStoreError(f"Local notes store ({path.name}) contains an invalid note entry.")
-        records.append(_normalize_local_note(row))
-    return records
-
-
-def _write_local_records(path: Path, records: list[dict[str, Any]]) -> None:
-    write_json(path, {"version": _LOCAL_STORE_VERSION, "notes": records})
 
 
 def _sort_notes(notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -258,6 +334,346 @@ def _sort_notes(notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     )
 
 
+def _insert_or_replace_row(conn: sqlite3.Connection, row: dict[str, Any]) -> None:
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO entity_notes (
+            id, entity_type, entity_id, body, local_only, set_id,
+            author_id, author_name, author_email, can_edit,
+            created_at, updated_at, deleted_at, sync_state, sync_error, synced_at
+        ) VALUES (
+            :id, :entity_type, :entity_id, :body, :local_only, :set_id,
+            :author_id, :author_name, :author_email, :can_edit,
+            :created_at, :updated_at, :deleted_at, :sync_state, :sync_error, :synced_at
+        )
+        """,
+        row,
+    )
+
+
+@contextlib.contextmanager
+def _open_db(base_root: Path) -> Iterator[sqlite3.Connection]:
+    db_path = _db_path(base_root)
+    legacy_path = _legacy_json_path(base_root)
+
+    if db_path.is_symlink() and not db_path.exists():
+        raise LocalNotesStoreError(f"Local notes store ({db_path.name}) is a broken symlink.")
+
+    # Validate legacy JSON before creating a fresh DB file so corrupt JSON leaves disk untouched.
+    preloaded_legacy: list[dict[str, Any]] | None = None
+    if not db_path.exists() and (legacy_path.exists() or legacy_path.is_symlink()):
+        preloaded_legacy = _read_legacy_json_records(legacy_path)
+
+    conn: sqlite3.Connection | None = None
+    try:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(db_path), timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.executescript(_SCHEMA_SQL)
+
+        migrated = conn.execute(
+            "SELECT value FROM entity_notes_meta WHERE key = 'legacy_json_migrated'"
+        ).fetchone()
+        if migrated is None and (preloaded_legacy is not None or legacy_path.exists() or legacy_path.is_symlink()):
+            legacy_rows = preloaded_legacy if preloaded_legacy is not None else _read_legacy_json_records(legacy_path)
+            with conn:
+                for row in legacy_rows:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO entity_notes (
+                            id, entity_type, entity_id, body, local_only, set_id,
+                            author_id, author_name, author_email, can_edit,
+                            created_at, updated_at, deleted_at, sync_state, sync_error, synced_at
+                        ) VALUES (
+                            :id, :entity_type, :entity_id, :body, :local_only, :set_id,
+                            :author_id, :author_name, :author_email, :can_edit,
+                            :created_at, :updated_at, :deleted_at, :sync_state, :sync_error, :synced_at
+                        )
+                        """,
+                        row,
+                    )
+                conn.execute(
+                    "INSERT OR REPLACE INTO entity_notes_meta (key, value) VALUES ('legacy_json_migrated', ?)",
+                    (_now_iso(),),
+                )
+    except LocalNotesStoreError:
+        if conn is not None:
+            conn.close()
+        raise
+    except (sqlite3.Error, OSError) as error:
+        if conn is not None:
+            conn.close()
+        raise LocalNotesStoreError(f"Could not open local notes store ({db_path.name}): {error}") from error
+
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def _relay_error_message(error: BaseException) -> str:
+    if isinstance(error, SystemExit):
+        return "Sign in to Powerset to sync set notes."
+    if isinstance(error, urllib.error.HTTPError):
+        if error.code == 401:
+            return "Sign in to Powerset to sync set notes."
+        if error.code == 404:
+            return "Cloud notes relay unavailable (HTTP 404)."
+        return f"Cloud notes relay error (HTTP {error.code})."
+    return "Cloud notes relay unreachable; saved locally."
+
+
+def _is_soft_relay_failure(error: BaseException) -> bool:
+    """Return True for offline/auth/undeployed/transient errors that should fall back to local SQLite."""
+    if isinstance(error, (OSError, SystemExit, FileNotFoundError)):
+        return True
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in {401, 404, 408, 429} or error.code >= 500
+    return False
+
+
+def _mirror_upsert(base_root: Path, row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    set_id = str(row["set_id"])
+    remote_path = f"/v2/sets/{powerset_api.quote(set_id)}/notes"
+    payload = powerset_api.call(
+        _env_path(base_root),
+        remote_path,
+        {
+            "id": str(row["id"]),
+            "entity_type": str(row["entity_type"]),
+            "entity_id": str(row["entity_id"]),
+            "body": str(row["body"]),
+            "visibility": "set",
+            "created_at": str(row["created_at"]),
+            "updated_at": str(row["updated_at"]),
+        },
+        method="POST",
+        timeout=CLOUD_RELAY_TIMEOUT_SECONDS,
+    )
+    return _normalize_remote_note(
+        _extract_remote_note(payload),
+        set_id=set_id,
+        entity_type=str(row["entity_type"]),
+        entity_id=str(row["entity_id"]),
+        fallback_id=str(row["id"]),
+        fallback_body=str(row["body"]),
+        current_subject=_current_subject(base_root),
+    )
+
+
+def _mirror_patch(base_root: Path, *, set_id: str, note_id: str, body: str, updated_at: str) -> dict[str, Any]:
+    remote_path = f"/v2/sets/{powerset_api.quote(set_id)}/notes/{powerset_api.quote(note_id)}"
+    payload = powerset_api.call(
+        _env_path(base_root),
+        remote_path,
+        {"body": body, "updated_at": updated_at},
+        method="PATCH",
+        timeout=CLOUD_RELAY_TIMEOUT_SECONDS,
+    )
+    return _normalize_remote_note(
+        _extract_remote_note(payload),
+        set_id=set_id,
+        fallback_id=note_id,
+        fallback_body=body,
+        current_subject=_current_subject(base_root),
+    )
+
+
+def _mirror_delete(base_root: Path, *, set_id: str, note_id: str) -> None:
+    remote_path = f"/v2/sets/{powerset_api.quote(set_id)}/notes/{powerset_api.quote(note_id)}"
+    powerset_api.call(
+        _env_path(base_root),
+        remote_path,
+        method="DELETE",
+        timeout=CLOUD_RELAY_TIMEOUT_SECONDS,
+    )
+
+
+def _flush_pending_mutations(
+    base_root: Path,
+    *,
+    set_id: str,
+    entity_type: str,
+    entity_id: str,
+) -> tuple[bool, str | None]:
+    """Best-effort push of pending local set-note mutations to the cloud relay."""
+    with _LOCAL_STORE_LOCK, _open_db(base_root) as conn:
+        pending_rows = [
+            dict(row)
+            for row in conn.execute(
+                """
+                SELECT * FROM entity_notes
+                WHERE set_id = ? AND entity_type = ? AND entity_id = ?
+                  AND local_only = 0
+                  AND sync_state IN ('pending_upsert', 'pending_delete')
+                ORDER BY updated_at ASC
+                """,
+                (set_id, entity_type, entity_id),
+            ).fetchall()
+        ]
+
+    for row in pending_rows:
+        note_id = str(row["id"])
+        state = str(row["sync_state"])
+        try:
+            if state == "pending_delete":
+                _mirror_delete(base_root, set_id=set_id, note_id=note_id)
+                with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+                    conn.execute(
+                        "DELETE FROM entity_notes WHERE id = ? AND sync_state = 'pending_delete'",
+                        (note_id,),
+                    )
+            else:
+                synced = _mirror_upsert(base_root, row)
+                now = _now_iso()
+                with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+                    conn.execute(
+                        """
+                        UPDATE entity_notes
+                        SET body = ?,
+                            author_id = COALESCE(?, author_id),
+                            author_name = COALESCE(?, author_name),
+                            author_email = COALESCE(?, author_email),
+                            can_edit = ?,
+                            created_at = CASE WHEN ? != '' THEN ? ELSE created_at END,
+                            updated_at = CASE WHEN ? != '' THEN ? ELSE updated_at END,
+                            sync_state = 'synced',
+                            sync_error = NULL,
+                            synced_at = ?
+                        WHERE id = ? AND sync_state = 'pending_upsert' AND updated_at = ?
+                        """,
+                        (
+                            synced["body"],
+                            synced["author_id"],
+                            synced["author_name"],
+                            synced["author_email"],
+                            1 if synced["can_edit"] else 0,
+                            synced["created_at"],
+                            synced["created_at"],
+                            synced["updated_at"],
+                            synced["updated_at"],
+                            now,
+                            note_id,
+                            row["updated_at"],
+                        ),
+                    )
+        except BaseException as exc:
+            if isinstance(exc, urllib.error.HTTPError) and exc.code == 403:
+                raise
+            if _is_soft_relay_failure(exc):
+                reason = _relay_error_message(exc)
+                with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+                    conn.execute(
+                        "UPDATE entity_notes SET sync_error = ? WHERE id = ?",
+                        (reason, note_id),
+                    )
+                return True, reason
+            raise
+
+    return False, None
+
+
+def _pull_remote_notes(
+    base_root: Path,
+    *,
+    set_id: str,
+    entity_type: str,
+    entity_id: str,
+) -> tuple[bool, str | None]:
+    """Best-effort pull of shared set notes and delete tombstones into local SQLite."""
+    query = urllib.parse.urlencode(
+        {
+            "entity_type": entity_type,
+            "entity_id": entity_id,
+            "include_deleted": "true",
+        }
+    )
+    remote_path = f"/v2/sets/{powerset_api.quote(set_id)}/notes?{query}"
+    try:
+        payload = powerset_api.call(_env_path(base_root), remote_path, timeout=CLOUD_RELAY_TIMEOUT_SECONDS)
+    except BaseException as exc:
+        if isinstance(exc, urllib.error.HTTPError) and exc.code == 403:
+            raise
+        if _is_soft_relay_failure(exc):
+            return True, _relay_error_message(exc)
+        raise
+
+    subject = _current_subject(base_root)
+    remote_notes = [
+        _normalize_remote_note(
+            raw,
+            set_id=set_id,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            current_subject=subject,
+        )
+        for raw in _extract_remote_rows(payload)
+    ]
+    deleted_ids = _extract_deleted_ids(payload)
+    remote_ids = {note["id"] for note in remote_notes if note["id"]}
+    now = _now_iso()
+
+    with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+        for deleted_id in deleted_ids:
+            conn.execute(
+                """
+                DELETE FROM entity_notes
+                WHERE id = ? AND set_id = ? AND local_only = 0 AND sync_state = 'synced'
+                """,
+                (deleted_id, set_id),
+            )
+
+        for note in remote_notes:
+            if not note["id"]:
+                continue
+            existing = conn.execute(
+                "SELECT sync_state FROM entity_notes WHERE id = ?",
+                (note["id"],),
+            ).fetchone()
+            if existing is not None and existing["sync_state"] in {"pending_upsert", "pending_delete"}:
+                continue
+            _insert_or_replace_row(
+                conn,
+                {
+                    "id": note["id"],
+                    "entity_type": note["entity_type"] or entity_type,
+                    "entity_id": note["entity_id"] or entity_id,
+                    "body": note["body"],
+                    "local_only": 0,
+                    "set_id": set_id,
+                    "author_id": note["author_id"],
+                    "author_name": note["author_name"],
+                    "author_email": note["author_email"],
+                    "can_edit": 1 if note["can_edit"] else 0,
+                    "created_at": note["created_at"],
+                    "updated_at": note["updated_at"],
+                    "deleted_at": None,
+                    "sync_state": "synced",
+                    "sync_error": None,
+                    "synced_at": now,
+                },
+            )
+
+        # If the server returned the full active set for this entity (not truncated),
+        # prune previously synced rows that no longer exist remotely.
+        if len(remote_notes) < _REMOTE_LIST_LIMIT:
+            cached_synced = conn.execute(
+                """
+                SELECT id FROM entity_notes
+                WHERE set_id = ? AND entity_type = ? AND entity_id = ?
+                  AND local_only = 0 AND sync_state = 'synced'
+                """,
+                (set_id, entity_type, entity_id),
+            ).fetchall()
+            for cached in cached_synced:
+                if str(cached["id"]) not in remote_ids:
+                    conn.execute("DELETE FROM entity_notes WHERE id = ?", (cached["id"],))
+
+    return False, None
+
+
 def list_notes(
     entity_type: str,
     entity_id: str,
@@ -265,57 +681,86 @@ def list_notes(
     *,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """List notes for an entity. In set scope, merges set-visible API notes with local-only notes."""
+    """List notes for an entity from local SQLite, syncing set-visible notes best-effort."""
     clean_type = _require_entity_type(entity_type)
     clean_id = _require_identifier(entity_id, "entity_id")
     clean_scope = _require_identifier(scope, "scope")
     base_root = _root_dir(root)
-    store_path = _store_path(base_root)
 
-    with _LOCAL_STORE_LOCK:
-        local_notes = [
-            note
-            for note in _read_local_records(store_path)
-            if note["entity_type"] == clean_type and note["entity_id"] == clean_id
-        ]
+    # Ensure DB/migration validation runs before any network call.
+    with _LOCAL_STORE_LOCK, _open_db(base_root):
+        pass
 
     if clean_scope == "local":
+        with _LOCAL_STORE_LOCK, _open_db(base_root) as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM entity_notes
+                WHERE entity_type = ? AND entity_id = ?
+                  AND local_only = 1 AND deleted_at IS NULL
+                """,
+                (clean_type, clean_id),
+            ).fetchall()
         return {
-            "notes": _sort_notes(local_notes),
+            "notes": _sort_notes([_row_to_note(row) for row in rows]),
             "entity_type": clean_type,
             "entity_id": clean_id,
             "scope": "local",
+            "sync_status": "local",
+            "sync_error": None,
+            "pending_sync_count": 0,
         }
 
-    query = urllib.parse.urlencode({"entity_type": clean_type, "entity_id": clean_id})
-    remote_path = f"/v2/sets/{powerset_api.quote(clean_scope)}/notes?{query}"
-    payload = powerset_api.call(_env_path(base_root), remote_path, timeout=30)
-    subject = _current_subject(base_root)
-    remote_notes = [
-        _normalize_remote_note(
-            row,
+    relay_offline, sync_error = _flush_pending_mutations(
+        base_root,
+        set_id=clean_scope,
+        entity_type=clean_type,
+        entity_id=clean_id,
+    )
+    if not relay_offline:
+        relay_offline, sync_error = _pull_remote_notes(
+            base_root,
             set_id=clean_scope,
             entity_type=clean_type,
             entity_id=clean_id,
-            current_subject=subject,
         )
-        for row in _extract_remote_rows(payload)
-    ]
 
-    merged: list[dict[str, Any]] = []
-    seen: set[tuple[bool, str]] = set()
-    for note in [*remote_notes, *local_notes]:
-        key = (bool(note["local_only"]), str(note["id"]))
-        if key in seen:
-            continue
-        seen.add(key)
-        merged.append(note)
+    with _LOCAL_STORE_LOCK, _open_db(base_root) as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM entity_notes
+            WHERE entity_type = ? AND entity_id = ?
+              AND deleted_at IS NULL
+              AND (local_only = 1 OR set_id = ?)
+            """,
+            (clean_type, clean_id, clean_scope),
+        ).fetchall()
+        pending_count_row = conn.execute(
+            """
+            SELECT COUNT(*) AS cnt FROM entity_notes
+            WHERE entity_type = ? AND entity_id = ? AND set_id = ?
+              AND local_only = 0
+              AND sync_state IN ('pending_upsert', 'pending_delete')
+            """,
+            (clean_type, clean_id, clean_scope),
+        ).fetchone()
+
+    pending_sync_count = int(pending_count_row["cnt"]) if pending_count_row is not None else 0
+    if relay_offline:
+        sync_status = "offline"
+    elif pending_sync_count > 0:
+        sync_status = "pending"
+    else:
+        sync_status = "synced"
 
     return {
-        "notes": _sort_notes(merged),
+        "notes": _sort_notes([_row_to_note(row) for row in rows]),
         "entity_type": clean_type,
         "entity_id": clean_id,
         "scope": clean_scope,
+        "sync_status": sync_status,
+        "sync_error": sync_error,
+        "pending_sync_count": pending_sync_count,
     }
 
 
@@ -328,7 +773,7 @@ def create_note(
     local_only: bool | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Create a note. Set-visible by default in set scope unless `local_only=True`."""
+    """Create a note in local SQLite first, then mirror set-visible notes to the cloud relay."""
     clean_type = _require_entity_type(entity_type)
     clean_id = _require_identifier(entity_id, "entity_id")
     clean_body = _require_body(body)
@@ -336,51 +781,88 @@ def create_note(
     parsed_local_only = _parse_local_only(local_only)
     base_root = _root_dir(root)
 
-    if clean_scope != "local" and not bool(parsed_local_only):
-        remote_path = f"/v2/sets/{powerset_api.quote(clean_scope)}/notes"
-        payload = powerset_api.call(
-            _env_path(base_root),
-            remote_path,
-            {
-                "entity_type": clean_type,
-                "entity_id": clean_id,
-                "body": clean_body,
-                "visibility": "set",
-            },
-            method="POST",
-            timeout=30,
-        )
-        note = _normalize_remote_note(
-            _extract_remote_note(payload),
-            set_id=clean_scope,
-            entity_type=clean_type,
-            entity_id=clean_id,
-            fallback_body=clean_body,
-            current_subject=_current_subject(base_root),
-        )
-        return {"note": note}
-
-    store_path = _store_path(base_root)
+    is_local = clean_scope == "local" or bool(parsed_local_only)
     author_id, author_name, author_email = _local_author(base_root)
     now = _now_iso()
-    record = _normalize_local_note(
-        {
-            "id": f"local:{uuid.uuid4()}",
-            "entity_type": clean_type,
-            "entity_id": clean_id,
-            "body": clean_body,
-            "author_id": author_id,
-            "author_name": author_name,
-            "author_email": author_email,
-            "created_at": now,
-            "updated_at": now,
-        }
-    )
-    with _LOCAL_STORE_LOCK:
-        records = _read_local_records(store_path)
-        records.append(record)
-        _write_local_records(store_path, records)
-    return {"note": record}
+    note_id = f"local:{uuid.uuid4()}" if is_local else str(uuid.uuid4())
+    row = {
+        "id": note_id,
+        "entity_type": clean_type,
+        "entity_id": clean_id,
+        "body": clean_body,
+        "local_only": 1 if is_local else 0,
+        "set_id": None if is_local else clean_scope,
+        "author_id": author_id,
+        "author_name": author_name,
+        "author_email": author_email,
+        "can_edit": 1,
+        "created_at": now,
+        "updated_at": now,
+        "deleted_at": None,
+        "sync_state": "local" if is_local else "pending_upsert",
+        "sync_error": None,
+        "synced_at": None,
+    }
+
+    with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+        _insert_or_replace_row(conn, row)
+        saved_row = conn.execute("SELECT * FROM entity_notes WHERE id = ?", (note_id,)).fetchone()
+        saved_note = _row_to_note(saved_row)
+
+    if is_local:
+        return {"note": saved_note}
+
+    try:
+        synced = _mirror_upsert(base_root, row)
+    except BaseException as exc:
+        if isinstance(exc, urllib.error.HTTPError) and exc.code == 403:
+            with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+                conn.execute("DELETE FROM entity_notes WHERE id = ?", (note_id,))
+            raise
+        if _is_soft_relay_failure(exc):
+            reason = _relay_error_message(exc)
+            with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+                conn.execute(
+                    "UPDATE entity_notes SET sync_error = ? WHERE id = ?",
+                    (reason, note_id),
+                )
+                pending_row = conn.execute("SELECT * FROM entity_notes WHERE id = ?", (note_id,)).fetchone()
+            return {"note": _row_to_note(pending_row)}
+        raise
+
+    synced_at = _now_iso()
+    with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+        conn.execute(
+            """
+            UPDATE entity_notes
+            SET body = ?,
+                author_id = COALESCE(?, author_id),
+                author_name = COALESCE(?, author_name),
+                author_email = COALESCE(?, author_email),
+                can_edit = ?,
+                created_at = CASE WHEN ? != '' THEN ? ELSE created_at END,
+                updated_at = CASE WHEN ? != '' THEN ? ELSE updated_at END,
+                sync_state = 'synced',
+                sync_error = NULL,
+                synced_at = ?
+            WHERE id = ?
+            """,
+            (
+                synced["body"],
+                synced["author_id"],
+                synced["author_name"],
+                synced["author_email"],
+                1 if synced["can_edit"] else 0,
+                synced["created_at"],
+                synced["created_at"],
+                synced["updated_at"],
+                synced["updated_at"],
+                synced_at,
+                note_id,
+            ),
+        )
+        final_row = conn.execute("SELECT * FROM entity_notes WHERE id = ?", (note_id,)).fetchone()
+    return {"note": _row_to_note(final_row)}
 
 
 def update_note(
@@ -391,42 +873,130 @@ def update_note(
     local_only: bool | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Update an existing local-only or set-visible note's body."""
+    """Update a note in local SQLite first, then mirror set-visible edits best-effort."""
     clean_note_id = _require_identifier(note_id, "id")
     clean_body = _require_body(body)
     clean_scope = _require_identifier(scope, "scope")
     parsed_local_only = _parse_local_only(local_only)
     base_root = _root_dir(root)
-    store_path = _store_path(base_root)
 
-    if clean_scope == "local" or parsed_local_only is True or parsed_local_only is None:
-        with _LOCAL_STORE_LOCK:
-            records = _read_local_records(store_path)
-            for idx, existing in enumerate(records):
-                if existing["id"] == clean_note_id:
-                    updated = {**existing, "body": clean_body, "updated_at": _now_iso()}
-                    records[idx] = updated
-                    _write_local_records(store_path, records)
-                    return {"note": updated}
+    with _LOCAL_STORE_LOCK, _open_db(base_root) as conn:
+        existing_row = conn.execute(
+            "SELECT * FROM entity_notes WHERE id = ? AND deleted_at IS NULL",
+            (clean_note_id,),
+        ).fetchone()
+        existing = dict(existing_row) if existing_row is not None else None
+
+    if existing is None:
         if clean_scope == "local" or parsed_local_only is True:
             raise KeyError(f"Note not found: {clean_note_id}")
+        now = _now_iso()
+        synced = _mirror_patch(
+            base_root,
+            set_id=clean_scope,
+            note_id=clean_note_id,
+            body=clean_body,
+            updated_at=now,
+        )
+        with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+            _insert_or_replace_row(
+                conn,
+                {
+                    "id": synced["id"],
+                    "entity_type": synced["entity_type"],
+                    "entity_id": synced["entity_id"],
+                    "body": synced["body"],
+                    "local_only": 0,
+                    "set_id": clean_scope,
+                    "author_id": synced["author_id"],
+                    "author_name": synced["author_name"],
+                    "author_email": synced["author_email"],
+                    "can_edit": 1 if synced["can_edit"] else 0,
+                    "created_at": synced["created_at"],
+                    "updated_at": synced["updated_at"],
+                    "deleted_at": None,
+                    "sync_state": "synced",
+                    "sync_error": None,
+                    "synced_at": now,
+                },
+            )
+        return {"note": synced}
 
-    remote_path = f"/v2/sets/{powerset_api.quote(clean_scope)}/notes/{powerset_api.quote(clean_note_id)}"
-    payload = powerset_api.call(
-        _env_path(base_root),
-        remote_path,
-        {"body": clean_body},
-        method="PATCH",
-        timeout=30,
-    )
-    note = _normalize_remote_note(
-        _extract_remote_note(payload),
-        set_id=clean_scope,
-        fallback_id=clean_note_id,
-        fallback_body=clean_body,
-        current_subject=_current_subject(base_root),
-    )
-    return {"note": note}
+    is_local = bool(existing["local_only"])
+    if clean_scope == "local" and not is_local:
+        raise KeyError(f"Note not found: {clean_note_id}")
+    if not is_local and clean_scope != "local" and existing["set_id"] and existing["set_id"] != clean_scope:
+        raise KeyError(f"Note not found: {clean_note_id}")
+    if not bool(existing["can_edit"]):
+        raise PermissionError("Only the note author or set admin can edit this note.")
+
+    now = _now_iso()
+    if is_local:
+        with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+            conn.execute(
+                "UPDATE entity_notes SET body = ?, updated_at = ? WHERE id = ?",
+                (clean_body, now, clean_note_id),
+            )
+            updated_row = conn.execute("SELECT * FROM entity_notes WHERE id = ?", (clean_note_id,)).fetchone()
+        return {"note": _row_to_note(updated_row)}
+
+    target_set_id = str(existing["set_id"] or clean_scope)
+    with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+        conn.execute(
+            """
+            UPDATE entity_notes
+            SET body = ?, updated_at = ?, sync_state = 'pending_upsert', sync_error = NULL
+            WHERE id = ?
+            """,
+            (clean_body, now, clean_note_id),
+        )
+        updated_local_row = dict(
+            conn.execute("SELECT * FROM entity_notes WHERE id = ?", (clean_note_id,)).fetchone()
+        )
+
+    try:
+        if not existing.get("synced_at"):
+            synced = _mirror_upsert(base_root, updated_local_row)
+        else:
+            synced = _mirror_patch(
+                base_root,
+                set_id=target_set_id,
+                note_id=clean_note_id,
+                body=clean_body,
+                updated_at=now,
+            )
+    except BaseException as exc:
+        if isinstance(exc, urllib.error.HTTPError) and exc.code == 403:
+            with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+                _insert_or_replace_row(conn, existing)
+            raise
+        if _is_soft_relay_failure(exc):
+            reason = _relay_error_message(exc)
+            with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+                conn.execute(
+                    "UPDATE entity_notes SET sync_error = ? WHERE id = ?",
+                    (reason, clean_note_id),
+                )
+                pending_row = conn.execute("SELECT * FROM entity_notes WHERE id = ?", (clean_note_id,)).fetchone()
+            return {"note": _row_to_note(pending_row)}
+        raise
+
+    synced_at = _now_iso()
+    with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+        conn.execute(
+            """
+            UPDATE entity_notes
+            SET body = ?,
+                updated_at = CASE WHEN ? != '' THEN ? ELSE updated_at END,
+                sync_state = 'synced',
+                sync_error = NULL,
+                synced_at = ?
+            WHERE id = ?
+            """,
+            (synced["body"], synced["updated_at"], synced["updated_at"], synced_at, clean_note_id),
+        )
+        final_row = conn.execute("SELECT * FROM entity_notes WHERE id = ?", (clean_note_id,)).fetchone()
+    return {"note": _row_to_note(final_row)}
 
 
 def delete_note(
@@ -436,28 +1006,68 @@ def delete_note(
     local_only: bool | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Delete an existing local-only or set-visible note."""
+    """Delete a note locally first, then mirror set-visible tombstones best-effort."""
     clean_note_id = _require_identifier(note_id, "id")
     clean_scope = _require_identifier(scope, "scope")
     parsed_local_only = _parse_local_only(local_only)
     base_root = _root_dir(root)
-    store_path = _store_path(base_root)
 
-    if clean_scope == "local" or parsed_local_only is True or parsed_local_only is None:
-        with _LOCAL_STORE_LOCK:
-            records = _read_local_records(store_path)
-            remaining = [row for row in records if row["id"] != clean_note_id]
-            if len(remaining) != len(records):
-                _write_local_records(store_path, remaining)
-                return {"ok": True, "deleted": True, "id": clean_note_id}
+    with _LOCAL_STORE_LOCK, _open_db(base_root) as conn:
+        existing_row = conn.execute(
+            "SELECT * FROM entity_notes WHERE id = ? AND deleted_at IS NULL",
+            (clean_note_id,),
+        ).fetchone()
+        existing = dict(existing_row) if existing_row is not None else None
+
+    if existing is None:
         if clean_scope == "local" or parsed_local_only is True:
             raise KeyError(f"Note not found: {clean_note_id}")
+        _mirror_delete(base_root, set_id=clean_scope, note_id=clean_note_id)
+        return {"ok": True, "deleted": True, "id": clean_note_id}
 
-    remote_path = f"/v2/sets/{powerset_api.quote(clean_scope)}/notes/{powerset_api.quote(clean_note_id)}"
-    powerset_api.call(
-        _env_path(base_root),
-        remote_path,
-        method="DELETE",
-        timeout=30,
-    )
-    return {"ok": True, "deleted": True, "id": clean_note_id}
+    is_local = bool(existing["local_only"])
+    if clean_scope == "local" and not is_local:
+        raise KeyError(f"Note not found: {clean_note_id}")
+    if not is_local and clean_scope != "local" and existing["set_id"] and existing["set_id"] != clean_scope:
+        raise KeyError(f"Note not found: {clean_note_id}")
+    if not bool(existing["can_edit"]):
+        raise PermissionError("Only the note author or set admin can delete this note.")
+
+    # Local-only notes and never-synced set notes can be removed immediately without calling cloud.
+    if is_local or not existing.get("synced_at"):
+        with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+            conn.execute("DELETE FROM entity_notes WHERE id = ?", (clean_note_id,))
+        return {"ok": True, "deleted": True, "id": clean_note_id}
+
+    target_set_id = str(existing["set_id"] or clean_scope)
+    now = _now_iso()
+    with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+        conn.execute(
+            """
+            UPDATE entity_notes
+            SET deleted_at = ?, updated_at = ?, sync_state = 'pending_delete', sync_error = NULL
+            WHERE id = ?
+            """,
+            (now, now, clean_note_id),
+        )
+
+    try:
+        _mirror_delete(base_root, set_id=target_set_id, note_id=clean_note_id)
+    except BaseException as exc:
+        if isinstance(exc, urllib.error.HTTPError) and exc.code == 403:
+            with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+                _insert_or_replace_row(conn, existing)
+            raise
+        if _is_soft_relay_failure(exc):
+            reason = _relay_error_message(exc)
+            with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+                conn.execute(
+                    "UPDATE entity_notes SET sync_error = ? WHERE id = ?",
+                    (reason, clean_note_id),
+                )
+            return {"ok": True, "deleted": True, "id": clean_note_id, "sync_state": "pending_delete"}
+        raise
+
+    with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+        conn.execute("DELETE FROM entity_notes WHERE id = ?", (clean_note_id,))
+    return {"ok": True, "deleted": True, "id": clean_note_id, "sync_state": "synced"}

@@ -221,6 +221,9 @@ def _notes_response(handler: BaseHTTPRequestHandler, read) -> None:
     except LocalNotesStoreError as error:
         status = HTTPStatus.INTERNAL_SERVER_ERROR
         body = json.dumps({"error": str(error)}).encode()
+    except PermissionError as error:
+        status = HTTPStatus.FORBIDDEN
+        body = json.dumps({"error": str(error)}).encode()
     except KeyError as error:
         status = HTTPStatus.NOT_FOUND
         message = error.args[0] if error.args else str(error)

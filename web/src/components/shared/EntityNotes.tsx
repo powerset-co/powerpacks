@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Lock, Pencil, Trash2, Users } from "lucide-react"
+import { CloudOff, Lock, Pencil, RefreshCw, Trash2, Users } from "lucide-react"
 import { type FormEvent, type KeyboardEvent, useId, useState } from "react"
 
 import { Badge } from "@/components/ui/badge"
@@ -10,6 +10,8 @@ import { cn } from "@/lib/utils"
 
 export type EntityNoteType = "person" | "company"
 export type EntityNoteVisibility = "local" | "set"
+export type EntityNoteSyncState = "local" | "pending_upsert" | "pending_delete" | "synced"
+export type EntityNotesSyncStatus = "local" | "synced" | "pending" | "offline"
 
 export interface EntityNote {
   id: string
@@ -26,6 +28,8 @@ export interface EntityNote {
   can_edit: boolean
   created_at: string
   updated_at: string
+  sync_state?: EntityNoteSyncState
+  sync_error?: string | null
 }
 
 export interface EntityNotesProps {
@@ -38,6 +42,9 @@ export interface EntityNotesProps {
 
 interface NotesListResponse {
   notes: EntityNote[]
+  sync_status?: EntityNotesSyncStatus
+  sync_error?: string | null
+  pending_sync_count?: number
 }
 
 interface NoteResponse {
@@ -54,7 +61,7 @@ async function fetchEntityNotes(
   entityId: string,
   scope: string,
   signal?: AbortSignal,
-): Promise<EntityNote[]> {
+): Promise<NotesListResponse> {
   const params = new URLSearchParams({
     entity_type: entityType,
     entity_id: entityId,
@@ -63,7 +70,12 @@ async function fetchEntityNotes(
   const response = await fetch(`/api/notes?${params.toString()}`, { signal })
   if (!response.ok) throw await failure(response, "Couldn't load notes.")
   const payload = await body<NotesListResponse>(response)
-  return payload.notes
+  return {
+    notes: payload.notes,
+    sync_status: payload.sync_status,
+    sync_error: payload.sync_error ?? null,
+    pending_sync_count: payload.pending_sync_count,
+  }
 }
 
 async function createEntityNote(request: {
@@ -177,10 +189,10 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
       }),
     onSuccess: (created) => {
       setDraft("")
-      queryClient.setQueryData<EntityNote[]>(queryKey, (previous) => [
-        created,
-        ...(previous ?? []).filter((item) => item.id !== created.id),
-      ])
+      queryClient.setQueryData<NotesListResponse>(queryKey, (previous) => ({
+        ...previous,
+        notes: [created, ...(previous?.notes ?? []).filter((item) => item.id !== created.id)],
+      }))
       void queryClient.invalidateQueries({ queryKey })
     },
   })
@@ -196,9 +208,10 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
     onSuccess: (updated) => {
       setEditingId(null)
       setEditingBody("")
-      queryClient.setQueryData<EntityNote[]>(queryKey, (previous) =>
-        (previous ?? []).map((item) => (item.id === updated.id ? updated : item)),
-      )
+      queryClient.setQueryData<NotesListResponse>(queryKey, (previous) => ({
+        ...previous,
+        notes: (previous?.notes ?? []).map((item) => (item.id === updated.id ? updated : item)),
+      }))
       void queryClient.invalidateQueries({ queryKey })
     },
   })
@@ -215,14 +228,17 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
         setEditingId(null)
         setEditingBody("")
       }
-      queryClient.setQueryData<EntityNote[]>(queryKey, (previous) =>
-        (previous ?? []).filter((item) => item.id !== variables.id),
-      )
+      queryClient.setQueryData<NotesListResponse>(queryKey, (previous) => ({
+        ...previous,
+        notes: (previous?.notes ?? []).filter((item) => item.id !== variables.id),
+      }))
       void queryClient.invalidateQueries({ queryKey })
     },
   })
 
-  const notes = notesQuery.data ?? []
+  const notes = notesQuery.data?.notes ?? []
+  const syncStatus = notesQuery.data?.sync_status
+  const syncError = notesQuery.data?.sync_error
   const mutationError = createMutation.error ?? updateMutation.error ?? deleteMutation.error
 
   const submitDraft = () => {
@@ -313,6 +329,28 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
         </p>
       ) : null}
 
+      {!isLocalScope && syncStatus === "offline" ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-background px-2.5 py-1.5 text-[11px] text-muted-foreground"
+          title={syncError ?? undefined}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <CloudOff className="size-3 shrink-0" aria-hidden="true" />
+            <span>Saved locally · cloud sync paused</span>
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={notesQuery.isFetching}
+            onClick={() => void notesQuery.refetch()}
+          >
+            <RefreshCw className="size-3" aria-hidden="true" />
+            <span>Sync now</span>
+          </Button>
+        </div>
+      ) : null}
+
       {notesQuery.isPending ? (
         <p className="m-0 text-xs text-muted-foreground">Loading notes…</p>
       ) : notesQuery.error ? (
@@ -351,6 +389,11 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
                       )}
                       <span>{isLocal ? "Local only" : "Set visible"}</span>
                     </Badge>
+                    {!isLocal && note.sync_state === "pending_upsert" ? (
+                      <Badge variant="muted" title={note.sync_error ?? undefined}>
+                        <span>Pending sync</span>
+                      </Badge>
+                    ) : null}
                     {author ? <span className="font-medium text-foreground">{author}</span> : null}
                     {timestamp ? (
                       <span>

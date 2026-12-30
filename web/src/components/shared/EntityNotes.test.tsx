@@ -365,4 +365,61 @@ describe("EntityNotes", () => {
       )
     })
   })
+
+  it("shows non-blocking local-first sync indicators when cloud relay is offline and clears on manual sync", async () => {
+    let online = false
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = urlOf(input)
+      if (url.startsWith("/api/notes?")) {
+        if (!online) {
+          return Promise.resolve(
+            jsonResponse({
+              notes: [
+                makeNote({
+                  id: "offline-1",
+                  body: "Saved locally while offline",
+                  sync_state: "pending_upsert",
+                  sync_error: "Cloud notes relay unreachable; saved locally.",
+                }),
+              ],
+              sync_status: "offline",
+              sync_error: "Cloud notes relay unreachable; saved locally.",
+              pending_sync_count: 1,
+            }),
+          )
+        }
+        return Promise.resolve(
+          jsonResponse({
+            notes: [
+              makeNote({
+                id: "offline-1",
+                body: "Saved locally while offline",
+                sync_state: "synced",
+                sync_error: null,
+              }),
+            ],
+            sync_status: "synced",
+            sync_error: null,
+            pending_sync_count: 0,
+          }),
+        )
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+
+    renderNotes({ entityType: "company", entityId: "comp-1", scope: "set-team" })
+
+    await screen.findByText("Saved locally while offline")
+    expect(screen.getByText("Saved locally · cloud sync paused")).toBeTruthy()
+    expect(screen.getByText("Pending sync")).toBeTruthy()
+
+    online = true
+    fireEvent.click(screen.getByRole("button", { name: "Sync now" }))
+
+    await waitFor(() => {
+      expect(screen.queryByText("Saved locally · cloud sync paused")).toBeNull()
+      expect(screen.queryByText("Pending sync")).toBeNull()
+    })
+    expect(screen.getByText("Saved locally while offline")).toBeTruthy()
+  })
 })
