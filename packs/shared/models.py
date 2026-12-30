@@ -91,6 +91,8 @@ INDEX_COMPANY = "gpt-5.1"               # company enrichment inside the build
 INDEX_COMPANY_ALONE = "gpt-5.2"         # enrich_companies_checkpointed run by itself
 INDEX_AGES = "gpt-5.1"                  # infer_ages
 INDEX_CEO_FOUNDERS = "gpt-5.1"          # detect_ceo_founders
+INDEX_CAREER_SYNTHESIS = "gpt-6-luna"   # holistic career synthesis for person summary index
+INDEX_CAREER_SYNTHESIS_EFFORT = "none"
 
 # ── Deep Context ───────────────────────────────────────────────────────────────────────────────
 DEEP_CONTEXT_SYNTHESIS = "gpt-6-luna"   # facts from message bundles; as good as gpt-5.2 here, far cheaper

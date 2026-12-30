@@ -40,7 +40,12 @@ from .decisions_rerank import (
     should_disable_recency_penalty,
     should_prune_profile_to_current,
 )
-from .fusion import DEFAULT_VERTICAL_WEIGHTS, blend_prior_scores, fuse_vertical_scores
+from .fusion import (
+    DEFAULT_VERTICAL_WEIGHTS,
+    blend_prior_scores,
+    fuse_vertical_scores,
+    summary_bm25_queries,
+)
 from .jd_scoring import (
     JD_DECISIONS_V2_QUESTIONS,
     JD_DECISIONS_V2_RUBRIC,
@@ -222,6 +227,7 @@ __all__ = [
     "format_traits_for_decisions",
     "fuse_vertical_rows",
     "fuse_vertical_scores",
+    "summary_bm25_queries",
     "get_macro_region",
     "glob_terms",
     "infer_target_family",

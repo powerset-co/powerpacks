@@ -393,12 +393,20 @@ def _tech_skills(row: dict[str, Any], text: str) -> list[str]:
     return skills
 
 
-def build_summary_records(people_rows: list[dict[str, Any]], default_operator_id: str | None = None) -> dict[str, list[dict[str, Any]]]:
+def build_summary_records(
+    people_rows: list[dict[str, Any]],
+    default_operator_id: str | None = None,
+    *,
+    synthesized_summaries: dict[str, str] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
     internal: list[dict[str, Any]] = []
     summaries: list[dict[str, Any]] = []
+    synth_map = synthesized_summaries or {}
     for row in people_rows or []:
         pid = _first(row, "base_id", "person_id", "id") or stable_person_uuid(row)
-        text = _summary_text(row)
+        raw_text = _summary_text(row)
+        synth_text = str(synth_map.get(pid) or "").strip()
+        text = synth_text or raw_text
         internal.append({"id": stable_summary_uuid(pid), "person_id": pid, "base_id": pid, "text": text})
         word_tokens = _word_tokenize(text)
         summaries.append({
