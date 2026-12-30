@@ -797,3 +797,38 @@ it("opens Edit Filters to a hard chip's section on click or pencil edit, and res
   expect(screen.queryByRole("dialog")).toBeNull()
   expect(screen.queryByText("Went to Stanford")).toBeNull()
 })
+
+it("renders Select seniority when seniority_bands is omitted and sends selected bands", () => {
+  const search: PreparedSearch = {
+    ...SEARCH,
+    filters: SEARCH.filters.filter((filter) => filter.key !== "seniority_bands"),
+  }
+  render(<SearchCard search={search} actions={true} />)
+  const trigger = screen.getByRole("button", { name: "Select seniority" })
+  expect(trigger.textContent).toBe("Select seniority")
+  expect(screen.queryByRole("button", { name: "Edit Seniority" })).toBeNull()
+
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole("checkbox", { name: "Director" }))
+  expect(screen.queryByRole("button", { name: "Select seniority" })).toBeNull()
+  expect(screen.getByRole("button", { name: "Edit Seniority" }).textContent).toBe("Edit")
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "Vice President" }))
+  execute()
+  expect(sent()).toEqual({ filters: { seniority_bands: ["vice-president", "director"] } })
+})
+
+it("switches back to Select seniority when all seniority bands are removed", () => {
+  render(<SearchCard search={SEARCH} actions={true} />)
+  expect(screen.getByRole("button", { name: "Edit Seniority" }).textContent).toBe("Edit")
+  expect(screen.queryByRole("button", { name: "Select seniority" })).toBeNull()
+
+  fireEvent.click(screen.getByRole("button", { name: "Remove vice-president" }))
+  fireEvent.click(screen.getByRole("button", { name: "Remove director" }))
+  expect(screen.getByRole("button", { name: "Select seniority" }).textContent).toBe("Select seniority")
+  expect(screen.queryByRole("button", { name: "Edit Seniority" })).toBeNull()
+
+  fireEvent.click(screen.getByRole("button", { name: "Reset" }))
+  expect(screen.getByRole("button", { name: "Edit Seniority" }).textContent).toBe("Edit")
+  expect(screen.queryByRole("button", { name: "Select seniority" })).toBeNull()
+})

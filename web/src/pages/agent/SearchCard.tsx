@@ -369,7 +369,7 @@ function TextAdd({
   )
 }
 
-/** "⌄ Edit" opening a checkbox list over a fixed vocabulary (seniority bands, degrees). */
+/** "⌄ Select …" when empty, or "⌄ Edit" when populated, opening a checkbox list over a fixed vocabulary. */
 function OptionsEdit({
   label,
   options,
@@ -383,12 +383,14 @@ function OptionsEdit({
   selected: string[]
   onChange: (selected: string[]) => void
 }) {
+  const empty = selected.length === 0
+  const triggerLabel = empty ? `Select ${label.toLowerCase()}` : "Edit"
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" aria-label={`Edit ${label}`} className={BADGE_ACTION}>
+        <button type="button" aria-label={empty ? triggerLabel : `Edit ${label}`} className={BADGE_ACTION}>
           <ChevronDown className="size-3" />
-          Edit
+          {triggerLabel}
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-48 p-0" align="start">
