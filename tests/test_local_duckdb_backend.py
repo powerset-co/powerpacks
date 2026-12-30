@@ -331,15 +331,16 @@ class LocalDuckDBFixtureMixin:
                     summary_tokens varchar[],
                     phrase_tokens varchar[],
                     word_tokens varchar[],
-                    vector double[]
+                    vector double[],
+                    career_synthesis_version varchar
                 )
                 """
             )
             con.executemany(
-                "insert into local_summaries values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "insert into local_summaries values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
-                    ("person-founder", "person-founder", "person-founder", "Founder with product leadership background", ["Product", "Go"], ["op1"], ["founder", "product"], ["founder product"], ["founder", "product", "startup"], [1.0, 0.0, 0.0]),
-                    ("person-engineer", "person-engineer", "person-engineer", "Backend engineer building Python services", ["Python", "DuckDB", "Kubernetes"], ["op1"], ["backend", "engineer", "python"], ["backend engin"], ["backend", "engineer", "python", "duckdb"], [0.0, 1.0, 0.0]),
+                    ("person-founder", "person-founder", "person-founder", "Founder with product leadership background", ["Product", "Go"], ["op1"], ["founder", "product"], ["founder product"], ["founder", "product", "startup"], [1.0, 0.0, 0.0], "v3_synth_v3"),
+                    ("person-engineer", "person-engineer", "person-engineer", "Backend engineer building Python services", ["Python", "DuckDB", "Kubernetes"], ["op1"], ["backend", "engineer", "python"], ["backend engin"], ["backend", "engineer", "python", "duckdb"], [0.0, 1.0, 0.0], "v3_synth_v3"),
                 ],
             )
 
