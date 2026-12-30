@@ -27,6 +27,8 @@ from packs.indexing.lib.artifacts import (  # noqa: E402
     build_location_corpus,
     build_summary_records,
 )
+from packs.indexing.lib.career_synthesis import synthesize_career_summaries  # noqa: E402
+from packs.indexing.lib.identity import stable_person_uuid  # noqa: E402
 from packs.indexing.lib.company_locations import backfill_company_locations_from_rapidapi  # noqa: E402
 from packs.indexing.lib.contracts import (  # noqa: E402
     count_defaulted_numeric,
@@ -134,6 +136,7 @@ def paths(rd: Path) -> dict[str, Path]:
         "people_education": rd / "education/people_education.jsonl",
         "locations_corpus": rd / "location/locations_corpus.jsonl",
         "summary_internal": rd / "summaries/summary_records.jsonl",
+        "career_syntheses": rd / "summaries/career_syntheses.jsonl",
         "people_records": rd / "records/people.records.parquet",
         "people_record_hashes": rd / "records/people.records.hashes.json",
         "companies_records": rd / "records/companies.records.parquet",
@@ -2229,8 +2232,44 @@ def step_profiles(ledger: dict[str, Any], ps: dict[str, Path]) -> tuple[dict[str
     return {"profiles": str(ps["profiles"])}, stats
 
 
+def _load_company_synthesis_lookup(ps: dict[str, Path]) -> dict[str, dict[str, Any]]:
+    lookup: dict[str, dict[str, Any]] = {}
+    corpus_path = ps.get("companies_corpus_v3")
+    if not corpus_path or not corpus_path.exists():
+        return lookup
+    for row in _iter_jsonl(corpus_path):
+        for key in (
+            str(row.get("company_urn") or row.get("id") or "").strip(),
+            " ".join(str(row.get("company_name") or row.get("name") or "").strip().lower().split()),
+        ):
+            if key and key not in lookup:
+                lookup[key] = row
+    return lookup
+
+
 def step_summary(ledger: dict[str, Any], ps: dict[str, Path]) -> tuple[dict[str, str], dict[str, Any]]:
-    result = build_summary_records(read_jsonl(ps["profiles"]), ledger.get("default_operator_id"))
+    profiles = read_jsonl(ps["profiles"])
+    company_lookup = _load_company_synthesis_lookup(ps)
+    seed_cache = _cache_path(ledger, "career_syntheses_input", "summaries/career_syntheses.jsonl")
+    allow_llm = bool(
+        os.environ.get("OPENAI_API_KEY")
+        and str(ledger.get("embedding_provider") or "openai").strip().lower() not in {"mock", "hash", "offline"}
+        and str(os.environ.get("POWERPACKS_DISABLE_CAREER_SYNTHESIS") or "").strip().lower() not in {"1", "true", "yes"}
+    )
+    synthesized_map, synth_stats = synthesize_career_summaries(
+        profiles,
+        person_id_fn=lambda row: str(row.get("base_id") or row.get("person_id") or row.get("id") or "").strip() or stable_person_uuid(row),
+        company_lookup=company_lookup,
+        cache_path=ps["career_syntheses"],
+        seed_cache_paths=[seed_cache] if seed_cache else (),
+        allow_llm=allow_llm,
+        concurrency=openai_concurrency(ledger),
+    )
+    result = build_summary_records(
+        profiles,
+        ledger.get("default_operator_id"),
+        synthesized_summaries=synthesized_map,
+    )
     contract = load_search_contract("turbopuffer/summaries.namespace.json")
     records = [normalize_record_for_contract(row, contract) for row in result["summaries"]]
     write_jsonl(ps["summary_internal"], result["internal_text"])
@@ -2244,7 +2283,12 @@ def step_summary(ledger: dict[str, Any], ps: dict[str, Path]) -> tuple[dict[str,
             record["tech_skills"] = skill_map.get(record["id"], record.get("tech_skills", []))
     write_jsonl(ps["person_tech_skills"], skills_rows)
     record_diff = write_record_parquet_with_hashes(ps["summaries_records"], records, ps["summaries_record_hashes"], id_fields=("id", "person_id"))
-    stats = {"summaries": len(records), "person_tech_skills": len(records), "defaulted_numeric_fields": {"summaries": count_defaulted_numeric(result["summaries"], contract)}}
+    stats = {
+        "summaries": len(records),
+        "person_tech_skills": len(records),
+        "career_synthesis": synth_stats,
+        "defaulted_numeric_fields": {"summaries": count_defaulted_numeric(result["summaries"], contract)},
+    }
     stats["record_diff"] = record_diff
     write_stats(ledger, "build_summary_records", stats)
     return {"summaries": str(ps["summaries_records"])}, stats

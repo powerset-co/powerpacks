@@ -145,7 +145,7 @@ class PackageBoundaryTests(unittest.TestCase):
 
         allowed = {
             "__future__", "re", "typing", "dataclasses", "collections", "math",
-            "json", "asyncio", "csv", "importlib", "io", "unicodedata",
+            "json", "asyncio", "csv", "gzip", "importlib", "io", "unicodedata",
             "datetime", "decimal", "html",
         }
         for path in (ROOT / "packs/search/core").glob("*.py"):
