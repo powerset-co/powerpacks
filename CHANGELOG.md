@@ -1,5 +1,30 @@
 # Changelog
 
+## [3.89.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.88.0...powerpacks-v3.89.0) (2026-12-30)
+
+
+### Features
+
+* **location:** expand city_to_metro to 4,283 entries, fix dirty city/metro parsing, and track unmapped cities ([#1395](https://github.com/powerset-co/powerpacks/issues/1395)) ([9154699](https://github.com/powerset-co/powerpacks/commit/91546992be65fb41b20678fd8e81e45ac63fb3af))
+* **search,indexing:** holistic Career Synthesis summaries and summary-primary fusion weights ([#1398](https://github.com/powerset-co/powerpacks/issues/1398)) ([843b71b](https://github.com/powerset-co/powerpacks/commit/843b71b933cd92df385daf20bb30ca36f9a50939))
+* **web:** make feedback trigger a compact square icon-only button ([#1396](https://github.com/powerset-co/powerpacks/issues/1396)) ([535b4bd](https://github.com/powerset-co/powerpacks/commit/535b4bd1891be71f6190367cdb705778975509fe))
+* **web:** make feedback widget dockable and draggable to left or right side ([#1380](https://github.com/powerset-co/powerpacks/issues/1380)) ([8081f63](https://github.com/powerset-co/powerpacks/commit/8081f63186a949303ea3e549d1e7fc2fd0b318f4))
+* **web:** make seniority selector explicit when query omits seniority ([#1387](https://github.com/powerset-co/powerpacks/issues/1387)) ([7c68f59](https://github.com/powerset-co/powerpacks/commit/7c68f59009d4c77570ff99292d0037091a43f4d1))
+
+
+### Bug Fixes
+
+* **location:** replace LLM city_to_metro with deterministic GeoNames + US Census CBSA map ([#1397](https://github.com/powerset-co/powerpacks/issues/1397)) ([b2a16d7](https://github.com/powerset-co/powerpacks/commit/b2a16d713ec0ce221b0e897e50f1f79d1edd105e))
+* perf(search): fast-path filter modifications on /agent without full ([#1382](https://github.com/powerset-co/powerpacks/issues/1382)) ([9275a9d](https://github.com/powerset-co/powerpacks/commit/9275a9d9de176703d1d277b650189bfb8f6fbf43))
+* **search:** resolve top 4 systemic search recall gaps ([#1393](https://github.com/powerset-co/powerpacks/issues/1393)) ([9fd847e](https://github.com/powerset-co/powerpacks/commit/9fd847ee3dd69e951ce90831396a17803e10b073))
+* **search:** retry and isolate partial person-attribution failures ([#1391](https://github.com/powerset-co/powerpacks/issues/1391)) ([a4aa18d](https://github.com/powerset-co/powerpacks/commit/a4aa18dcb15098f98e9bd5ca635e9d261958ff13))
+* **search:** stop widening state filters to country and showing 'Based i ([#1383](https://github.com/powerset-co/powerpacks/issues/1383)) ([adef856](https://github.com/powerset-co/powerpacks/commit/adef856b036326bbc4f4cc0fb8a2f7bd7045579e))
+* **web:** prevent running chat messages from bleeding into New chat ([#1384](https://github.com/powerset-co/powerpacks/issues/1384)) ([d0df80d](https://github.com/powerset-co/powerpacks/commit/d0df80d51dc1c6982093d4127a17964f3ba8456d))
+* **web:** show current temporal on location hard traits and allow editin ([#1385](https://github.com/powerset-co/powerpacks/issues/1385)) ([d1f87b6](https://github.com/powerset-co/powerpacks/commit/d1f87b632a7742a8fea3d1c5dc7245ca6d7a6a4c))
+* **web:** show unknown-warmth indicator for unscored connected people ([#1390](https://github.com/powerset-co/powerpacks/issues/1390)) ([531c496](https://github.com/powerset-co/powerpacks/commit/531c4960ce39ef0194745a714175a6d7970d8dbc))
+* **web:** stop querying /searches/api/search.json before prepared search materializes ([#1381](https://github.com/powerset-co/powerpacks/issues/1381)) ([28fd20e](https://github.com/powerset-co/powerpacks/commit/28fd20e72678dc30db6041405cc909acde7ac691))
+* **web:** unify People row hover background and remove name underline ([#1379](https://github.com/powerset-co/powerpacks/issues/1379)) ([094056d](https://github.com/powerset-co/powerpacks/commit/094056d3d360439af1f7d2c744a5a08b91f069d9))
+
 ## [3.88.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.87.0...powerpacks-v3.88.0) (2026-12-23)
 
 
