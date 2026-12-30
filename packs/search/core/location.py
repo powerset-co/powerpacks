@@ -12,6 +12,7 @@ in ``packs/search/core/data/location/`` and is loaded through
 from __future__ import annotations
 
 import csv
+import gzip
 import importlib.resources as pkg_resources
 import io
 import json
@@ -21,6 +22,7 @@ from typing import Any
 
 _DATA_PACKAGE = "packs.search.core.data.location"
 _MAPPING_FILENAME = "location_normalization_map.json"
+_GEO_MAP_FILENAME = "geo_city_to_metro.json.gz"
 _COUNTRY_CSV_FILENAME = "country_macro_region.csv"
 
 US_STATE_ABBREV_TO_FULL: dict[str, str] = {
@@ -133,6 +135,89 @@ _KNOWN_FULL_STATES_BY_FOLDED: dict[str, str] = {}
 
 METRO_PATTERN = re.compile(r"(?:metropolitan|metro|greater |bay area| area$)", re.IGNORECASE)
 _DIRTY_STATE_METRO_RE = re.compile(r"\s+(?:metropolitan\s+area|metro\s+area|area)$", re.IGNORECASE)
+_STATE_TRAILING_ZIP_RE = re.compile(r"\s+\d{5}(?:-\d{4})?$")
+_STATE_PAREN_ABBREV_RE = re.compile(r"\s*\([A-Za-z]{2,3}\)\s*$")
+_LLM_PROSE_JUNK_RE = re.compile(
+    r"(?:\bcandidate\s+(?:cities|locations|profiles)\b|\bmost\s+likely\s*:|\bnot\s+uniquely\s+determined\b|\bambiguous\s+candidates\s*:|\blinkedin\b)",
+    re.IGNORECASE,
+)
+
+_US_STATE_TYPOS: dict[str, str] = {
+    "californa": "California",
+    "califorina": "California",
+    "califonia": "California",
+    "massachusets": "Massachusetts",
+    "massachusettes": "Massachusetts",
+    "pennsylvannia": "Pennsylvania",
+    "pennsylania": "Pennsylvania",
+    "conecticut": "Connecticut",
+    "conneticut": "Connecticut",
+    "illinios": "Illinois",
+    "illnois": "Illinois",
+    "flordia": "Florida",
+    "washinton": "Washington",
+    "virgina": "Virginia",
+    "new jersy": "New Jersey",
+    "michagan": "Michigan",
+}
+
+_NON_CITY_COUNTRIES_FOLDED: frozenset[str] = frozenset({
+    "united states",
+    "united states of america",
+    "usa",
+    "united kingdom",
+    "uk",
+    "canada",
+    "india",
+    "australia",
+    "france",
+    "germany",
+    "china",
+    "brazil",
+    "mexico",
+    "spain",
+    "italy",
+    "japan",
+    "south korea",
+    "netherlands",
+    "switzerland",
+    "sweden",
+    "israel",
+    "ireland",
+    "united arab emirates",
+})
+
+_US_STATE_NOT_PROMOTED_FROM_CITY: frozenset[str] = frozenset({
+    "new york",
+    "washington",
+    "district of columbia",
+    "puerto rico",
+})
+
+_UNAMBIGUOUS_US_CITY_STATE_PAIRS: frozenset[tuple[str, str]] = frozenset({
+    ("new york", "new york"),
+    ("brooklyn", "new york"),
+    ("manhattan", "new york"),
+    ("queens", "new york"),
+    ("bronx", "new york"),
+    ("san francisco", "california"),
+    ("los angeles", "california"),
+    ("palo alto", "california"),
+    ("menlo park", "california"),
+    ("mountain view", "california"),
+    ("san jose", "california"),
+    ("san diego", "california"),
+    ("chicago", "illinois"),
+    ("boston", "massachusetts"),
+    ("seattle", "washington"),
+    ("austin", "texas"),
+    ("dallas", "texas"),
+    ("houston", "texas"),
+    ("miami", "florida"),
+    ("atlanta", "georgia"),
+    ("denver", "colorado"),
+    ("philadelphia", "pennsylvania"),
+})
 
 COUNTRY_ALIASES: dict[str, str] = {
     "us": "United States",
@@ -146,6 +231,8 @@ COUNTRY_ALIASES: dict[str, str] = {
     "macao sar": "Macao",
     "macau sar": "Macao",
     "macau": "Macao",
+    "turkiye": "Turkey",
+    "uae": "United Arab Emirates",
 }
 
 CANONICAL_MACRO_REGIONS: dict[str, str] = {
@@ -256,6 +343,10 @@ _LATIN_TRANSLIT = str.maketrans({
     "đ": "d",
     "ð": "d",
     "þ": "th",
+    "ı": "i",
+    "\u2018": "'",
+    "\u2019": "'",
+    "\u02bc": "'",
 })
 
 _mapping_cache: dict[str, Any] | None = None
@@ -276,6 +367,9 @@ _exonym_cache: (
     | None
 ) = None
 _metro_vocab_cache: dict[str, str] | None = None
+_geo_map_cache: dict[str, Any] | None = None
+_geo_non_metro_cache: tuple[frozenset[str], frozenset[str]] | None = None
+_US_FULL_STATES_FOLDED: frozenset[str] = frozenset()
 
 
 def _clean(value: Any) -> str:
@@ -308,12 +402,14 @@ def fold_location(value: Any) -> str:
 for _table in STATE_MAPS_BY_COUNTRY.values():
     for _full in _table.values():
         _KNOWN_FULL_STATES_BY_FOLDED[fold_location(_full)] = _full
+_US_FULL_STATES_FOLDED = frozenset(fold_location(_full) for _full in US_STATE_ABBREV_TO_FULL.values())
 
 
 def clear_location_caches() -> None:
     """Reset in-memory caches (primarily for isolated unit tests)."""
     global _mapping_cache, _country_cache, _continent_cache
     global _city_metro_cache, _exonym_cache, _metro_vocab_cache, _non_metro_cache
+    global _geo_map_cache, _geo_non_metro_cache
     _mapping_cache = None
     _country_cache = None
     _continent_cache = None
@@ -321,12 +417,44 @@ def clear_location_caches() -> None:
     _exonym_cache = None
     _metro_vocab_cache = None
     _non_metro_cache = None
+    _geo_map_cache = None
+    _geo_non_metro_cache = None
 
 
 def read_location_data_text(filename: str) -> str:
     """Read a packaged location data file via importlib.resources."""
     resource = pkg_resources.files(_DATA_PACKAGE).joinpath(filename)
     return resource.read_text(encoding="utf-8")
+
+
+def _load_geo_city_map() -> dict[str, Any]:
+    """Lazily load canonical GeoNames + US Census CBSA lookup (stdlib gzip+json)."""
+    global _geo_map_cache
+    if _geo_map_cache is not None:
+        return _geo_map_cache
+    resource = pkg_resources.files(_DATA_PACKAGE).joinpath(_GEO_MAP_FILENAME)
+    raw_bytes = gzip.decompress(resource.read_bytes())
+    _geo_map_cache = json.loads(raw_bytes.decode("utf-8"))
+    return _geo_map_cache
+
+
+def _geo_non_metro_sets() -> tuple[frozenset[str], frozenset[str]]:
+    """Return (exact_non_metro_keys, city_country_non_metro_keys) from geo_city_to_metro.json.gz."""
+    global _geo_non_metro_cache
+    if _geo_non_metro_cache is not None:
+        return _geo_non_metro_cache
+    non_metro = _load_geo_city_map().get("non_metro") or []
+    exact_set: set[str] = set()
+    by_country_set: set[str] = set()
+    for item in non_metro:
+        if not item:
+            continue
+        exact_set.add(item)
+        parts = item.split("|")
+        if len(parts) == 3 and parts[0] and parts[2]:
+            by_country_set.add(f"{parts[0]}|{parts[2]}")
+    _geo_non_metro_cache = (frozenset(exact_set), frozenset(by_country_set))
+    return _geo_non_metro_cache
 
 
 def load_location_mapping() -> dict[str, Any]:
@@ -497,8 +625,23 @@ def expand_state(state: Any, country: Any = "") -> str:
         if known:
             text = known
 
-    upper = text.upper()
+    # Clean trailing ZIP codes ("CA 94107" -> "CA") and parenthetical codes ("California (CA)" -> "California")
+    no_zip = _STATE_TRAILING_ZIP_RE.sub("", text).strip()
+    if no_zip and no_zip != text:
+        text = no_zip
+    no_paren = _STATE_PAREN_ABBREV_RE.sub("", text).strip()
+    if no_paren and no_paren != text:
+        known = _KNOWN_FULL_STATES_BY_FOLDED.get(fold_location(no_paren))
+        if known:
+            text = known
+
     norm_country = normalize_country(country)
+    if norm_country in ("", "United States"):
+        typo_fix = _US_STATE_TYPOS.get(fold_location(text))
+        if typo_fix:
+            text = typo_fix
+
+    upper = text.upper()
     if norm_country:
         table = STATE_MAPS_BY_COUNTRY.get(norm_country)
         if not table:
@@ -776,8 +919,52 @@ def _resolve_metro(value: str) -> tuple[dict[str, Any], str] | None:
     return None
 
 
+def _city_lookup_variants(city_key: str) -> list[str]:
+    """Return city_key plus clean 'city of X' / 'X city' stripped variants."""
+    variants = [city_key]
+    if city_key.startswith("city of ") and len(city_key) > 8:
+        trimmed = city_key[8:].strip()
+        if trimmed:
+            variants.append(trimmed)
+    if city_key.endswith(" city") and len(city_key) > 5:
+        trimmed = city_key[:-5].strip()
+        if trimmed:
+            variants.append(trimmed)
+    return variants
+
+
+def _geo_metros_for_city(city_key: str, state_key: str, country_key: str) -> list[str]:
+    """Deterministic GeoNames + US Census CBSA lookup (fallback after curated city_to_metro)."""
+    if not city_key or not country_key:
+        return []
+    geo = _load_geo_city_map()
+    metros: list[str] = geo.get("metros") or []
+    exact: dict[str, int] = geo.get("exact") or {}
+    by_country: dict[str, int] = geo.get("by_country") or {}
+
+    variants = _city_lookup_variants(city_key)
+    if state_key:
+        for cand in variants:
+            idx = exact.get(f"{cand}|{state_key}|{country_key}")
+            if idx is not None:
+                return [metros[idx]]
+
+    # For US with a valid US full state name, NEVER fall back across states
+    # (prevents Portland, Maine -> Portland OR or Pasadena, Texas -> Los Angeles).
+    if country_key == "united states" and state_key in _US_FULL_STATES_FOLDED:
+        return []
+
+    for cand in variants:
+        if _is_ambiguous_city(cand, country_key):
+            continue
+        idx = by_country.get(f"{cand}|{country_key}")
+        if idx is not None:
+            return [metros[idx]]
+    return []
+
+
 def _metros_for_city(city: str, state: str, country: str) -> list[str]:
-    """Authoritative city -> metro lookup via city_to_metro (no _metro_inverse)."""
+    """Authoritative city -> metro lookup via curated city_to_metro + canonical GeoNames/CBSA map."""
     if not city:
         return []
     city_key = fold_location(city)
@@ -787,22 +974,37 @@ def _metros_for_city(city: str, state: str, country: str) -> list[str]:
     hit = exact.get((city_key, state_key, country_key))
     if hit:
         return list(hit)
+
+    # Try exact GeoNames/CBSA match before looser curated fallbacks when state+country are both known
+    if state_key and country_key:
+        geo_hit = _geo_metros_for_city(city_key, state_key, country_key)
+        if geo_hit:
+            return geo_hit
+
     entries = by_city.get(city_key, [])
-    if not entries:
-        return []
-    if state_key and not country_key:
-        matches = [entry for entry in entries if entry[0] == state_key]
-        if len(matches) == 1:
-            return list(matches[0][2])
-        return []
-    if country_key and not state_key:
-        if _is_ambiguous_city(city_key, country_key):
+    if entries:
+        if state_key and not country_key:
+            matches = [entry for entry in entries if entry[0] == state_key]
+            if len(matches) == 1:
+                return list(matches[0][2])
             return []
-        matches = [entry for entry in entries if entry[1] == country_key]
-        metros = {_clean(m) for _, _, vals in matches for m in vals if _clean(m)}
-        if len(metros) == 1:
-            return [next(iter(metros))]
-        return []
+        if country_key and not state_key:
+            if not _is_ambiguous_city(city_key, country_key):
+                matches = [entry for entry in entries if entry[1] == country_key]
+                metros = {_clean(m) for _, _, vals in matches for m in vals if _clean(m)}
+                if len(metros) == 1:
+                    return [next(iter(metros))]
+        elif country_key and state_key:
+            # Dirty/non-US province fallback on curated entries (never cross valid US states)
+            if not (country_key == "united states" and state_key in _US_FULL_STATES_FOLDED):
+                if not _is_ambiguous_city(city_key, country_key):
+                    matches = [entry for entry in entries if entry[1] == country_key]
+                    metros = {_clean(m) for _, _, vals in matches for m in vals if _clean(m)}
+                    if len(metros) == 1:
+                        return [next(iter(metros))]
+
+    if country_key:
+        return _geo_metros_for_city(city_key, state_key, country_key)
     return []
 
 
@@ -861,7 +1063,14 @@ def unambiguous_metro_areas_for_city(
         for metro in values
         if _clean(metro)
     }
-    return [next(iter(metros))] if len(metros) == 1 else []
+    if len(metros) == 1:
+        return [next(iter(metros))]
+    if len(metros) > 1:
+        return []
+    # Fall back to canonical GeoNames/CBSA map when curated city_to_metro has no entry
+    if country_key:
+        return _geo_metros_for_city(city_key, state_key, country_key)
+    return []
 
 
 def metro_vocabulary() -> dict[str, str]:
@@ -872,6 +1081,10 @@ def metro_vocabulary() -> dict[str, str]:
 
     mapping = load_location_mapping()
     vocab: dict[str, str] = {}
+    for value in _load_geo_city_map().get("metros") or []:
+        cleaned = _clean(value)
+        if cleaned:
+            vocab[fold_location(cleaned)] = cleaned
     for raw_key, fix in (mapping.get("metro_to_city") or {}).items():
         if not isinstance(fix, dict):
             continue
@@ -913,6 +1126,12 @@ def normalize_location_fields(
     raw_metros = _as_list(metro_areas)
     metros: list[str] = []
 
+    # Drop absurd LLM disambiguation prose accidentally stored in location fields
+    if city_text and (len(city_text) > 80 and _LLM_PROSE_JUNK_RE.search(city_text)):
+        city_text = ""
+    if country_text and (len(country_text) > 60 and _LLM_PROSE_JUNK_RE.search(country_text)):
+        country_text = ""
+
     # Normalize any incoming raw metro_areas strings into canonical metros
     for raw_m in raw_metros:
         resolved = _resolve_metro(raw_m)
@@ -937,9 +1156,15 @@ def normalize_location_fields(
                 city_text, state_text, country_text = _apply_fix(metro[0], city_text, state_text, country_text)
             _append_unique(metros, metro[1])
 
-    # Folded lookup for city_overrides (fixes case/accent sensitivity)
+    # Expand state before city_overrides so e.g. city="York", state="NY" hits "york|new york"
+    country_text = normalize_country(country_text)
+    state_expanded_early = expand_state(state_text, country_text)
     override_key = f"{fold_location(city_text)}|{fold_location(state_text)}"
     override = (mapping.get("city_overrides") or {}).get(override_key)
+    if not override and state_expanded_early != state_text:
+        override = (mapping.get("city_overrides") or {}).get(
+            f"{fold_location(city_text)}|{fold_location(state_expanded_early)}"
+        )
     if override:
         if isinstance(override, str):
             city_text = override
@@ -969,14 +1194,30 @@ def normalize_location_fields(
                 if known_state and (not country_text or known_state in (STATE_MAPS_BY_COUNTRY.get(country_text) or {}).values()):
                     city_text = head.strip()
                     state_text = known_state
-    # Clear country-as-city junk (e.g. city="United States", country="United States")
+    # Clear country-as-city junk (both matching country and major countries stored in city slot)
     # while preserving real city-states (Singapore, Hong Kong, Monaco, Macao, Vatican City).
-    if city_text and country_text and fold_location(city_text) == fold_location(country_text):
-        if fold_location(city_text) not in {fold_location(cs) for cs in CITY_STATES}:
+    if city_text:
+        city_folded_check = fold_location(city_text)
+        city_state_folded = {fold_location(cs) for cs in CITY_STATES}
+        if city_folded_check not in city_state_folded:
+            if (country_text and city_folded_check == fold_location(country_text)) or (
+                city_folded_check in _NON_CITY_COUNTRIES_FOLDED
+            ):
+                city_text = ""
+    # Promote US state stored in city when state is empty (e.g. city="California", state="", country="US")
+    if city_text and not state_text and country_text == "United States":
+        cf = fold_location(city_text)
+        if cf in _US_FULL_STATES_FOLDED and cf not in _US_STATE_NOT_PROMOTED_FROM_CITY:
+            state_text = _KNOWN_FULL_STATES_BY_FOLDED.get(cf, city_text)
             city_text = ""
+    # Fix contradictory non-US country for unambiguous major US (city, state) pairs
+    # (e.g. city="San Francisco", state="California", country="United Kingdom" -> United States)
+    if city_text and state_text and country_text and country_text != "United States":
+        if (fold_location(city_text), fold_location(state_text)) in _UNAMBIGUOUS_US_CITY_STATE_PAIRS:
+            country_text = "United States"
     city_text = resolve_city_alias(city_text, country=country_text)
 
-    # Authoritative city -> metro assignment (city_to_metro only; never _metro_inverse)
+    # Authoritative city -> metro assignment (curated city_to_metro + GeoNames/CBSA)
     for mapped_metro in _metros_for_city(city_text, state_text, country_text):
         _append_unique(metros, mapped_metro)
 
@@ -992,17 +1233,24 @@ def normalize_location_fields(
 
 
 def is_known_non_metro_city(city: Any, state: Any = "", country: Any = "") -> bool:
-    """Return True if (city, state, country) was explicitly verified as outside any canonical metro."""
+    """Return True if (city, state, country) is a verified non-metro city (GeoNames or curated)."""
     city_key = fold_location(city)
     if not city_key:
         return True
     norm_country = normalize_country(country)
     state_key = fold_location(expand_state(_clean(state), norm_country))
     country_key = fold_location(norm_country)
-    non_metros = load_location_mapping().get("no_metro_cities") or []
-    # Lazily check folded pipe keys
     key = f"{city_key}|{state_key}|{country_key}"
-    return key in _non_metro_set(non_metros)
+    non_metros = load_location_mapping().get("no_metro_cities") or []
+    if non_metros and key in _non_metro_set(non_metros):
+        return True
+    geo_exact, geo_by_country = _geo_non_metro_sets()
+    if key in geo_exact:
+        return True
+    if country_key and not (country_key == "united states" and state_key in _US_FULL_STATES_FOLDED):
+        if f"{city_key}|{country_key}" in geo_by_country:
+            return True
+    return False
 
 
 _non_metro_cache: frozenset[str] | None = None
