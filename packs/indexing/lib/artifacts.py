@@ -398,6 +398,7 @@ def build_summary_records(
     default_operator_id: str | None = None,
     *,
     synthesized_summaries: dict[str, str] | None = None,
+    career_synthesis_version: str = "v3_synth_v3",
 ) -> dict[str, list[dict[str, Any]]]:
     internal: list[dict[str, Any]] = []
     summaries: list[dict[str, Any]] = []
@@ -407,7 +408,13 @@ def build_summary_records(
         raw_text = _summary_text(row)
         synth_text = str(synth_map.get(pid) or "").strip()
         text = synth_text or raw_text
-        internal.append({"id": stable_summary_uuid(pid), "person_id": pid, "base_id": pid, "text": text})
+        internal.append({
+            "id": stable_summary_uuid(pid),
+            "person_id": pid,
+            "base_id": pid,
+            "text": text,
+            "career_synthesis_version": career_synthesis_version if synth_text else "",
+        })
         word_tokens = _word_tokenize(text)
         summaries.append({
             "id": pid,

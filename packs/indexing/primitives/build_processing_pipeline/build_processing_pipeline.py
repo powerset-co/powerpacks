@@ -26,9 +26,9 @@ from packs.indexing.lib.artifacts import (  # noqa: E402
     build_education_corpus,
     build_location_corpus,
     build_summary_records,
+    stable_person_uuid,
 )
-from packs.indexing.lib.career_synthesis import synthesize_career_summaries  # noqa: E402
-from packs.indexing.lib.identity import stable_person_uuid  # noqa: E402
+from packs.indexing.lib.career_synthesis import CAREER_SYNTHESIS_VERSION, synthesize_career_summaries  # noqa: E402
 from packs.indexing.lib.company_locations import backfill_company_locations_from_rapidapi  # noqa: E402
 from packs.indexing.lib.contracts import (  # noqa: E402
     count_defaulted_numeric,
@@ -87,7 +87,7 @@ STEP_DEPENDENCIES: dict[str, tuple[str, ...]] = {
         "infer_ages",
     ),
     "build_unified_profiles": ("flatten_people",),
-    "build_summary_records": ("build_unified_profiles",),
+    "build_summary_records": ("build_unified_profiles", "build_company_corpus"),
     "embed_summaries": ("build_summary_records",),
     "build_vectors": ("build_people_records", "embed_companies", "embed_summaries"),
     "validate_contracts": ("build_vectors", "build_education_corpus", "build_location_corpus"),
@@ -95,6 +95,7 @@ STEP_DEPENDENCIES: dict[str, tuple[str, ...]] = {
 DEFAULT_PIPELINE_WORKERS = 4
 
 CHAT_MODEL_PRICES_PER_1K_USD = {
+    "gpt-6-luna": {"input": 0.00010, "output": 0.00050},
     "gpt-5.2": {"input": 0.00175, "output": 0.01400},
     "gpt-5.2-chat-latest": {"input": 0.00175, "output": 0.01400},
     "gpt-5.1": {"input": 0.00125, "output": 0.01000},
@@ -744,7 +745,7 @@ def restore_stage_artifacts_from_records(rd: Path) -> dict[str, Any]:
         tech_skill_rows.append({"person_id": person_id, "tech_skills": row.get("tech_skills") or []})
         vector = _vector_value(row)
         if vector:
-            summary_embedding_rows.append({"person_id": person_id, "embedding": vector})
+            summary_embedding_rows.append({"person_id": person_id, "text": text, "embedding": vector})
     if summary_internal_rows and not _artifact_has_rows(ps["summary_internal"]):
         write_jsonl(ps["summary_internal"], summary_internal_rows)
         restored["summary_internal"] = {"path": str(ps["summary_internal"]), "rows": len(summary_internal_rows)}
@@ -950,6 +951,7 @@ def estimate_costs(args: argparse.Namespace, people: list[dict[str, Any]], compa
     role_emb = _arg_artifact(args, "role_input_embeddings", "roles/roles_with_embeddings.parquet")
     company_input = _arg_artifact(args, "company_input_classifications", "company/companies_corpus_v3.jsonl")
     company_emb = _arg_artifact(args, "company_input_embeddings", "company/company_embeddings_v3.parquet")
+    career_syn_input = _arg_artifact(args, "career_syntheses_input", "summaries/career_syntheses.jsonl")
     summary_emb = _arg_artifact(args, "summary_input_embeddings", "unified/summary_embeddings.parquet")
     role_provider = str(getattr(args, "role_provider", "openai") or "openai")
     company_provider = "openai" if str(getattr(args, "company_provider", "openai") or "openai") == "llm" else str(getattr(args, "company_provider", "openai") or "openai")
@@ -1090,7 +1092,32 @@ def estimate_costs(args: argparse.Namespace, people: list[dict[str, Any]], compa
     company_embedding_stage["artifact_coverage"]["skipped_unresolved"] = len(company_skipped_rows)
 
     profile_rows = build_unified_profiles(people)
-    summary_rows = build_summary_records(profile_rows, getattr(args, "default_operator_id", None))["internal_text"]
+    cached_synths, _synth_est = synthesize_career_summaries(
+        profile_rows,
+        person_id_fn=lambda row: str(row.get("base_id") or row.get("person_id") or row.get("id") or "").strip() or stable_person_uuid(row),
+        seed_cache_paths=[Path(career_syn_input)] if career_syn_input else (),
+        allow_llm=False,
+    )
+    synth_required_ids = {
+        str(row.get("base_id") or row.get("person_id") or row.get("id") or "").strip() or stable_person_uuid(row)
+        for row in profile_rows
+    }
+    synth_available_ids = set(cached_synths) | _processed_person_ids(output_dir)
+    synth_uncached_ids = synth_required_ids - synth_available_ids
+    synth_stage = _chat_cost_stage(
+        provider=role_provider,
+        model=models.INDEX_CAREER_SYNTHESIS,
+        calls=len(synth_uncached_ids),
+        input_tokens=len(synth_uncached_ids) * 650,
+        output_tokens=len(synth_uncached_ids) * 200,
+        precomputed=not synth_uncached_ids,
+    )
+    synth_stage["artifact_coverage"] = _coverage(synth_required_ids, synth_available_ids, career_syn_input)
+    summary_rows = build_summary_records(
+        profile_rows,
+        getattr(args, "default_operator_id", None),
+        synthesized_summaries=cached_synths,
+    )["internal_text"]
     # CEO/founder detection estimate: ~150 input + ~50 output tokens per candidate
     existing_people_record_ids = _artifact_id_set(output_dir / "records/people.records.parquet", "person_id") | _artifact_id_set(output_dir / "records/people.records.parquet", "base_id")
     ceo_candidates = sum(
@@ -1138,6 +1165,7 @@ def estimate_costs(args: argparse.Namespace, people: list[dict[str, Any]], compa
         ),
         "company_enrichment": company_stage,
         "company_embeddings": company_embedding_stage,
+        "career_synthesis": synth_stage,
         "summary_embeddings": _embedding_cost_stage(
             provider=embedding_provider,
             model=embedding_model,
@@ -1147,6 +1175,8 @@ def estimate_costs(args: argparse.Namespace, people: list[dict[str, Any]], compa
             input_embeddings=summary_emb,
             artifact_id_field="person_id",
             available_ids=_processed_person_ids(output_dir),
+            input_text_field="text",
+            uncached_ids=synth_uncached_ids,
         ),
         "ceo_founder_detection": ceo_stage,
         "age_inference": age_stage,
@@ -1201,6 +1231,7 @@ def default_ledger(
     aleph_cache_dir: str | None = None,
     role_input_classifications: str | None = None,
     role_input_embeddings: str | None = None,
+    career_syntheses_input: str | None = None,
     summary_input_embeddings: str | None = None,
     person_tech_skills_input: str | None = None,
     company_input_classifications: str | None = None,
@@ -1237,6 +1268,7 @@ def default_ledger(
         "aleph_cache_dir": aleph_cache_dir,
         "role_input_classifications": role_input_classifications,
         "role_input_embeddings": role_input_embeddings,
+        "career_syntheses_input": career_syntheses_input,
         "summary_input_embeddings": summary_input_embeddings,
         "person_tech_skills_input": person_tech_skills_input,
         "company_input_classifications": company_input_classifications,
@@ -2251,8 +2283,14 @@ def step_summary(ledger: dict[str, Any], ps: dict[str, Path]) -> tuple[dict[str,
     profiles = read_jsonl(ps["profiles"])
     company_lookup = _load_company_synthesis_lookup(ps)
     seed_cache = _cache_path(ledger, "career_syntheses_input", "summaries/career_syntheses.jsonl")
+    paid_enabled = bool(
+        ledger.get("allow_paid_role_provider")
+        or ledger.get("allow_paid_embeddings")
+        or ledger.get("allow_paid_company_provider")
+    )
     allow_llm = bool(
-        os.environ.get("OPENAI_API_KEY")
+        paid_enabled
+        and os.environ.get("OPENAI_API_KEY")
         and str(ledger.get("embedding_provider") or "openai").strip().lower() not in {"mock", "hash", "offline"}
         and str(os.environ.get("POWERPACKS_DISABLE_CAREER_SYNTHESIS") or "").strip().lower() not in {"1", "true", "yes"}
     )
@@ -2261,7 +2299,7 @@ def step_summary(ledger: dict[str, Any], ps: dict[str, Path]) -> tuple[dict[str,
         person_id_fn=lambda row: str(row.get("base_id") or row.get("person_id") or row.get("id") or "").strip() or stable_person_uuid(row),
         company_lookup=company_lookup,
         cache_path=ps["career_syntheses"],
-        seed_cache_paths=[seed_cache] if seed_cache else (),
+        seed_cache_paths=[Path(seed_cache)] if seed_cache else (),
         allow_llm=allow_llm,
         concurrency=openai_concurrency(ledger),
     )
@@ -2269,6 +2307,7 @@ def step_summary(ledger: dict[str, Any], ps: dict[str, Path]) -> tuple[dict[str,
         profiles,
         ledger.get("default_operator_id"),
         synthesized_summaries=synthesized_map,
+        career_synthesis_version=CAREER_SYNTHESIS_VERSION,
     )
     contract = load_search_contract("turbopuffer/summaries.namespace.json")
     records = [normalize_record_for_contract(row, contract) for row in result["summaries"]]
@@ -2306,6 +2345,7 @@ def step_summary_embeddings(ledger: dict[str, Any], ps: dict[str, Path]) -> tupl
         input_embeddings=_cache_path(ledger, "summary_input_embeddings", "unified/summary_embeddings.parquet"),
         input_id_field="person_id",
         input_embedding_field="embedding",
+        input_text_field="text",
     )
     if result.get("status") == "partial":
         stats = _embedding_stats(result, ledger)
@@ -2313,7 +2353,7 @@ def step_summary_embeddings(ledger: dict[str, Any], ps: dict[str, Path]) -> tupl
         raise PipelinePartial("embed_summaries", {"summary_embeddings_checkpoint": str(ps["summary_internal"].parent / "embedding_checkpoints/checkpoint.json")}, stats)
     _rewrite_embedding_parquet(
         ps["summary_embeddings"],
-        '"person_id", CAST("embedding" AS FLOAT[]) AS "embedding"',
+        '"person_id", "text", CAST("embedding" AS FLOAT[]) AS "embedding"',
     )
     embeddings = _load_by_id(ps["summary_embeddings"], "person_id")
     text_by_person = {str(row.get("person_id")): str(row.get("text") or "") for row in read_jsonl(ps["summary_internal"]) if row.get("person_id")}
@@ -2772,6 +2812,7 @@ def estimate_run(args: argparse.Namespace) -> dict[str, Any]:
             "role_embeddings": int(stages.get("role_embeddings", {}).get("calls", 0) or 0),
             "company_enrichment": int(stages.get("company_enrichment", {}).get("calls", 0) or 0),
             "company_embeddings": int(stages.get("company_embeddings", {}).get("calls", 0) or 0),
+            "career_synthesis": int(stages.get("career_synthesis", {}).get("calls", 0) or 0),
             "summary_embeddings": int(stages.get("summary_embeddings", {}).get("calls", 0) or 0),
         },
         "estimated_cost_usd": cost_estimate.get("total_estimated_usd"),
@@ -2815,6 +2856,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--aleph-cache-dir", help="Local Aleph pipeline_output directory for precomputed Aleph artifacts")
     run.add_argument("--role-input-classifications")
     run.add_argument("--role-input-embeddings")
+    run.add_argument("--career-syntheses-input")
     run.add_argument("--summary-input-embeddings")
     run.add_argument("--person-tech-skills-input")
     run.add_argument("--company-input-classifications")
@@ -2887,6 +2929,7 @@ def main() -> None:
             aleph_cache_dir=args.aleph_cache_dir,
             role_input_classifications=args.role_input_classifications,
             role_input_embeddings=args.role_input_embeddings,
+            career_syntheses_input=args.career_syntheses_input,
             summary_input_embeddings=args.summary_input_embeddings,
             person_tech_skills_input=args.person_tech_skills_input,
             company_input_classifications=args.company_input_classifications,

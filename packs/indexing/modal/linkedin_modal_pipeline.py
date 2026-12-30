@@ -143,6 +143,7 @@ REAL_ARTIFACTS = {
     "roles/roles_with_embeddings.parquet": "roles_with_embeddings.parquet",
     "company/companies_corpus_v3.jsonl": "companies_corpus_v3.jsonl",
     "company/company_embeddings_v3.parquet": "company_embeddings_v3.parquet",
+    "summaries/career_syntheses.jsonl": "career_syntheses.jsonl",
     "unified/summary_embeddings.parquet": "summary_embeddings.parquet",
     "unified/person_tech_skills.jsonl": "person_tech_skills.jsonl",
 }
@@ -245,6 +246,8 @@ def cmd_upload(args: argparse.Namespace) -> int:
             search_index = LOCAL_POWERPACKS / "search-index"
             for rel, name in REAL_ARTIFACTS.items():
                 src = search_index / rel
+                if not src.exists():
+                    continue
                 total_mb += src.stat().st_size / 1e6
                 uploaded += 1
                 batch.put_file(src, f"cache/artifacts/{name}")
