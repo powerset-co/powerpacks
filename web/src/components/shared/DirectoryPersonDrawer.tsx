@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils"
 import { LinkedInLink } from "@/pages/searches/run/LinkedInLink"
 
 import { Drawer, DrawerClose } from "./Drawer"
+import { EntityNotes } from "./EntityNotes"
 import { HydratedProfileSections } from "./HydratedProfileSections"
 import { LocalRelationshipSections } from "./LocalRelationshipSections"
 import { OperatorSourceList, UnknownWarmthIndicator } from "./OperatorAttribution"
@@ -313,6 +314,8 @@ function DrawerContent({
           )}
         </div>
       ) : null}
+
+      <EntityNotes entityType="person" entityId={person.person_id} scope={scope} />
 
       {hasLocalContent ? (
         <div

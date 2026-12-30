@@ -50,6 +50,18 @@ class AppRoutes:
     """The app and avatar routes, mountable in any stdlib handler."""
 
     def get(self, handler: BaseHTTPRequestHandler, parsed: urllib.parse.ParseResult) -> bool:
+        if parsed.path == "/api/notes":
+            from packs.shared.web import notes
+
+            def run() -> dict:
+                query = urllib.parse.parse_qs(parsed.query)
+                entity_type = query.get("entity_type", [""])[0]
+                entity_id = query.get("entity_id", [""])[0]
+                scope = query.get("scope", ["local"])[0] or "local"
+                return notes.list_notes(entity_type, entity_id, scope=scope)
+
+            _notes_response(handler, run)
+            return True
         if parsed.path in {"/api/autocomplete/locations", "/api/autocomplete/roles"}:
             from packs.powerset.primitives.pull_runtime_keys.pull_runtime_keys import api_base, bearer_token
 
@@ -93,6 +105,37 @@ class AppRoutes:
         return True
 
     def post(self, handler: BaseHTTPRequestHandler, parsed: urllib.parse.ParseResult) -> bool:
+        if parsed.path in {"/api/notes", "/api/notes/update", "/api/notes/delete"}:
+            from packs.shared.web import notes
+
+            def run() -> dict:
+                body = _read_json_body(handler)
+                scope = body.get("scope", "local")
+                local_only = body.get("local_only")
+                if parsed.path == "/api/notes":
+                    return notes.create_note(
+                        body.get("entity_type"),
+                        body.get("entity_id"),
+                        body.get("body"),
+                        scope=scope,
+                        local_only=local_only,
+                    )
+                note_id = body.get("id") if body.get("id") is not None else body.get("note_id")
+                if parsed.path == "/api/notes/update":
+                    return notes.update_note(
+                        note_id,
+                        body.get("body"),
+                        scope=scope,
+                        local_only=local_only,
+                    )
+                return notes.delete_note(
+                    note_id,
+                    scope=scope,
+                    local_only=local_only,
+                )
+
+            _notes_response(handler, run)
+            return True
         if parsed.path in {"/api/companies/search", "/api/companies/attribution"}:
             from packs.shared.web import companies
 
@@ -128,6 +171,76 @@ def _mutuals(handler: BaseHTTPRequestHandler) -> tuple[bytes, HTTPStatus]:
     if result["status"] != "completed":
         row["error"] = "LinkedIn asked to slow down; try again tomorrow."
     return json.dumps(row).encode(), HTTPStatus.OK
+
+
+def _read_json_body(handler: BaseHTTPRequestHandler, *, max_bytes: int = 65_536) -> dict:
+    raw_length = handler.headers.get("Content-Length", "0")
+    try:
+        length = int(raw_length)
+    except (TypeError, ValueError) as error:
+        raise ValueError("Invalid Content-Length header.") from error
+    if length <= 0 or length > max_bytes:
+        raise ValueError("Invalid request body size.")
+    try:
+        payload = json.loads(handler.rfile.read(length))
+    except json.JSONDecodeError as error:
+        raise ValueError("Request body must be valid JSON.") from error
+    if not isinstance(payload, dict):
+        raise ValueError("Request body must be a JSON object.")
+    return payload
+
+
+def _notes_response(handler: BaseHTTPRequestHandler, read) -> None:
+    from packs.shared.web.notes import LocalNotesStoreError
+
+    status = HTTPStatus.OK
+    try:
+        body = json.dumps(read()).encode()
+    except urllib.error.HTTPError as error:
+        status = HTTPStatus(error.code)
+        raw = error.read()
+        if raw:
+            try:
+                parsed_err = json.loads(raw)
+                if (
+                    isinstance(parsed_err, dict)
+                    and "error" not in parsed_err
+                    and isinstance(parsed_err.get("detail"), str)
+                ):
+                    body = json.dumps({"error": parsed_err["detail"]}).encode()
+                elif isinstance(parsed_err, dict):
+                    body = raw
+                else:
+                    message = raw.decode("utf-8", errors="replace").strip() or str(error)
+                    body = json.dumps({"error": message}).encode()
+            except ValueError:
+                message = raw.decode("utf-8", errors="replace").strip() or str(error)
+                body = json.dumps({"error": message}).encode()
+        else:
+            body = json.dumps({"error": str(error)}).encode()
+    except LocalNotesStoreError as error:
+        status = HTTPStatus.INTERNAL_SERVER_ERROR
+        body = json.dumps({"error": str(error)}).encode()
+    except PermissionError as error:
+        status = HTTPStatus.FORBIDDEN
+        body = json.dumps({"error": str(error)}).encode()
+    except KeyError as error:
+        status = HTTPStatus.NOT_FOUND
+        message = error.args[0] if error.args else str(error)
+        body = json.dumps({"error": str(message)}).encode()
+    except FileNotFoundError as error:
+        status = HTTPStatus.CONFLICT
+        body = json.dumps({"error": str(error)}).encode()
+    except SystemExit:
+        status = HTTPStatus.UNAUTHORIZED
+        body = b'{"error":"Sign in to Powerset to view or save set notes."}'
+    except ValueError as error:
+        status = HTTPStatus.BAD_REQUEST
+        body = json.dumps({"error": str(error)}).encode()
+    except OSError:
+        status = HTTPStatus.BAD_GATEWAY
+        body = b'{"error":"Could not reach Powerset."}'
+    _send(handler, body, "application/json", cache="no-store", status=status)
 
 
 def _company_response(handler: BaseHTTPRequestHandler, read) -> None:

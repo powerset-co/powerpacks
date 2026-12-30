@@ -10,6 +10,7 @@ import {
   ProxiedLinkedinAvatar,
   WarmthCell,
 } from "@/components/shared"
+import { EntityNotes } from "@/components/shared/EntityNotes"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -164,6 +165,8 @@ export function CompanyView({
           <div>People: {count(company.people_count)}</div>
         </div>
       </section>
+
+      <EntityNotes entityType="company" entityId={company.id} scope={scope} className={`${CARD} px-5 py-4`} />
 
       <section className={CARD} aria-label="People">
         <CardHead title={`People (${count(shown.people_count)})`}>

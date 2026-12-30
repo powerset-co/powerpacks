@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react"
 
 import { Drawer } from "@/components/shared"
+import { EntityNotes } from "@/components/shared/EntityNotes"
 import { Button } from "@/components/ui/button"
 import { useDrawerSwap } from "@/hooks/useDrawerSwap"
 import { recordActivity } from "@/lib/activity"
@@ -133,6 +134,7 @@ export function PersonDrawer(props: PersonDrawerProps) {
                   />
                 </div>
               )}
+              <EntityNotes entityType="person" entityId={row.parent_id} scope="local" />
               {detail.status === "loading" ? <DetailLoading /> : null}
               {detail.status === "failed" ? <DetailFailed onRetry={onRetry} /> : null}
               {ready ? (
