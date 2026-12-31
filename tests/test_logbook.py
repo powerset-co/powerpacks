@@ -15,6 +15,7 @@ from argparse import Namespace
 from pathlib import Path
 from unittest import mock
 
+from packs.ingestion.primitives.common.person import Person
 from packs.ingestion.primitives.logbook import logbook_common as lc
 from packs.ingestion.primitives.logbook import logbook_export as lx
 
@@ -77,6 +78,30 @@ class TestCsvParsing(unittest.TestCase):
         self.assertEqual(people[0].emails, ["jordan@example.com", "work@example.com"])
         self.assertEqual(people[0].phones, ["+14155550100", "+442071838750"])
         self.assertEqual(people[0].source_channels, ["gmail_msgvault", "imessage"])
+
+    def test_person_whatsapp_jids_is_optional_and_independent_per_instance(self):
+        first = Person("p1", "Alice")
+        second = Person("p2", "Bob", whatsapp_jids=["90001@lid"])
+        self.assertEqual(first.whatsapp_jids, [])
+        self.assertEqual(second.whatsapp_jids, ["90001@lid"])
+        first.whatsapp_jids.append("123@lid")
+        self.assertEqual(Person("p3", "Carol").whatsapp_jids, [])
+
+
+class TestDefaultPaths(unittest.TestCase):
+    def test_default_paths_anchors_wacli_to_data_root_regardless_of_cwd(self):
+        self.assertEqual(lx.default_paths()["whatsapp"], Path(lc.DEFAULT_WACLI_DB).expanduser())
+        with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
+            data_root = Path(d1) / ".powerpacks"
+            cwd = os.getcwd()
+            os.chdir(d2)
+            try:
+                anchored = lx.default_paths(data_root=data_root)
+            finally:
+                os.chdir(cwd)
+        self.assertEqual(anchored["whatsapp"], data_root / "messages" / "wacli" / "wacli.db")
+        self.assertEqual(anchored["gmail"], Path(lc.DEFAULT_MSGVAULT_DB).expanduser())
+        self.assertEqual(anchored["imessage"], Path(lc.DEFAULT_CHAT_DB).expanduser())
 
 
 class TestFilenamesAndFormatting(unittest.TestCase):

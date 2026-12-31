@@ -54,7 +54,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 from packs.ingestion.primitives.common.person import Person
 from packs.ingestion.primitives.discover.messages import chatdb
@@ -356,12 +356,22 @@ def _channel_status(depth: dict[str, Any]) -> ChannelStatus:
     return ChannelStatus.OK if depth["status"] == "ok" else ChannelStatus.UNREADABLE
 
 
-def default_paths() -> dict[str, Path]:
-    """The local message stores Logbook reads, at their default locations."""
+def default_paths(data_root: Path | None = None) -> dict[str, Path]:
+    """The local message stores Logbook reads, at their default locations.
+
+    When ``data_root`` (the checkout's ``.powerpacks`` directory) is supplied, the
+    WhatsApp store is anchored at ``data_root / 'messages/wacli/wacli.db'`` instead
+    of relying on the process working directory.
+    """
+    wacli_db = (
+        Path(data_root).expanduser() / "messages" / "wacli" / "wacli.db"
+        if data_root is not None
+        else Path(DEFAULT_WACLI_DB).expanduser()
+    )
     return {
         "gmail": Path(DEFAULT_MSGVAULT_DB).expanduser(),
         "imessage": Path(DEFAULT_CHAT_DB).expanduser(),
-        "whatsapp": Path(DEFAULT_WACLI_DB).expanduser(),
+        "whatsapp": wacli_db,
     }
 
 
@@ -613,7 +623,15 @@ def build_logbook(
     # cleanly, so a reader failure leaves the archive and the catalog as they were.
     staging = root / f".building-{stamp}"
 
-    def build_entry(slug: str, name: str, kind: str, entry_channels: list[str], streams: EntryStreams) -> None:
+    def build_entry(
+        slug: str,
+        name: str,
+        kind: str,
+        entry_channels: list[str],
+        streams: EntryStreams,
+        *,
+        member_slugs: Iterable[str] = (),
+    ) -> None:
         prior = prior_entries.get(slug, {}) if append else {}
         resumed = {(c["channel"], c["container_id"]): c for c in prior.get("containers", {}).values()}
         writer = EntryWriter(root if append else staging, slug, append=append, prior=resumed)
@@ -626,7 +644,15 @@ def build_logbook(
             _set_aside(root, slug, entry_channels, stamp)
             _swap_in(staging, root, slug)
         built[slug] = containers
-        _record_entry(entries, slug, name, kind, containers, replaced=[] if append else entry_channels)
+        _record_entry(
+            entries,
+            slug,
+            name,
+            kind,
+            containers,
+            replaced=[] if append else entry_channels,
+            member_slugs=member_slugs,
+        )
 
     gmail_con = src.open_msgvault(paths["gmail"]) if "gmail" in readable else None
     t0 = time.time()
@@ -637,15 +663,43 @@ def build_logbook(
             build_entry(person.slug, person.full_name, "person", readable,
                         _person_streams(person, readable, paths, gmail_con))
 
-        # 2) Groups: each named/discovered group is its own top-level slug.
-        for gjid, gtitle, channel, gslug in _resolve_group_entries(
+        # 2) Groups: each named/discovered group is its own top-level slug, carrying
+        # the slugs of the member people who link to it.
+        for gjid, gtitle, channel, gslug, member_slugs in _resolve_group_entries(
             group_targets or [], people, paths, readable, include_groups, prior_entries
         ):
-            build_entry(gslug, gtitle, "group", [channel], _group_streams(gjid, gtitle, channel, paths))
+            build_entry(
+                gslug,
+                gtitle,
+                "group",
+                [channel],
+                _group_streams(gjid, gtitle, channel, paths),
+                member_slugs=member_slugs,
+            )
         completed = True
     finally:
         if gmail_con is not None:
             gmail_con.close()
+        # Retain a person manifest entry whenever they completed Step 1 and have at least
+        # one linked built group in the catalog, even with zero DMs/Gmail of their own.
+        linked_people = {
+            mslug
+            for entry in entries.values()
+            if entry.get("kind") == "group"
+            for mslug in (entry.get("member_slugs") or ())
+            if isinstance(mslug, str) and mslug
+        }
+        for person in people:
+            if person.slug in built and person.slug in linked_people and person.slug not in entries:
+                _record_entry(
+                    entries,
+                    person.slug,
+                    person.full_name,
+                    "person",
+                    {},
+                    replaced=[],
+                    keep_empty=True,
+                )
         # The catalog lists exactly what is on disk: the entries swapped in before a failure.
         elapsed = round(time.time() - t0, 1)
         _write_manifest(root, channels, entries, sum(written.values()), elapsed, append, input_csv,
@@ -722,23 +776,26 @@ def _record_entry(
     containers: dict[str, dict[str, Any]],
     *,
     replaced: list[str],
+    member_slugs: Iterable[str] = (),
+    keep_empty: bool = False,
 ) -> None:
     """Fold one built entry into the catalog: the containers it wrote, plus every prior
     container of a channel this build did not rewrite (``replaced``)."""
+    prior_entry = entries.get(slug, {})
     kept = {
         rel_path: meta
-        for rel_path, meta in entries.get(slug, {}).get("containers", {}).items()
+        for rel_path, meta in prior_entry.get("containers", {}).items()
         if meta.get("channel") not in replaced
     }
     merged = kept | containers
-    if not merged:
+    if not merged and not keep_empty:
         entries.pop(slug, None)
         return
     watermark: dict[str, int] = {}
     for meta in merged.values():
         channel = meta["channel"]
         watermark[channel] = max(watermark.get(channel, 0), int(meta.get("watermark", 0)))
-    entries[slug] = {
+    record: dict[str, Any] = {
         "slug": slug,
         "name": name,
         "kind": kind,
@@ -747,6 +804,17 @@ def _record_entry(
         "watermark": watermark,
         "containers": merged,
     }
+    if kind == "group":
+        prior_members = prior_entry.get("member_slugs") or ()
+        record["member_slugs"] = sorted({
+            *(m for m in prior_members if isinstance(m, str) and m),
+            *(m for m in member_slugs if m),
+        })
+    entries[slug] = record
+
+
+def _normalize_label(value: str) -> str:
+    return re.sub(r"\s+", " ", (value or "").strip().casefold())
 
 
 def _resolve_group_entries(
@@ -757,10 +825,12 @@ def _resolve_group_entries(
     include_groups: bool,
     prior_entries: dict[str, Any],
 ):
-    """Yield (jid_or_(rowid,guid), title, channel, slug) for every group entry to build.
+    """Yield (jid_or_(rowid,guid), title, channel, slug, member_slugs) for every group entry to build.
 
     A group keeps the slug the catalog already gave its chat; a new chat whose name
-    slug is taken by another entry gets a short id suffix."""
+    slug is taken by another entry gets a short id suffix. ``member_slugs`` is aggregated
+    across all resolution passes (CSV-named groups and per-person membership) before yielding.
+    """
     known = {
         container["container_id"]: slug
         for slug, entry in prior_entries.items()
@@ -769,44 +839,63 @@ def _resolve_group_entries(
     }
     # Person slugs of this batch count as taken too: a group must never share a person's folder.
     taken: set[str] = set(prior_entries) | {person.slug for person in people}
-    seen_ids: set[str] = set()  # dedupe by container id (jid/guid), across all passes
+    # container_key -> (target, title, channel, gslug, member_slugs)
+    resolved: dict[str, tuple[Any, str, str, str, list[str]]] = {}
 
-    def _emit(container_key: str, target, title: str, channel: str):
-        if container_key in seen_ids:
-            return None  # same group already emitted (e.g. CSV-named AND membership)
-        gslug = known.get(container_key)
-        if gslug is None:
-            base = group_slug(title)
-            gslug = base if base not in taken else f"{base}-{_short(container_key)}"
-        seen_ids.add(container_key)
-        taken.add(gslug)
-        return (target, title, channel, gslug)
+    def _register(
+        container_key: str,
+        target: Any,
+        title: str,
+        channel: str,
+        member_slugs: Iterable[str] = (),
+    ) -> None:
+        if container_key not in resolved:
+            gslug = known.get(container_key)
+            if gslug is None:
+                base = group_slug(title)
+                gslug = base if base not in taken else f"{base}-{_short(container_key)}"
+            taken.add(gslug)
+            resolved[container_key] = (target, title, channel, gslug, [])
+        members = resolved[container_key][4]
+        for mslug in member_slugs:
+            if mslug and mslug not in members:
+                members.append(mslug)
 
     # CSV-named WhatsApp groups are extracted by default (user listed them explicitly).
     if "whatsapp" in channels:
-        names = [g.name for g in group_targets if g.channel == "whatsapp"]
-        for g in src.resolve_whatsapp_groups(paths["whatsapp"], names):
-            row = _emit(g["jid"], g["jid"], g["title"], "whatsapp")
-            if row:
-                yield row
-    if not include_groups:
-        return
+        wa_targets = [g for g in group_targets if g.channel == "whatsapp"]
+        names = [g.name for g in wa_targets]
+        if names:
+            slugs_by_name: dict[str, list[str]] = {}
+            for person in people:
+                key = _normalize_label(person.full_name)
+                if key:
+                    slugs_by_name.setdefault(key, []).append(person.slug)
+            target_members_by_group: dict[str, list[str]] = {}
+            for gt in wa_targets:
+                gkey = _normalize_label(gt.name)
+                mkey = _normalize_label(gt.member_name)
+                if gkey and mkey in slugs_by_name:
+                    target_members_by_group.setdefault(gkey, []).extend(slugs_by_name[mkey])
+            for g in src.resolve_whatsapp_groups(paths["whatsapp"], names):
+                gkey = _normalize_label(g["title"])
+                _register(g["jid"], g["jid"], g["title"], "whatsapp", target_members_by_group.get(gkey, ()))
 
-    # Name unnamed iMessage groups by their participants (resolved across stores).
-    name_map = src.build_imessage_name_map(paths["whatsapp"], paths["gmail"], people) if "imessage" in channels else {}
-    # --include-groups: archive every group each target person participates in,
-    # SYMMETRICALLY across both chat channels (membership-based).
-    for person in people:
-        if "whatsapp" in channels:
-            for g in src.resolve_whatsapp_groups(paths["whatsapp"], [], person=person):
-                row = _emit(g["jid"], g["jid"], g["title"], "whatsapp")
-                if row:
-                    yield row
-        if "imessage" in channels:
-            for g in src.resolve_imessage_groups(person, paths["imessage"], name_map=name_map):
-                row = _emit(str(g["guid"]), (g["chat_rowid"], g["guid"]), g["title"], "imessage")
-                if row:
-                    yield row
+    if include_groups:
+        # Name unnamed iMessage groups by their participants (resolved across stores).
+        name_map = src.build_imessage_name_map(paths["whatsapp"], paths["gmail"], people) if "imessage" in channels else {}
+        # --include-groups: archive every group each target person participates in,
+        # SYMMETRICALLY across both chat channels (membership-based).
+        for person in people:
+            if "whatsapp" in channels:
+                for g in src.resolve_whatsapp_groups(paths["whatsapp"], [], person=person):
+                    _register(g["jid"], g["jid"], g["title"], "whatsapp", (person.slug,))
+            if "imessage" in channels:
+                for g in src.resolve_imessage_groups(person, paths["imessage"], name_map=name_map):
+                    _register(str(g["guid"]), (g["chat_rowid"], g["guid"]), g["title"], "imessage", (person.slug,))
+
+    for target, title, channel, gslug, members in resolved.values():
+        yield (target, title, channel, gslug, tuple(members))
 
 
 def _write_manifest(

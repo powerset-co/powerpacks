@@ -39,10 +39,19 @@ class LogbookState(StrEnum):
 
 
 class PeopleLogbook:
-    def __init__(self, conn: sqlite3.Connection, *, root: Path = LOGBOOK_ROOT, stores: dict[str, Path] | None = None) -> None:
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        root: Path = LOGBOOK_ROOT,
+        stores: dict[str, Path] | None = None,
+        data_root: Path | None = None,
+    ) -> None:
         self.conn = conn
         self.root = root
-        self.stores = stores or default_paths()
+        self.stores = stores or (
+            default_paths(data_root=data_root) if data_root is not None else default_paths()
+        )
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._people: tuple[str, ...] = ()

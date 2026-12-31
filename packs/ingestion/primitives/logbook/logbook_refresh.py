@@ -52,7 +52,12 @@ def refresh_logbooks(root: Path, *, stores: dict[str, Path] | None = None) -> Lo
         ]
     if not people:
         return None
-    return build_logbook(people, paths=stores or default_paths(), root=root / LOGBOOK_ROOT, append=True)
+    return build_logbook(
+        people,
+        paths=stores or default_paths(data_root=data_root),
+        root=root / LOGBOOK_ROOT,
+        append=True,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

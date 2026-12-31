@@ -46,6 +46,7 @@ binary = _importlib.import_module(_WACLI + "binary")
 depth = _importlib.import_module(_WACLI + "depth")
 depth_db = _importlib.import_module(_WACLI + "depth_db")
 depth_results = _importlib.import_module(_WACLI + "depth_results")
+message_db = _importlib.import_module(_WACLI + "message_db")
 pairing = _importlib.import_module(_WACLI + "pairing")
 paths = _importlib.import_module(_WACLI + "paths")
 payloads = _importlib.import_module(_WACLI + "payloads")
@@ -2514,6 +2515,76 @@ class ImportWhatsAppWacliTests(unittest.TestCase):
                 self.assertEqual(run_sync_mock.call_args.kwargs["max_messages"], 0)
                 payload = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
                 self.assertEqual(payload["sync"]["strategy"], expected_strategy)
+
+    def test_strip_jid_device_and_group_matching_with_device_suffixes(self) -> None:
+        self.assertEqual(message_db._strip_jid_device("14155550101:12@s.whatsapp.net"), "14155550101@s.whatsapp.net")
+        self.assertEqual(message_db._strip_jid_device("90001:4@lid"), "90001@lid")
+        self.assertEqual(message_db._strip_jid_device("14155550101@s.whatsapp.net"), "14155550101@s.whatsapp.net")
+        self.assertEqual(message_db._strip_jid_device(""), "")
+        self.assertEqual(message_db._strip_jid_device(None), "")
+
+        with tempfile.TemporaryDirectory() as td:
+            store = Path(td) / "wacli"
+            create_wacli_db(store)
+            with sqlite3.connect(store / "wacli.db") as conn:
+                conn.execute("INSERT INTO chats (jid, kind, name) VALUES ('777@g.us', 'group', 'Silent LID')")
+                conn.execute("INSERT INTO groups (jid, name, owner_jid, created_ts, is_parent, updated_at) "
+                             "VALUES ('777@g.us', 'Silent LID', '', 1, 0, 1)")
+                conn.execute("INSERT INTO group_participants (group_jid, user_jid, role, updated_at) "
+                             "VALUES ('777@g.us', '90001:7@lid', 'participant', 1)")
+                conn.execute(
+                    "INSERT INTO messages (chat_jid, chat_name, msg_id, sender_jid, sender_name, ts, from_me, text) "
+                    "VALUES ('987654321@g.us', 'Founders', 'g-dev-1', '14155550101:21@s.whatsapp.net', 'Jane', 1735690000, 0, 'hello')"
+                )
+            conn = store_db.open_wacli_db(store)
+            try:
+                resolved = message_db.resolve_whatsapp_groups(
+                    conn, (), ["14155550101@s.whatsapp.net", "90001:3@lid"],
+                )
+                by_jid = {row["jid"]: row["title"] for row in resolved}
+                self.assertEqual(by_jid, {"987654321@g.us": "Founders", "777@g.us": "Silent LID"})
+
+                groups = message_db.WhatsAppGroups(conn)
+                self.assertEqual(
+                    groups.groups_for(["14155550101:9@s.whatsapp.net", "90001@lid"]),
+                    {"987654321@g.us": "Founders", "777@g.us": "Silent LID"},
+                )
+            finally:
+                conn.close()
+
+    def test_query_whatsapp_messages_chat_jids_dedupes_and_excludes_groups(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            store = Path(td) / "wacli"
+            create_wacli_db(store)
+            with sqlite3.connect(store / "wacli.db") as conn:
+                conn.executemany(
+                    "INSERT INTO messages (chat_jid, chat_name, msg_id, sender_jid, sender_name, ts, from_me, text) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        ("90001@lid", "Jane", "m-mid", "90001@lid", "Jane", 1735689650, 0, "middle via lid"),
+                        ("90001@lid", "Jane", "m2", "90001@lid", "Jane", 1735689700, 1, "SECRET BODY TWO"),
+                        ("987654321@g.us", "Founders", "g1", "14155550101@s.whatsapp.net", "Jane", 1735689660, 0, "group msg"),
+                    ],
+                )
+            conn = store_db.open_wacli_db(store)
+            try:
+                rows = message_db.query_whatsapp_messages(
+                    conn,
+                    chat_jids=["14155550101:2@s.whatsapp.net", "90001@lid", "987654321@g.us"],
+                )
+                self.assertEqual([row["msg_id"] for row in rows], ["m1", "m-mid", "m2"])
+                # Duplicate m2 retains the higher rowid so incremental sync won't re-emit it.
+                max_rid = max(int(row["rid"]) for row in rows)
+                self.assertEqual(
+                    message_db.query_whatsapp_messages(
+                        conn,
+                        chat_jids=["14155550101@s.whatsapp.net", "90001@lid"],
+                        since_rowid=max_rid,
+                    ),
+                    [],
+                )
+            finally:
+                conn.close()
 
 
 if __name__ == "__main__":
