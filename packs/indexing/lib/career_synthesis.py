@@ -10,6 +10,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 import urllib.request
@@ -178,11 +179,55 @@ def _default_openai_call(compact_text: str, *, model: str, api_key: str) -> str:
     return ""
 
 
-def load_synthesis_cache(paths: Sequence[Path]) -> dict[str, dict[str, Any]]:
-    """Load content-hash-keyed syntheses from one or more JSONL cache files."""
+def _parse_ym(value: Any) -> int:
+    """Parse a date-like value into YYYYMM (0 when unparseable)."""
+    if isinstance(value, Mapping):
+        try:
+            year = int(value.get("year") or 0)
+            month = int(value.get("month") or 0)
+            return year * 100 + month if year > 0 else 0
+        except (TypeError, ValueError):
+            return 0
+    s = str(value or "").strip()
+    m = re.match(r"(\d{4})(?:[-/](\d{1,2}))?", s)
+    if m:
+        year = int(m.group(1))
+        month = int(m.group(2)) if m.group(2) else 0
+        return year * 100 + month
+    return 0
+
+
+def max_position_ym(person: Mapping[str, Any]) -> int:
+    """Return the latest position start YYYYMM across positions/work_experiences."""
+    raw_positions = _json_list(person.get("positions") or person.get("work_experiences"))
+    best = 0
+    for p in raw_positions:
+        if not isinstance(p, Mapping):
+            continue
+        ym = max(
+            _parse_ym(p.get("start_date")),
+            _parse_ym(p.get("starts_at")),
+            _parse_ym(p.get("start")),
+            _parse_ym(p.get("start_year")),
+        )
+        if ym > best:
+            best = ym
+    return best
+
+
+def load_synthesis_cache_index(
+    paths: Sequence[Path | str],
+    *,
+    version: str = CAREER_SYNTHESIS_VERSION,
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Load syntheses from one or more JSONL cache files, indexed by content hash and person_id."""
     by_hash: dict[str, dict[str, Any]] = {}
-    for path in paths:
-        if not path or not path.exists():
+    by_person: dict[str, dict[str, Any]] = {}
+    for raw_path in paths:
+        if not raw_path:
+            continue
+        path = Path(raw_path)
+        if not path.exists():
             continue
         with path.open("r", encoding="utf-8") as fh:
             for line in fh:
@@ -193,10 +238,24 @@ def load_synthesis_cache(paths: Sequence[Path]) -> dict[str, dict[str, Any]]:
                     row = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                row_ver = str(row.get("prompt_version") or "").strip()
+                if row_ver and version and row_ver != version:
+                    continue
                 h = str(row.get("hash") or "").strip()
+                pid = str(row.get("person_id") or row.get("id") or "").strip()
                 txt = str(row.get("summary") or "").strip()
-                if h and txt:
+                if not txt:
+                    continue
+                if h:
                     by_hash[h] = row
+                if pid:
+                    by_person[pid] = row
+    return by_hash, by_person
+
+
+def load_synthesis_cache(paths: Sequence[Path | str]) -> dict[str, dict[str, Any]]:
+    """Load content-hash-keyed syntheses from one or more JSONL cache files."""
+    by_hash, _ = load_synthesis_cache_index(paths)
     return by_hash
 
 
@@ -206,7 +265,7 @@ def synthesize_career_summaries(
     person_id_fn: Callable[[Mapping[str, Any]], str],
     company_lookup: Mapping[str, Mapping[str, Any]] | None = None,
     cache_path: Path | None = None,
-    seed_cache_paths: Sequence[Path] = (),
+    seed_cache_paths: Sequence[Path | str] = (),
     model: str = models.INDEX_CAREER_SYNTHESIS,
     api_key: str | None = None,
     allow_llm: bool = True,
@@ -216,18 +275,19 @@ def synthesize_career_summaries(
     """Generate/reuse holistic career syntheses keyed by person_id.
 
     Returns ``(syntheses_by_person_id, stats)``. Unchanged profiles (matching
-    ``profile_synthesis_hash``) hit the cache with zero LLM calls. When
-    ``allow_llm`` is False or no API key / ``llm_fn`` is available, returns
-    cached entries only and lets callers fall back cleanly to deterministic text.
+    ``profile_synthesis_hash`` or an up-to-date ``cloud_seed`` row for the same
+    ``person_id``) hit the cache with zero LLM calls. When ``allow_llm`` is False
+    or no API key / ``llm_fn`` is available, returns cached entries only and lets
+    callers fall back cleanly to deterministic text.
     """
-    cache_sources = [*seed_cache_paths, *([cache_path] if cache_path else [])]
-    cached_by_hash = load_synthesis_cache(cache_sources)
+    cache_sources: list[Path | str] = [*seed_cache_paths, *([cache_path] if cache_path else [])]
+    cached_by_hash, cached_by_person = load_synthesis_cache_index(cache_sources)
 
     resolved_key = (api_key or os.environ.get("OPENAI_API_KEY") or "").strip()
     can_call_llm = bool(allow_llm and (llm_fn is not None or resolved_key))
 
     syntheses: dict[str, str] = {}
-    to_generate: list[tuple[str, str, str]] = []
+    to_generate: list[tuple[str, str, int, str]] = []
     cache_hits = 0
 
     for row in people_rows or ():
@@ -238,12 +298,19 @@ def synthesize_career_summaries(
         if not compact:
             continue
         h = profile_synthesis_hash(compact)
+        pos_ym = max_position_ym(row)
         hit = cached_by_hash.get(h)
+        if hit is None:
+            person_hit = cached_by_person.get(pid)
+            if person_hit is not None and person_hit.get("source") == "cloud_seed":
+                seed_max_ym = int(person_hit.get("max_start_ym") or 202612)
+                if pos_ym <= seed_max_ym:
+                    hit = person_hit
         if hit and hit.get("summary"):
             syntheses[pid] = str(hit["summary"])
             cache_hits += 1
         elif can_call_llm:
-            to_generate.append((pid, h, compact))
+            to_generate.append((pid, h, pos_ym, compact))
 
     generated = 0
     failed = 0
@@ -254,21 +321,23 @@ def synthesize_career_summaries(
             cache_path.parent.mkdir(parents=True, exist_ok=True)
         cache_fh = cache_path.open("a", encoding="utf-8") if cache_path else None
         try:
-            def _worker(item: tuple[str, str, str]) -> tuple[str, str, str]:
-                pid, h, compact = item
-                return pid, h, (call(compact) or "").strip()
+            def _worker(item: tuple[str, str, int, str]) -> tuple[str, str, int, str]:
+                pid, h, pos_ym, compact = item
+                return pid, h, pos_ym, (call(compact) or "").strip()
 
             max_workers = max(1, min(concurrency, len(to_generate)))
             with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as ex:
-                for pid, h, txt in ex.map(_worker, to_generate):
+                for pid, h, pos_ym, txt in ex.map(_worker, to_generate):
                     if txt:
                         with lock:
                             syntheses[pid] = txt
                             generated += 1
                             if cache_fh is not None:
                                 cache_fh.write(json.dumps({
+                                    "person_id": pid,
                                     "id": pid,
                                     "hash": h,
+                                    "max_start_ym": pos_ym,
                                     "prompt_version": CAREER_SYNTHESIS_VERSION,
                                     "model": model,
                                     "summary": txt,

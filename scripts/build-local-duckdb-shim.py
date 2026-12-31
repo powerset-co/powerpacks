@@ -97,6 +97,8 @@ LOCAL_TABLE_CONTRACT_SOURCES: dict[str, str] = {
 LOCAL_ONLY_TABLE_COLUMNS: dict[str, dict[str, str]] = {
     # Denormalized from local_companies for local display/filtering.
     "local_people_positions": {"company_name": "VARCHAR"},
+    # Synthesis provenance tag sent to /v2/network-sync/apply (not part of TurboPuffer schema).
+    "local_summaries": {"career_synthesis_version": "VARCHAR"},
     # Legacy Aleph corpus alias kept for doc2query_text backfill.
     "local_companies": {"d2q_text": "VARCHAR"},
     # Local schools lookup keeps Aleph-era id/display/token helper columns.
@@ -1223,6 +1225,7 @@ def load_duckdb(run_dir: Path, operator_id: str, *, force: bool = False, increme
                 operator_id,
             )
         postprocess_cross_tables(con)
+        _populate_summary_synthesis_versions(con, run_dir)
         counts["local_person_profile_position_overlap"] = profile_position_id_overlap(con)
         counts["local_people_positions_person_columns_dropped"] = int(drop_position_person_duplicates(con))
         counts["local_person_profiles_hydrated"] = store_hydrated_profiles(con)
@@ -1231,6 +1234,42 @@ def load_duckdb(run_dir: Path, operator_id: str, *, force: bool = False, increme
     finally:
         con.close()
     return db_path, counts, table_diffs
+
+
+def _populate_summary_synthesis_versions(con: Any, run_dir: Path) -> None:
+    """Attach career_synthesis_version onto local_summaries from summaries/summary_records.jsonl when present."""
+    internal_path = run_dir / "summaries/summary_records.jsonl"
+    if not internal_path.is_file() or not table_exists(con, "local_summaries"):
+        return
+    if "career_synthesis_version" not in table_columns(con, "local_summaries"):
+        return
+    pairs: list[tuple[str, str]] = []
+    try:
+        with internal_path.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                row = json.loads(line)
+                pid = str(row.get("person_id") or row.get("base_id") or "").strip()
+                ver = str(row.get("career_synthesis_version") or "").strip()
+                if pid and ver:
+                    pairs.append((pid, ver))
+    except Exception:
+        return
+    if not pairs:
+        return
+    con.execute("CREATE OR REPLACE TEMP TABLE _summary_synth_versions (person_id VARCHAR, version VARCHAR)")
+    con.executemany("INSERT INTO _summary_synth_versions VALUES (?, ?)", pairs)
+    con.execute(
+        """
+        UPDATE local_summaries AS s
+        SET career_synthesis_version = v.version
+        FROM _summary_synth_versions AS v
+        WHERE CAST(COALESCE(s.base_id, s.person_id, s.id) AS VARCHAR) = v.person_id
+        """
+    )
+    con.execute("DROP TABLE _summary_synth_versions")
 
 
 def profile_position_id_overlap(con: Any) -> int:

@@ -133,6 +133,104 @@ class CareerSynthesisAndFusionTests(unittest.TestCase):
         self.assertIn("industrial automation", rec["summary"])
         self.assertIn("industrial", rec["summary_tokens"])
         self.assertEqual(res["internal_text"][0]["text"], rec["summary"])
+        self.assertEqual(res["internal_text"][0]["career_synthesis_version"], "v3_synth_v3")
+
+    def test_cloud_seed_hits_cache_by_person_id_and_invalidates_on_newer_role(self):
+        calls: list[str] = []
+
+        def fake_llm(text: str) -> str:
+            calls.append(text)
+            return "Regenerated V3 synthesis after a 2027 role change."
+
+        with tempfile.TemporaryDirectory() as tmp:
+            seed = Path(tmp) / "seed_career_syntheses.jsonl"
+            seed.write_text(
+                '{"person_id": "p-seeded", "id": "p-seeded", "hash": "different-cloud-hash", '
+                '"source": "cloud_seed", "max_start_ym": 202612, "prompt_version": "v3_synth_v3", '
+                '"summary": "Seeded Cloud V3 synthesis for Jordan Kim."}\n',
+                encoding="utf-8",
+            )
+            cache = Path(tmp) / "run_career_syntheses.jsonl"
+
+            # Same person with role from 2025 -> hits cloud_seed cache despite formatting/hash differences
+            same_person = [{
+                "id": "p-seeded",
+                "full_name": "Jordan Kim",
+                "positions": [{"title": "Staff Engineer", "company_name": "Acme", "start_date": "2025-02", "is_current": True}],
+            }]
+            syn1, st1 = synthesize_career_summaries(
+                same_person,
+                person_id_fn=lambda r: r["id"],
+                cache_path=cache,
+                seed_cache_paths=[str(seed)],  # string path must also be accepted cleanly
+                llm_fn=fake_llm,
+            )
+            self.assertEqual(st1["cache_hits"], 1)
+            self.assertEqual(st1["generated"], 0)
+            self.assertEqual(syn1["p-seeded"], "Seeded Cloud V3 synthesis for Jordan Kim.")
+            self.assertEqual(len(calls), 0)
+
+            # New job starting in 2027-01 (> max_start_ym 202612) -> invalidates cloud_seed & regenerates
+            promoted_person = [{
+                "id": "p-seeded",
+                "full_name": "Jordan Kim",
+                "positions": [{"title": "VP Engineering", "company_name": "NextCo", "start_date": "2027-01", "is_current": True}],
+            }]
+            syn2, st2 = synthesize_career_summaries(
+                promoted_person,
+                person_id_fn=lambda r: r["id"],
+                cache_path=cache,
+                seed_cache_paths=[seed],
+                llm_fn=fake_llm,
+            )
+            self.assertEqual(st2["cache_hits"], 0)
+            self.assertEqual(st2["generated"], 1)
+            self.assertIn("2027 role change", syn2["p-seeded"])
+            self.assertEqual(len(calls), 1)
+
+    def test_build_processing_pipeline_imports_and_declares_career_syntheses_input(self):
+        from packs.indexing.primitives.build_processing_pipeline import build_processing_pipeline as bpp
+
+        parser = bpp.build_parser()
+        ns = parser.parse_args([
+            "run",
+            "--input", "people.csv",
+            "--output-dir", "out",
+            "--career-syntheses-input", "/tmp/career_syntheses.jsonl",
+        ])
+        self.assertEqual(ns.career_syntheses_input, "/tmp/career_syntheses.jsonl")
+        self.assertIn("build_company_corpus", bpp.STEP_DEPENDENCIES["build_summary_records"])
+        self.assertIn("gpt-6-luna", bpp.CHAT_MODEL_PRICES_PER_1K_USD)
+
+    def test_sync_cloud_batch_payload_attaches_career_synthesis_version(self):
+        import duckdb
+        from packs.indexing.primitives.sync_cloud import sync_cloud
+
+        P1 = "11111111-1111-1111-1111-111111111111"
+        con = duckdb.connect(":memory:")
+        try:
+            con.execute("CREATE TABLE local_person_profiles (person_id VARCHAR, public_identifier VARCHAR, full_name VARCHAR, hydrated_context JSON)")
+            con.execute("INSERT INTO local_person_profiles VALUES (?, 'jordan-kim', 'Jordan Kim', '{}')", [P1])
+            con.execute("CREATE TABLE local_people_positions (id VARCHAR, base_id VARCHAR, person_id VARCHAR, company_id VARCHAR)")
+            con.execute("CREATE TABLE local_people_education (id VARCHAR, base_id VARCHAR, person_id VARCHAR, canonical_education_id VARCHAR)")
+            con.execute("CREATE TABLE local_companies (id VARCHAR)")
+            con.execute("CREATE TABLE local_education (id VARCHAR)")
+            con.execute(
+                "CREATE TABLE local_summaries ("
+                "id VARCHAR, base_id VARCHAR, person_id VARCHAR, summary VARCHAR, "
+                "summary_tokens VARCHAR[], tech_skills VARCHAR[], vector FLOAT[], career_synthesis_version VARCHAR)"
+            )
+            con.execute(
+                "INSERT INTO local_summaries VALUES (?, ?, ?, 'Holistic V3 synthesis.', ['holistic'], ['Python'], [0.1, 0.2], 'v3_synth_v3')",
+                [P1, P1, P1],
+            )
+            people = {P1: {"person_id": P1, "public_identifier": "jordan-kim", "profile": {"full_name": "Jordan Kim"}, "sources": [], "emails": [], "_ordinals": {}}}
+            body = sync_cloud.batch_payload(con, people, [P1], {P1: "h1"}, set())
+            sum_docs = body["people"][0]["docs"]["summaries"]
+            self.assertEqual(len(sum_docs), 1)
+            self.assertEqual(sum_docs[0]["career_synthesis_version"], "v3_synth_v3")
+        finally:
+            con.close()
 
 
 if __name__ == "__main__":

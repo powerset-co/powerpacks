@@ -311,6 +311,21 @@ def batch_payload(con: Any, people: dict[str, dict[str, Any]], ids: list[str], h
                   sent_entities: set[str]) -> dict[str, Any]:
     """One apply body: these people with their documents, and entities not sent earlier in this run."""
     docs: dict[str, dict[str, list[dict[str, Any]]]] = {pid: {} for pid in ids}
+    summary_versions: dict[str, str] = {}
+    if ids:
+        try:
+            sum_cols = {row[0] for row in con.execute("DESCRIBE local_summaries").fetchall()}
+            if "career_synthesis_version" in sum_cols:
+                for pid_val, ver_val in con.execute(
+                    'SELECT CAST("base_id" AS VARCHAR), CAST("career_synthesis_version" AS VARCHAR) '
+                    'FROM local_summaries WHERE CAST("base_id" AS VARCHAR) = ANY(?) '
+                    'AND "career_synthesis_version" IS NOT NULL AND trim(CAST("career_synthesis_version" AS VARCHAR)) <> \'\'',
+                    [list(ids)],
+                ).fetchall():
+                    if pid_val and ver_val:
+                        summary_versions[str(pid_val)] = str(ver_val)
+        except Exception:
+            pass
     for logical, cloud in PERSON_DOCS.items():
         for doc in local_index.namespace_rows(con, logical, tuple(ids), {}, "", frozenset()):
             pid = str(doc.get("base_id") or doc.get("person_id") or doc.get("id"))
@@ -318,6 +333,8 @@ def batch_payload(con: Any, people: dict[str, dict[str, Any]], ids: list[str], h
                 continue
             if isinstance(doc.get("vector"), (list, tuple)):
                 doc["vector"] = pack_vector(doc["vector"])
+            if logical == "summaries" and pid in summary_versions:
+                doc["career_synthesis_version"] = summary_versions[pid]
             if logical == "people":
                 ordinal = people[pid]["_ordinals"].get(str(doc["id"]))
                 if ordinal is None:

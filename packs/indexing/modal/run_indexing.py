@@ -94,6 +94,7 @@ CACHE_KEYS = {
     "artifacts/roles_with_embeddings.parquet": ("title_hash",),
     "artifacts/companies_corpus_v3.jsonl": ("company_urn", "company_name"),
     "artifacts/company_embeddings_v3.parquet": ("company_urn", "company_name"),
+    "artifacts/career_syntheses.jsonl": ("person_id", "id", "hash"),
     "artifacts/summary_embeddings.parquet": ("person_id",),
     "artifacts/person_tech_skills.jsonl": ("person_id",),
     "seeds/founder_enrichment.jsonl": ("position_id",),
@@ -105,6 +106,7 @@ WORK_TO_CACHE = {
     "roles/roles_with_embeddings.parquet": "artifacts/roles_with_embeddings.parquet",
     "company/companies_corpus_v3.jsonl": "artifacts/companies_corpus_v3.jsonl",
     "company/company_embeddings_v3.parquet": "artifacts/company_embeddings_v3.parquet",
+    "summaries/career_syntheses.jsonl": "artifacts/career_syntheses.jsonl",
     "unified/summary_embeddings.parquet": "artifacts/summary_embeddings.parquet",
     "unified/person_tech_skills.jsonl": "artifacts/person_tech_skills.jsonl",
     "unified/roles/founder_enrichment.jsonl": "seeds/founder_enrichment.jsonl",
@@ -203,6 +205,7 @@ def main() -> int:
         "--role-input-embeddings", str(artifacts / "roles_with_embeddings.parquet"),
         "--company-input-classifications", str(artifacts / "companies_corpus_v3.jsonl"),
         "--company-input-embeddings", str(artifacts / "company_embeddings_v3.parquet"),
+        "--career-syntheses-input", str(artifacts / "career_syntheses.jsonl"),
         "--summary-input-embeddings", str(artifacts / "summary_embeddings.parquet"),
         "--person-tech-skills-input", str(artifacts / "person_tech_skills.jsonl"),
     ]
