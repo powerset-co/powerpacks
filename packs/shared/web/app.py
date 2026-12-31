@@ -233,7 +233,7 @@ def _notes_response(handler: BaseHTTPRequestHandler, read) -> None:
         body = json.dumps({"error": str(error)}).encode()
     except SystemExit:
         status = HTTPStatus.UNAUTHORIZED
-        body = b'{"error":"Sign in to Powerset to view or save set notes."}'
+        body = b'{"error":"Sign in to Powerset to view or save workspace notes."}'
     except ValueError as error:
         status = HTTPStatus.BAD_REQUEST
         body = json.dumps({"error": str(error)}).encode()

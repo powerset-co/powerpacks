@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { EntityNotes, type EntityNote } from "./EntityNotes"
@@ -42,14 +42,6 @@ function parseJsonBody(init: RequestInit | undefined): unknown {
   return parsed
 }
 
-function getCheckbox(name: RegExp | string): HTMLInputElement {
-  const element = screen.getByRole("checkbox", { name })
-  if (!(element instanceof HTMLInputElement)) {
-    throw new Error("Expected checkbox to be an HTMLInputElement")
-  }
-  return element
-}
-
 function createClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
@@ -81,7 +73,7 @@ function urlOf(input: string | URL | Request): string {
 }
 
 describe("EntityNotes", () => {
-  it("defaults 'Local only' unchecked in set scope and creates a set-visible note", async () => {
+  it("defaults visibility to Workspace in workspace scope and creates a workspace-visible note", async () => {
     let notes: EntityNote[] = []
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
       const url = urlOf(input)
@@ -99,10 +91,12 @@ describe("EntityNotes", () => {
     renderNotes({ entityType: "company", entityId: "comp-1", scope: "set-team" })
 
     await screen.findByText("No notes yet.")
-    const checkbox = getCheckbox(/local only/i)
-    expect(checkbox.checked).toBe(false)
-    expect(checkbox.disabled).toBe(false)
-    expect(screen.getByText("Visible to everyone in this set")).toBeTruthy()
+    const visibilityGroup = screen.getByRole("radiogroup", { name: "Note visibility" })
+    const workspaceRadio = within(visibilityGroup).getByRole("radio", { name: "Workspace" })
+    const localRadio = within(visibilityGroup).getByRole("radio", { name: "Local only" })
+    expect(workspaceRadio.getAttribute("aria-checked")).toBe("true")
+    expect(localRadio.getAttribute("aria-checked")).toBe("false")
+    expect(screen.getByText("Visible to everyone in this workspace")).toBeTruthy()
 
     fireEvent.change(screen.getByLabelText("Add a note"), {
       target: { value: "Warm intro via board member" },
@@ -110,7 +104,7 @@ describe("EntityNotes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add note" }))
 
     await screen.findByText("Warm intro via board member")
-    expect(screen.getByText("Set visible")).toBeTruthy()
+    expect(screen.getAllByText("Workspace").length).toBeGreaterThanOrEqual(2)
     expect(screen.getByText("Arthur")).toBeTruthy()
 
     const postCall = fetchSpy.mock.calls.find(
@@ -126,7 +120,7 @@ describe("EntityNotes", () => {
     })
   })
 
-  it("supports opting into 'Local only' in set scope and shows visibility badges and edit ACLs", async () => {
+  it("supports opting into 'Local only' in workspace scope and shows visibility badges and edit ACLs", async () => {
     let notes: EntityNote[] = [
       makeNote({
         id: "remote-1",
@@ -170,15 +164,16 @@ describe("EntityNotes", () => {
 
     await screen.findByText("Teammate insight")
     expect(screen.getByText("Existing private note")).toBeTruthy()
-    expect(screen.getByText("Set visible")).toBeTruthy()
+    expect(screen.getAllByText("Workspace").length).toBeGreaterThanOrEqual(2)
     expect(screen.getAllByText("Local only").length).toBeGreaterThanOrEqual(2)
     // Only the editable note exposes Edit/Delete actions.
     expect(screen.getAllByRole("button", { name: "Edit note" })).toHaveLength(1)
     expect(screen.getAllByRole("button", { name: "Delete note" })).toHaveLength(1)
 
-    const checkbox = getCheckbox(/local only/i)
-    fireEvent.click(checkbox)
-    expect(checkbox.checked).toBe(true)
+    const visibilityGroup = screen.getByRole("radiogroup", { name: "Note visibility" })
+    const localRadio = within(visibilityGroup).getByRole("radio", { name: "Local only" })
+    fireEvent.click(localRadio)
+    expect(localRadio.getAttribute("aria-checked")).toBe("true")
     expect(screen.getByText("Only visible on this Mac")).toBeTruthy()
 
     fireEvent.change(screen.getByLabelText("Add a note"), {
@@ -199,7 +194,7 @@ describe("EntityNotes", () => {
     })
   })
 
-  it("locks 'Local only' checked and disabled when scope is 'local'", async () => {
+  it("locks visibility to 'Local only' when scope is 'local'", async () => {
     let notes: EntityNote[] = []
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
       const url = urlOf(input)
@@ -226,9 +221,7 @@ describe("EntityNotes", () => {
     renderNotes({ entityType: "person", entityId: "p-local", scope: "local" })
 
     await screen.findByText("No notes yet.")
-    const checkbox = getCheckbox(/local only/i)
-    expect(checkbox.checked).toBe(true)
-    expect(checkbox.disabled).toBe(true)
+    expect(screen.queryByRole("radiogroup", { name: "Note visibility" })).toBeNull()
     expect(screen.getByText("Only visible on this Mac")).toBeTruthy()
 
     fireEvent.change(screen.getByLabelText("Add a note"), {
@@ -249,7 +242,7 @@ describe("EntityNotes", () => {
     })
   })
 
-  it("updates and deletes an existing note with its scope and visibility routing", async () => {
+  it("supports editing body, switching visibility between Workspace and Local only, and deleting", async () => {
     let notes: EntityNote[] = [
       makeNote({ id: "note-edit-1", body: "Original text", visibility: "set", local_only: false }),
     ]
@@ -262,6 +255,10 @@ describe("EntityNotes", () => {
         const updated = makeNote({
           id: "note-edit-1",
           body: "Edited text",
+          visibility: "local",
+          local_only: true,
+          scope: "local",
+          set_id: null,
           updated_at: "2026-12-29T12:00:00Z",
         })
         notes = [updated]
@@ -279,6 +276,8 @@ describe("EntityNotes", () => {
     await screen.findByText("Original text")
     fireEvent.click(screen.getByRole("button", { name: "Edit note" }))
     fireEvent.change(screen.getByLabelText("Edit note body"), { target: { value: "Edited text" } })
+    const editVisibility = screen.getByRole("radiogroup", { name: "Edit note visibility" })
+    fireEvent.click(within(editVisibility).getByRole("radio", { name: "Local only" }))
     fireEvent.click(screen.getByRole("button", { name: "Save" }))
 
     await screen.findByText("Edited text")
@@ -287,7 +286,7 @@ describe("EntityNotes", () => {
       id: "note-edit-1",
       body: "Edited text",
       scope: "set-team",
-      local_only: false,
+      local_only: true,
     })
 
     fireEvent.click(screen.getByRole("button", { name: "Delete note" }))
@@ -296,19 +295,20 @@ describe("EntityNotes", () => {
     expect(parseJsonBody(deleteCall?.[1])).toEqual({
       id: "note-edit-1",
       scope: "set-team",
-      local_only: false,
+      local_only: true,
     })
   })
 
-  it("resets the 'Local only' toggle when switching scope or entity", async () => {
+  it("resets the visibility choice when switching workspace or entity", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(jsonResponse({ notes: [] })))
 
     const { rerender, client } = renderNotes({ entityType: "company", entityId: "c-1", scope: "set-a" })
     await screen.findByText("No notes yet.")
 
-    const checkboxA = getCheckbox(/local only/i)
-    fireEvent.click(checkboxA)
-    expect(checkboxA.checked).toBe(true)
+    const groupA = screen.getByRole("radiogroup", { name: "Note visibility" })
+    const localA = within(groupA).getByRole("radio", { name: "Local only" })
+    fireEvent.click(localA)
+    expect(localA.getAttribute("aria-checked")).toBe("true")
 
     rerender(
       <QueryClientProvider client={client}>
@@ -316,9 +316,8 @@ describe("EntityNotes", () => {
       </QueryClientProvider>,
     )
     await screen.findByText("No notes yet.")
-    const checkboxB = getCheckbox(/local only/i)
-    expect(checkboxB.checked).toBe(false)
-    expect(checkboxB.disabled).toBe(false)
+    const groupB = screen.getByRole("radiogroup", { name: "Note visibility" })
+    expect(within(groupB).getByRole("radio", { name: "Workspace" }).getAttribute("aria-checked")).toBe("true")
 
     rerender(
       <QueryClientProvider client={client}>
@@ -326,9 +325,7 @@ describe("EntityNotes", () => {
       </QueryClientProvider>,
     )
     await screen.findByText("No notes yet.")
-    const checkboxLocal = getCheckbox(/local only/i)
-    expect(checkboxLocal.checked).toBe(true)
-    expect(checkboxLocal.disabled).toBe(true)
+    expect(screen.queryByRole("radiogroup", { name: "Note visibility" })).toBeNull()
   })
 
   it("displays load errors with retry and surfaces mutation errors", async () => {
@@ -338,12 +335,14 @@ describe("EntityNotes", () => {
       if (url.startsWith("/api/notes?")) {
         getAttempts += 1
         if (getAttempts === 1) {
-          return Promise.resolve(jsonResponse({ error: "Not a member of this set" }, 403))
+          return Promise.resolve(jsonResponse({ error: "Not a member of this workspace" }, 403))
         }
         return Promise.resolve(jsonResponse({ notes: [] }))
       }
       if (url === "/api/notes" && init?.method === "POST") {
-        return Promise.resolve(jsonResponse({ error: "Sign in to Powerset to view or save set notes." }, 401))
+        return Promise.resolve(
+          jsonResponse({ error: "Sign in to Powerset to view or save workspace notes." }, 401),
+        )
       }
       return Promise.reject(new Error(`Unexpected request: ${url}`))
     })
@@ -351,7 +350,7 @@ describe("EntityNotes", () => {
     renderNotes({ entityType: "company", entityId: "comp-1", scope: "set-team" })
 
     const alert = await screen.findByRole("alert")
-    expect(alert.textContent).toContain("Not a member of this set")
+    expect(alert.textContent).toContain("Not a member of this workspace")
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }))
     await screen.findByText("No notes yet.")
@@ -361,7 +360,7 @@ describe("EntityNotes", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toContain(
-        "Sign in to Powerset to view or save set notes.",
+        "Sign in to Powerset to view or save workspace notes.",
       )
     })
   })

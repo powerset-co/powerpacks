@@ -423,6 +423,80 @@ class SetNotesMirrorServiceTests(unittest.TestCase):
         self.assertEqual(api_call.call_args.args[1], f"/v2/sets/set%2Fa/notes/{created['id']}")
         self.assertTrue(deleted["deleted"])
 
+    def test_toggle_existing_note_between_local_only_and_workspace_including_offline_demote(self) -> None:
+        # 1. Create a local-only note while viewing a workspace (never calls cloud).
+        with patch("packs.shared.powerset_api.call", side_effect=AssertionError("must not call cloud API")):
+            local_note = notes.create_note(
+                "person",
+                "p-toggle",
+                "Private draft",
+                scope="ws-1",
+                local_only=True,
+                root=self.root,
+            )["note"]
+        self.assertTrue(local_note["local_only"])
+
+        # 2. Promote Local only -> Workspace (syncs to cloud via POST upsert with same ID).
+        with patch(
+            "packs.shared.powerset_api.call",
+            side_effect=lambda env, path, body=None, method=None, timeout=None: {
+                "note": {
+                    "id": body["id"],
+                    "entity_type": "person",
+                    "entity_id": "p-toggle",
+                    "body": body["body"],
+                    "author_id": "auth0|me",
+                    "author_name": "Arthur",
+                    "can_edit": True,
+                    "created_at": body["created_at"],
+                    "updated_at": body["updated_at"],
+                }
+            },
+        ) as api_call:
+            promoted = notes.update_note(
+                local_note["id"],
+                "Shared with workspace",
+                scope="ws-1",
+                local_only=False,
+                root=self.root,
+            )["note"]
+        self.assertEqual(api_call.call_args.kwargs["method"], "POST")
+        self.assertEqual(api_call.call_args.args[1], "/v2/sets/ws-1/notes")
+        self.assertFalse(promoted["local_only"])
+        self.assertEqual(promoted["visibility"], "set")
+        self.assertEqual(promoted["set_id"], "ws-1")
+        self.assertEqual(promoted["sync_state"], "synced")
+
+        # 3. Demote Workspace -> Local only while OFFLINE (keeps locally, queues cloud delete).
+        with patch("packs.shared.powerset_api.call", side_effect=OSError("offline")):
+            demoted = notes.update_note(
+                local_note["id"],
+                scope="ws-1",
+                local_only=True,
+                root=self.root,
+            )["note"]
+        self.assertTrue(demoted["local_only"])
+        self.assertEqual(demoted["visibility"], "local")
+        self.assertEqual(demoted["body"], "Shared with workspace")
+        self.assertEqual(demoted["sync_state"], "local")
+
+        # 4. When cloud comes back online, list_notes flushes the queued cloud delete and keeps the local note.
+        calls: list[tuple[str | None, str]] = []
+
+        def online_after_demote(env, path, body=None, method=None, timeout=None):
+            calls.append((method, path))
+            if method == "DELETE":
+                return {"ok": True, "deleted": True, "id": local_note["id"]}
+            return {"notes": [], "deleted_ids": [local_note["id"]]}
+
+        with patch("packs.shared.powerset_api.call", side_effect=online_after_demote):
+            listed = notes.list_notes("person", "p-toggle", scope="ws-1", root=self.root)
+        self.assertEqual(calls[0], ("DELETE", f"/v2/sets/ws-1/notes/{urllib.parse.quote(local_note['id'], safe='')}"))
+        self.assertEqual(listed["sync_status"], "synced")
+        self.assertEqual(listed["pending_sync_count"], 0)
+        self.assertEqual(len(listed["notes"]), 1)
+        self.assertTrue(listed["notes"][0]["local_only"])
+
 
 class AppRoutesNotesTests(unittest.TestCase):
     def setUp(self) -> None:
