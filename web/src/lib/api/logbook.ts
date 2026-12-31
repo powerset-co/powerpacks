@@ -42,8 +42,10 @@ export interface LogbookEntry {
   parent_id: string | null
   messages: number
   channels: string[]
+  channel_counts: Record<string, number>
   first_at: string | null
   last_at: string | null
+  updated_at: string | null
 }
 
 /** One file of an entry: a Gmail thread, a DM or a group chat. */

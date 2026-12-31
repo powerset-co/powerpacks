@@ -879,9 +879,9 @@ describe("PeoplePage logbook", () => {
         within(timeline)
           .getAllByRole("heading")
           .map((year) => year.textContent),
-      ).toEqual(["2023", "2024"])
+      ).toEqual(["2024", "2023"])
       expect(within(timeline).getAllByRole("button", { name: /messages$/ })).toHaveLength(24)
-      expect(month("Jan 2023").getAttribute("aria-current")).toBe("true")
+      expect(month("Dec 2024").getAttribute("aria-current")).toBe("true")
 
       fireEvent.click(month("Mar 2024"))
       await waitFor(() => expect(topDay()).toBe("Fri, Mar 1, 2024"))
@@ -893,9 +893,9 @@ describe("PeoplePage logbook", () => {
       await waitFor(() => expect(topDay()).toBe("Thu, Jun 1, 2023"))
       expect(month("Jun 2023").getAttribute("aria-current")).toBe("true")
 
-      fireEvent.click(within(timeline).getByRole("button", { name: "Oldest" }))
+      fireEvent.click(within(timeline).getByRole("button", { name: "Newest" }))
       await waitFor(() => expect(viewport.scrollTop).toBe(0))
-      await waitFor(() => expect(month("Jan 2023").getAttribute("aria-current")).toBe("true"))
+      await waitFor(() => expect(month("Dec 2024").getAttribute("aria-current")).toBe("true"))
 
       // Scrolling by hand back into March marks March.
       viewport.scrollTop = march + 20

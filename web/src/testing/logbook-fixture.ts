@@ -34,15 +34,18 @@ export function logbookStatus(overrides: Partial<LogbookStatus> = {}): LogbookSt
 }
 
 export function savedEntry(overrides: Partial<LogbookEntry> = {}): LogbookEntry {
+  const channels = overrides.channels ?? ["whatsapp"]
   return {
     slug: "casey-delta-p2",
     name: "Casey Delta",
     kind: "person",
     parent_id: "p2",
     messages: 3,
-    channels: ["whatsapp"],
+    channels,
+    channel_counts: Object.fromEntries(channels.map((channel) => [channel, 1])),
     first_at: "2024-09-03T14:05:00Z",
     last_at: "2024-09-04T09:00:00Z",
+    updated_at: "2024-09-04T09:05:00Z",
     ...overrides,
   }
 }

@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest"
 import { DM, MESSAGES, THREAD, THREAD_PEOPLE, monthlyMessages, savedEntry } from "@/testing/logbook-fixture"
 
 import {
+  channelCounts,
   conversationMeta,
   conversationTitle,
   filterConversations,
+  formatRefreshCadence,
+  formatUpdatedAt,
   messageSenders,
   monthsByYear,
   participantRoles,
@@ -66,15 +69,92 @@ describe("readerItems", () => {
       ["Casey Delta", ""],
     ])
   })
+
+  it("orders messages newest-first when requested and places undated messages last", () => {
+    const items = readerItems(MESSAGES, "newest")
+    expect(
+      items.map((item) => (item.kind === "day" ? `day ${item.label}` : `${item.sender ?? "·"} ${item.time}`)),
+    ).toEqual([
+      "day Wed, Sep 4, 2024",
+      "You 9:00 AM",
+      "day Tue, Sep 3, 2024",
+      "Casey Delta 2:06 PM",
+      "· 2:05 PM",
+    ])
+
+    const mixed = readerItems(
+      [
+        { at: "", sender: "Casey Delta", text: "undated" },
+        { at: "2024-01-02 10:00", sender: "me", text: "older" },
+        { at: "2024-02-05 11:00", sender: "me", text: "newest" },
+        { at: "2024-01-05 10:00", sender: "me", text: "backfilled" },
+      ],
+      "newest",
+    )
+    expect(mixed.map((item) => (item.kind === "day" ? item.label : item.message.text))).toEqual([
+      "Mon, Feb 5, 2024",
+      "newest",
+      "Fri, Jan 5, 2024",
+      "backfilled",
+      "Tue, Jan 2, 2024",
+      "older",
+      "No date",
+      "undated",
+    ])
+  })
 })
 
 describe("words", () => {
-  it("spans months and describes a conversation", () => {
-    expect(span("2019-03-01T10:00:00Z", "2019-03-20T10:00:00Z")).toBe("Mar 2019")
+  it("formats full-date spans and describes a conversation", () => {
+    expect(span("2023-09-12T10:00:00Z", "2026-12-30T15:00:00Z")).toBe("Sep 12, 2023 – Dec 30, 2026")
+    expect(span("2019-03-01T10:00:00Z", "2019-03-01T22:00:00Z")).toBe("Mar 1, 2019")
+    expect(span("2019-03-01T10:00:00Z", "2019-03-20T10:00:00Z")).toBe("Mar 1, 2019 – Mar 20, 2019")
     expect(span(null, null)).toBe("")
-    expect(conversationMeta(DM)).toBe("3 messages · Sep 2024")
+    expect(conversationMeta(DM)).toBe("3 messages · Sep 3, 2024 – Sep 4, 2024")
     expect(conversationTitle(DM)).toBe("WhatsApp direct messages")
     expect(conversationTitle({ ...THREAD, title: "" })).toBe("No subject")
+  })
+
+  it("sums per-channel conversation counts across entries", () => {
+    const entries = [
+      savedEntry({ slug: "a", channels: ["gmail", "whatsapp"], channel_counts: { gmail: 2, whatsapp: 1 } }),
+      savedEntry({
+        slug: "b",
+        channels: ["imessage", "whatsapp"],
+        channel_counts: { imessage: 3, whatsapp: 4 },
+      }),
+    ]
+    expect(channelCounts(entries)).toEqual({ gmail: 2, whatsapp: 5, imessage: 3 })
+    expect(channelCounts([])).toEqual({})
+  })
+
+  it("formats last-updated timestamps and auto-refresh cadence labels", () => {
+    expect(formatUpdatedAt("2026-12-30T14:22:00Z")).toMatch(/^Updated [A-Z][a-z]{2} \d{1,2}, 2026/)
+    expect(formatUpdatedAt(null)).toBe("")
+    expect(formatUpdatedAt("not-a-date")).toBe("")
+    expect(
+      formatRefreshCadence({
+        enabled: true,
+        time: "09:00",
+        label: "9:00 AM",
+        frequency: "daily",
+        weekday: 0,
+        day: 1,
+        summary: "daily at 9:00 AM",
+      }),
+    ).toBe("Auto-refreshes daily at 9:00 AM")
+    expect(
+      formatRefreshCadence({
+        enabled: false,
+        time: "09:00",
+        label: "9:00 AM",
+        frequency: "daily",
+        weekday: 0,
+        day: 1,
+        summary: "daily at 9:00 AM",
+      }),
+    ).toBe("Auto-refresh off")
+    expect(formatRefreshCadence(null)).toBe("")
   })
 })
 
@@ -89,6 +169,20 @@ describe("timeline", () => {
     expect(monthsByYear(months).map(([year, rows]) => [year, rows.length])).toEqual([
       ["2023", 12],
       ["2024", 2],
+    ])
+
+    const newestMonths = readerMonths(readerItems(monthlyMessages(2023, 14), "newest"))
+    expect(newestMonths[0]).toMatchObject({
+      key: "2024-02",
+      year: "2024",
+      label: "Feb",
+      index: 0,
+      messages: 2,
+    })
+    expect(newestMonths[13]).toMatchObject({ key: "2023-01", year: "2023", label: "Jan", messages: 2 })
+    expect(monthsByYear(newestMonths).map(([year, rows]) => [year, rows.length])).toEqual([
+      ["2024", 2],
+      ["2023", 12],
     ])
   })
 

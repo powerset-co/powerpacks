@@ -3,9 +3,10 @@ import { useEffect, useRef } from "react"
 import { Select } from "@/components/shared"
 import { plural } from "@/lib/copy"
 import { LOGBOOK } from "@/lib/people/copy"
-import { monthsByYear, type ReaderMonth } from "@/lib/people/logbook"
+import { monthsByYear, type MessageOrder, type ReaderMonth } from "@/lib/people/logbook"
 
 interface TimelineProps {
+  order: MessageOrder
   months: readonly ReaderMonth[]
   // The month of the first message in view.
   active: string
@@ -19,10 +20,14 @@ interface TimelineProps {
  * jumps to its first day. Narrow screens get the same months as one select. The month in view
  * stays marked, and scrolled into the list's view, as the reader scrolls.
  */
-export function Timeline({ months, active, onJump, onOldest, onNewest }: TimelineProps) {
+export function Timeline({ order, months, active, onJump, onOldest, onNewest }: TimelineProps) {
   const list = useRef<HTMLDivElement>(null)
   const busiest = Math.max(...months.map((month) => month.messages))
   const years = monthsByYear(months)
+  const topLabel = order === "newest" ? LOGBOOK.newest : LOGBOOK.oldest
+  const topAction = order === "newest" ? onNewest : onOldest
+  const bottomLabel = order === "newest" ? LOGBOOK.oldest : LOGBOOK.newest
+  const bottomAction = order === "newest" ? onOldest : onNewest
 
   useEffect(() => {
     const box = list.current
@@ -36,8 +41,8 @@ export function Timeline({ months, active, onJump, onOldest, onNewest }: Timelin
 
   return (
     <nav className="logbook-timeline" aria-label="Timeline">
-      <button type="button" className="logbook-edge" onClick={onOldest}>
-        {LOGBOOK.oldest}
+      <button type="button" className="logbook-edge" onClick={topAction}>
+        {topLabel}
       </button>
       <Select
         className="logbook-jump"
@@ -76,8 +81,8 @@ export function Timeline({ months, active, onJump, onOldest, onNewest }: Timelin
           </section>
         ))}
       </div>
-      <button type="button" className="logbook-edge" onClick={onNewest}>
-        {LOGBOOK.newest}
+      <button type="button" className="logbook-edge" onClick={bottomAction}>
+        {bottomLabel}
       </button>
     </nav>
   )

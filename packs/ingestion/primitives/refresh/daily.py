@@ -16,7 +16,7 @@ One run is what Accounts' "Enrich imported data" does, unattended:
 Each run is one row of `.powerpacks/refresh/runs.sqlite` (`refresh_runs`): its trigger, status,
 sources and accounts synced, people before and after, whether search was rebuilt, problems,
 errors and timing. Settings (on/off, how often, the day and the time) are
-`.powerpacks/refresh/settings.json`; an install that has none gets weekly on Monday at 9:00 AM, on.
+`.powerpacks/refresh/settings.json`; an install that has none gets daily at 9:00 AM, on.
 
 Schedule: daily, weekly (a day of the week) or monthly (a day of the month; the 29th to 31st fall
 on a shorter month's last day), at the chosen time. A run the Mac was off or asleep for runs once
@@ -149,8 +149,8 @@ class Settings:
     time: str = "09:00"
     # When it was last turned on or moved to another day: a slot before this is not a missed run.
     enabled_at: str = ""
-    # New schedules are weekly; a settings file from before weekly existed was daily (read_settings).
-    frequency: Frequency = "weekly"
+    # New schedules default to daily; existing saved settings.json files keep their saved frequency.
+    frequency: Frequency = "daily"
     # Weekly: 0 is Monday. Monthly: 1 to 31.
     weekday: int = 0
     day: int = 1
@@ -441,10 +441,10 @@ def start(root: Path, trigger: Trigger) -> Run:
 
 
 def turn_on_by_default(root: Path) -> None:
-    """An install with no saved settings gets the refresh on, weekly on Monday at 9:00 AM. It counts as
-    turned on now, so the first run is the next Monday, not at once."""
+    """An install with no saved settings gets the refresh on, daily at 9:00 AM. It counts as
+    turned on now, so the first run is the next 9:00 AM, not at once."""
     if not (root / SETTINGS).exists():
-        write_settings(root, True, "09:00", "weekly", weekday=0)
+        write_settings(root, True, "09:00", "daily")
 
 
 def scheduler(root: Path, *, tick: float = TICK_SECONDS) -> None:

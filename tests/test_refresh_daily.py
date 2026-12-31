@@ -73,8 +73,9 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(daily.Settings(True, "18:30", frequency="monthly", day=22).summary(),
                          "monthly on the 22nd at 6:30 PM")
 
-    def test_new_schedules_are_weekly_at_9_and_old_files_stay_daily(self):
-        self.assertEqual(daily.Settings().summary(), "weekly on Monday at 9:00 AM")
+    def test_new_schedules_default_to_daily_at_9(self):
+        self.assertEqual(daily.Settings().frequency, "daily")
+        self.assertEqual(daily.Settings().summary(), "daily at 9:00 AM")
 
     def test_time_is_validated(self):
         with self.assertRaises(ValueError):
@@ -94,15 +95,19 @@ class RecordTests(unittest.TestCase):
         # Changing the time while on keeps when it was turned on.
         self.assertEqual(daily.write_settings(self.root, True, "08:00").enabled_at, saved.enabled_at)
 
-    def test_an_install_with_no_settings_is_turned_on_weekly_and_saved_settings_are_kept(self):
+    def test_an_install_with_no_settings_is_turned_on_daily_and_saved_settings_are_kept(self):
         with patch.object(daily, "now", return_value=at("2026-12-09T10:00:00")):  # a Wednesday
             daily.turn_on_by_default(self.root)
         settings = daily.read_settings(self.root)
-        self.assertEqual((settings.enabled, settings.summary()), (True, "weekly on Monday at 9:00 AM"))
-        # The Monday before it was turned on is not a missed run; the next Monday is the first.
+        self.assertEqual((settings.enabled, settings.frequency, settings.summary()),
+                         (True, "daily", "daily at 9:00 AM"))
+        # The 9:00 AM slot earlier today (before it was turned on) is not missed; tomorrow 9:00 AM is the first.
         self.assertFalse(daily.due(at("2026-12-09T10:01:00"), settings, None))
-        self.assertTrue(daily.due(at("2026-12-14T09:00:00"), settings, None))
-        # Someone who turned it off, or chose another schedule, keeps that.
+        self.assertTrue(daily.due(at("2026-12-10T09:00:00"), settings, None))
+        # Existing saved settings (weekly, or turned off) are preserved untouched.
+        weekly = daily.write_settings(self.root, True, "07:00", "weekly", weekday=2)
+        daily.turn_on_by_default(self.root)
+        self.assertEqual(daily.read_settings(self.root), weekly)
         off = daily.write_settings(self.root, False, "07:00", "daily")
         daily.turn_on_by_default(self.root)
         self.assertEqual(daily.read_settings(self.root), off)
@@ -435,8 +440,8 @@ class ApiTests(unittest.TestCase):
         code, payload = self.call("post", api.SETTINGS_PATH, {"enabled": "true", "time": "07:30"})
         self.assertEqual(code, 200)
         self.assertEqual(payload["settings"], {"enabled": True, "time": "07:30", "label": "7:30 AM",
-                                               "frequency": "weekly", "weekday": 0, "day": 1,
-                                               "summary": "weekly on Monday at 7:30 AM"})
+                                               "frequency": "daily", "weekday": 0, "day": 1,
+                                               "summary": "daily at 7:30 AM"})
         code, payload = self.call("post", api.SETTINGS_PATH, {"frequency": "weekly", "weekday": "4"})
         self.assertEqual(code, 200)
         self.assertEqual(payload["settings"]["summary"], "weekly on Friday at 7:30 AM")
