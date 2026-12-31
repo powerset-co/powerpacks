@@ -68,18 +68,25 @@ class Entry:
     parent_id: str | None
     messages: int
     conversations: tuple[Conversation, ...]
+    updated_at: str | None = None
 
     def summary(self) -> dict[str, Any]:
         dates = [at for row in self.conversations for at in (row.first_at, row.last_at) if at]
+        counts: dict[str, int] = {}
+        for row in self.conversations:
+            counts[row.channel] = counts.get(row.channel, 0) + 1
+        channels = sorted(counts)
         return {
             "slug": self.slug,
             "name": self.name,
             "kind": self.kind,
             "parent_id": self.parent_id,
             "messages": self.messages,
-            "channels": sorted({row.channel for row in self.conversations}),
+            "channels": channels,
+            "channel_counts": {channel: counts[channel] for channel in channels},
             "first_at": min(dates, default=None),
             "last_at": max(dates, default=None),
+            "updated_at": self.updated_at,
         }
 
 
@@ -149,7 +156,10 @@ class LogbookArchive:
         if not manifest.exists():
             return ()
         hidden = self._hidden_slugs()
-        raw = json.loads(manifest.read_text(encoding="utf-8"))["entries"]
+        payload = json.loads(manifest.read_text(encoding="utf-8"))
+        raw_updated = payload.get("generated_at")
+        updated_at = raw_updated if isinstance(raw_updated, str) and raw_updated else None
+        raw = payload["entries"]
         return tuple(
             Entry(
                 slug=slug,
@@ -159,6 +169,7 @@ class LogbookArchive:
                 messages=int(entry["messages"]),
                 conversations=tuple(sorted((_conversation(meta) for meta in entry["containers"].values()),
                                            key=lambda row: row.last_at or "", reverse=True)),
+                updated_at=updated_at,
             )
             for slug, entry in raw.items()
             if not (entry.get("kind") == "person" and slug in hidden)

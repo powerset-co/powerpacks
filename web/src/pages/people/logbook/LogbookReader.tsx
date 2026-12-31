@@ -7,19 +7,20 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { isTyping, useKeys } from "@/hooks/useKeys"
 import { recordActivity } from "@/lib/activity"
-import { toChannels } from "@/lib/channels"
+import { CHANNELS, toChannels, type Channel } from "@/lib/channels"
 import { plural } from "@/lib/copy"
 import { useFeedbackScope, type FeedbackFocus } from "@/lib/feedbackContext"
 import type { Page } from "@/lib/nav"
 import { LOGBOOK } from "@/lib/people/copy"
 import {
   LOGBOOK_LIST_PATH,
+  channelCounts,
+  filterConversations,
   openedFromList,
   readerScope,
   scopedEntries,
   type ReaderState,
 } from "@/lib/people/logbook"
-import { toggled } from "@/lib/sets"
 
 import "../styles/logbook.css"
 import { ConversationPane } from "./ConversationPane"
@@ -28,6 +29,8 @@ import { entriesQuery, entryQuery } from "./queries"
 
 // Names the scope under the title; past this many it counts them instead.
 const NAMED_UP_TO = 3
+// Preferred display order for the channel filter tabs.
+const CHANNEL_ORDER: readonly Channel[] = ["whatsapp", "gmail", "imessage"]
 
 /** What the page the reader covers lends it: its one Logbook build, and the page itself
  *  (People or Logbook), which Back returns to. */
@@ -62,14 +65,54 @@ function Reader({ scope }: { scope: string[] }) {
     else void navigate(list.href)
   }, [fromList, list.href, navigate])
 
+  // The list's filter: conversation names, and the selected channel (empty: All channels).
+  const [text, setText] = useState("")
+  const [channels, setChannels] = useState<ReadonlySet<string>>(new Set())
+
   const entries = useQuery(entriesQuery)
   const shown = useMemo(() => (entries.data ? scopedEntries(entries.data, scope) : []), [entries.data, scope])
+  const counts = useMemo(() => channelCounts(shown), [shown])
+  const available = useMemo(() => {
+    const present = toChannels([...new Set(shown.flatMap((entry) => entry.channels))])
+    return [...present].sort((a, b) => {
+      const ai = CHANNEL_ORDER.indexOf(a)
+      const bi = CHANNEL_ORDER.indexOf(b)
+      return (ai === -1 ? CHANNEL_ORDER.length : ai) - (bi === -1 ? CHANNEL_ORDER.length : bi)
+    })
+  }, [shown])
+  const totalConversations = useMemo(
+    () => available.reduce((sum, channel) => sum + (counts[channel] ?? 0), 0),
+    [available, counts],
+  )
+  const selectChannel = (channel: Channel | null) => {
+    if (channel === null) {
+      setChannels(new Set())
+      return
+    }
+    setChannels((current) => (current.size === 1 && current.has(channel) ? new Set() : new Set([channel])))
+  }
+
+  const matchingEntries = useMemo(
+    () =>
+      channels.size
+        ? shown.filter((entry) => entry.channels.some((channel) => channels.has(channel)))
+        : shown,
+    [shown, channels],
+  )
   const selectedPath = params.get("conversation")
   const selectedSlug = selectedPath?.split("/")[0]
-  const entrySlug = shown.find((entry) => entry.slug === selectedSlug)?.slug ?? shown[0]?.slug ?? ""
+  const entrySlug =
+    matchingEntries.find((entry) => entry.slug === selectedSlug)?.slug ??
+    matchingEntries[0]?.slug ??
+    shown.find((entry) => entry.slug === selectedSlug)?.slug ??
+    shown[0]?.slug ??
+    ""
   const detail = useQuery({ ...entryQuery(entrySlug), enabled: !!entrySlug })
-  const conversation =
-    detail.data?.conversations.find((row) => row.path === selectedPath) ?? detail.data?.conversations[0]
+  const channelFiltered = useMemo(
+    () => (detail.data ? filterConversations(detail.data.conversations, "", channels) : []),
+    [detail.data, channels],
+  )
+  const conversation = channelFiltered.find((row) => row.path === selectedPath) ?? channelFiltered[0] ?? null
   const open = detail.data && conversation ? { slug: detail.data.slug, conversation } : null
   const pick = ({ conversation }: Picked) => {
     recordActivity("link_open", conversation.path, {
@@ -102,11 +145,6 @@ function Reader({ scope }: { scope: string[] }) {
   }, [openSlug, openConvPath, openConvChannel, openEntry])
   useFeedbackScope("logbook", logbookFocus)
 
-  // The list's filter: conversation names, and the channels picked (none: every channel).
-  const [text, setText] = useState("")
-  const [channels, setChannels] = useState<ReadonlySet<string>>(new Set())
-  const available = toChannels([...new Set(shown.flatMap((entry) => entry.channels))])
-
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus({ preventScroll: true }), [])
   useKeys((event, target) => {
@@ -116,6 +154,7 @@ function Reader({ scope }: { scope: string[] }) {
   const names = shown.map((entry) => entry.name)
   const scopeLine =
     scope.length && names.length <= NAMED_UP_TO ? names.join(", ") : plural(shown.length, "logbook")
+  const loadingDetail = Boolean(entrySlug && !detail.data && !detail.error)
 
   let pane
   if (entries.error) {
@@ -127,13 +166,15 @@ function Reader({ scope }: { scope: string[] }) {
         </Button>
       </EmptyState>
     )
-  } else if (!entries.data || (shown.length && !open)) {
+  } else if (!entries.data || loadingDetail) {
     pane = (
       <div className="logbook-row logbook-loading" aria-busy="true">
         <Skeleton className="h-3 w-[30%]" />
         <Skeleton className="h-3 w-[60%]" />
       </div>
     )
+  } else if (detail.error) {
+    pane = <EmptyState>{detail.error.message}</EmptyState>
   } else if (open && openEntry) {
     const parent = openEntry.parent_id
     pane = (
@@ -145,6 +186,17 @@ function Reader({ scope }: { scope: string[] }) {
         onRefresh={parent ? () => void build([parent]) : null}
       />
     )
+  } else if (shown.length && channels.size > 0) {
+    pane = (
+      <EmptyState>
+        {LOGBOOK.emptyFiltered}{" "}
+        <Button variant="ghost" size="sm" onClick={() => setChannels(new Set())}>
+          {LOGBOOK.allChannels}
+        </Button>
+      </EmptyState>
+    )
+  } else if (shown.length) {
+    pane = <EmptyState>{LOGBOOK.empty}</EmptyState>
   } else {
     pane = <EmptyState>{scope.length ? LOGBOOK.gone : LOGBOOK.none}</EmptyState>
   }
@@ -176,17 +228,34 @@ function Reader({ scope }: { scope: string[] }) {
               aria-label={LOGBOOK.filter}
               onChange={(event) => setText(event.target.value)}
             />
-            {available.length > 1 ? (
+            {available.length > 0 ? (
               <div className="logbook-channels" role="group" aria-label="Channels">
+                <button
+                  type="button"
+                  className="logbook-channel"
+                  aria-pressed={channels.size === 0}
+                  onClick={() => selectChannel(null)}
+                >
+                  <span>{LOGBOOK.allChannels}</span>
+                  <span className="logbook-channel-count" aria-hidden="true">
+                    {totalConversations.toLocaleString()}
+                  </span>
+                </button>
                 {available.map((channel) => (
                   <button
                     key={channel}
                     type="button"
                     className="logbook-channel"
                     aria-pressed={channels.has(channel)}
-                    onClick={() => setChannels(toggled(channels, channel))}
+                    onClick={() => selectChannel(channel)}
                   >
-                    <SourcePill channel={channel} size="md" />
+                    <span className="logbook-channel-icon" aria-hidden="true">
+                      <SourcePill channel={channel} size="sm" />
+                    </span>
+                    <span>{CHANNELS[channel].title}</span>
+                    <span className="logbook-channel-count" aria-hidden="true">
+                      {(counts[channel] ?? 0).toLocaleString()}
+                    </span>
                   </button>
                 ))}
               </div>

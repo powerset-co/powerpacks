@@ -75,20 +75,49 @@
 .logbook-channels {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
 }
-/* A channel toggle is its source pill; picked, it carries the focus ring's orange. */
+/* Labeled channel filter tabs with counts; the active tab fills with primary. */
 .logbook-channel {
   display: inline-flex;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
   background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
   cursor: pointer;
-  transition: box-shadow var(--t-fast) var(--ease-out);
+  transition:
+    background var(--t-fast) var(--ease-out),
+    border-color var(--t-fast) var(--ease-out),
+    color var(--t-fast) var(--ease-out);
+}
+.logbook-channel:hover {
+  background: var(--secondary);
+  color: var(--foreground);
 }
 .logbook-channel[aria-pressed="true"] {
-  box-shadow: 0 0 0 2px var(--primary);
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 600;
+}
+.logbook-channel-icon {
+  display: inline-flex;
+  align-items: center;
+}
+.logbook-channel-count {
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.logbook-channel[aria-pressed="true"] .logbook-channel-count {
+  color: inherit;
+  opacity: 0.85;
 }
 
 .logbook-list {
@@ -223,13 +252,49 @@
   padding: 14px 20px 12px;
   border-bottom: 1px solid var(--line);
 }
-.logbook-pane-head > :not(.logbook-refresh) {
+.logbook-pane-head > :not(.logbook-pane-actions) {
   grid-column: 1;
 }
-.logbook-refresh {
+.logbook-pane-actions {
   grid-column: 2;
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
   align-self: start;
+  gap: 8px;
+}
+.logbook-order {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--secondary);
+}
+.logbook-order-btn {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: calc(var(--radius-s) - 1px);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease-out),
+    color var(--t-fast) var(--ease-out);
+}
+.logbook-order-btn:hover {
+  color: var(--foreground);
+}
+.logbook-order-btn[aria-pressed="true"] {
+  background: var(--background);
+  color: var(--foreground);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
 }
 .logbook-eyebrow {
   display: flex;
@@ -266,6 +331,12 @@
   margin: 4px 0 0;
   color: var(--muted);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.logbook-freshness {
+  margin: 2px 0 0;
+  color: var(--faint);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 .logbook-people {
@@ -544,8 +615,15 @@
 }
 @media (max-width: 680px) {
   .logbook-pane-head {
+    grid-template-columns: minmax(0, 1fr);
     padding-left: 16px;
     padding-right: 16px;
+  }
+  .logbook-pane-actions {
+    grid-column: 1;
+    grid-row: auto;
+    justify-content: flex-start;
+    margin-top: 8px;
   }
   .logbook-row {
     padding: 0 16px;

@@ -3,8 +3,9 @@
 import type { LogbookConversation, LogbookEntry, LogbookMessage, LogbookParticipant } from "@/lib/api/logbook"
 import { plural } from "@/lib/copy"
 import { isRecord } from "@/lib/utils"
+import type { RefreshSettings } from "@/types/refresh"
 
-import { sentence } from "./copy"
+import { LOGBOOK, sentence } from "./copy"
 
 /** Nested under /people so the People list stays mounted behind the reader. */
 export const LOGBOOK_PATH = "/people/logbook"
@@ -84,15 +85,35 @@ export function senderName(sender: string): string {
   return sender === OWNER_SENDER ? "You" : sender
 }
 
+export type MessageOrder = "newest" | "oldest"
+
 /**
  * The conversation as the reader lists it: a day line before each new day, and the sender
- * named only when it changes within a day. Undated messages keep their place under "No date".
+ * named only when it changes within a day. Undated messages keep their place under "No date"
+ * (at the end when ordered newest-first).
  */
-export function readerItems(messages: readonly LogbookMessage[]): ReaderItem[] {
+export function readerItems(
+  messages: readonly LogbookMessage[],
+  order: MessageOrder = "oldest",
+): ReaderItem[] {
+  const ordered =
+    order === "newest"
+      ? messages
+          .map((message, position) => ({ message, position }))
+          .sort((a, b) => {
+            const aAt = a.message.at
+            const bAt = b.message.at
+            if (!aAt && !bAt) return b.position - a.position
+            if (!aAt) return 1
+            if (!bAt) return -1
+            if (aAt !== bAt) return bAt > aAt ? 1 : -1
+            return b.position - a.position
+          })
+      : messages.map((message, position) => ({ message, position }))
   const items: ReaderItem[] = []
   let lastDay: string | null = null
   let lastSender: string | null = null
-  messages.forEach((message, position) => {
+  for (const { message, position } of ordered) {
     const saved = savedDate(message.at)
     const day = saved?.day ?? UNDATED
     const month = saved ? day.slice(0, 7) : UNDATED
@@ -115,7 +136,7 @@ export function readerItems(messages: readonly LogbookMessage[]): ReaderItem[] {
       sender: message.sender === lastSender ? null : senderName(message.sender),
     })
     lastSender = message.sender
-  })
+  }
   return items
 }
 
@@ -162,20 +183,58 @@ export function monthsByYear(months: readonly ReaderMonth[]): [string, ReaderMon
   return [...years]
 }
 
-// Months of saved timestamps in UTC, as the messages' own days are read.
-const MONTH_YEAR = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" })
+// Full dates of saved timestamps in UTC, as the messages' own days are read.
+const FULL_DATE = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+})
+const UPDATED_AT = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+})
 
-function savedMonth(value: string): string {
+function savedFullDate(value: string): string {
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : MONTH_YEAR.format(date)
+  return Number.isNaN(date.getTime()) ? value : FULL_DATE.format(date)
 }
 
-/** "Mar 2019 – Sep 2026", one month when both ends share it, "" with no dates. */
+/** "Sep 12, 2023 – Dec 30, 2026", one date when both ends share the same day, "" with no dates. */
 export function span(first: string | null, last: string | null): string {
-  const from = first ? savedMonth(first) : ""
-  const to = last ? savedMonth(last) : ""
+  const from = first ? savedFullDate(first) : ""
+  const to = last ? savedFullDate(last) : ""
   if (!from || !to || from === to) return from || to
   return `${from} – ${to}`
+}
+
+/** Per-channel conversation totals summed across the given logbook entries. */
+export function channelCounts(entries: readonly LogbookEntry[]): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const entry of entries) {
+    for (const [channel, count] of Object.entries(entry.channel_counts)) {
+      if (count > 0) counts[channel] = (counts[channel] ?? 0) + count
+    }
+  }
+  return counts
+}
+
+/** "Updated Dec 30, 2026, 2:15 PM", or "" when missing or unparseable. */
+export function formatUpdatedAt(value: string | null | undefined): string {
+  if (!value) return ""
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ""
+  return `${LOGBOOK.updatedPrefix} ${UPDATED_AT.format(date)}`
+}
+
+/** "Auto-refreshes daily at 9:00 AM", "Auto-refresh off", or "" when refresh settings are unavailable. */
+export function formatRefreshCadence(settings: RefreshSettings | null | undefined): string {
+  if (!settings) return ""
+  if (!settings.enabled) return LOGBOOK.autoRefreshOff
+  return `${LOGBOOK.autoRefreshPrefix} ${settings.summary.trim() || settings.frequency}`
 }
 
 /** A conversation's name: the thread subject, the group's name, or "WhatsApp direct messages". */

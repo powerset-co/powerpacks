@@ -9,9 +9,15 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 import urllib.parse
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
+
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+if _TESTS_DIR not in sys.path:
+    sys.path.insert(0, _TESTS_DIR)
 
 from packs.ingestion.primitives.logbook import logbook_export
 from packs.ingestion.primitives.logbook.logbook_export import EntryWriter
@@ -178,6 +184,160 @@ class LogbookArchiveRoutesTests(LogbookPeopleFixture):
         self.assertEqual(ts_interface("LogbookEntry") + ("conversations",), tuple(entry))
         self.assertEqual(ts_interface("LogbookConversation"), tuple(conversation))
         self.assertEqual(ts_interface("LogbookMessage"), tuple(message["messages"][0]))
+
+    def test_entry_summary_carries_manifest_updated_at_and_per_channel_counts(self):
+        slug = "casey-delta-bbbb"
+        writer = EntryWriter(self.logbook_root, slug, append=False, prior={})
+        writer.write(_row("2026-09-01T10:00:00Z", "Casey", "t1", cid="thread-1", kind="thread", channel="gmail"))
+        writer.write(_row("2026-09-02T10:00:00Z", "Casey", "t2", cid="thread-2", kind="thread", channel="gmail"))
+        writer.write(_row("2026-09-03T10:00:00Z", "Casey", "wa", cid="dm", kind="dm", channel="whatsapp"))
+        writer.write(_row("2026-09-04T10:00:00Z", "Casey", "im", cid="dm", kind="dm", channel="imessage"))
+        containers = writer.close()
+        entries: dict = {}
+        logbook_export._record_entry(entries, slug, "Casey Delta", "person", containers, replaced=[])
+        manifest = self.logbook_root / "manifest.json"
+        manifest.write_text(
+            json.dumps({"generated_at": "2026-12-30T14:22:00Z", "entries": entries}),
+            encoding="utf-8",
+        )
+        routes = self._routes()
+
+        code, listed = self._get(routes, "entries")
+        self.assertEqual(code, 200)
+        (summary,) = listed["entries"]
+        self.assertEqual(summary["updated_at"], "2026-12-30T14:22:00Z")
+        self.assertEqual(summary["channels"], ["gmail", "imessage", "whatsapp"])
+        self.assertEqual(summary["channel_counts"], {"gmail": 2, "imessage": 1, "whatsapp": 1})
+
+        code, detail = self._get(routes, "entry", slug=slug)
+        self.assertEqual(code, 200)
+        self.assertEqual(detail["updated_at"], "2026-12-30T14:22:00Z")
+        self.assertEqual(detail["channel_counts"], {"gmail": 2, "imessage": 1, "whatsapp": 1})
+
+        # Manifest without generated_at safely yields updated_at=None.
+        manifest.write_text(json.dumps({"entries": entries}), encoding="utf-8")
+        self.assertIsNone(self._get(routes, "entries")[1]["entries"][0]["updated_at"])
+
+
+class LiveSyncBeforeBuildTests(LogbookPeopleFixture):
+    def _make_gmail_db(self, emails: list[str]) -> Path:
+        gmail_dir = self.root / "msgvault"
+        gmail_dir.mkdir(parents=True, exist_ok=True)
+        db = gmail_dir / "msgvault.db"
+        with sqlite3.connect(db) as con:
+            con.execute("CREATE TABLE sources (id INTEGER PRIMARY KEY, source_type TEXT, identifier TEXT)")
+            con.executemany(
+                "INSERT INTO sources (source_type, identifier) VALUES ('gmail', ?)",
+                [(email,) for email in emails],
+            )
+        return db
+
+    def test_run_acquires_sync_lock_and_syncs_healthy_non_removed_stores_before_build(self):
+        gmail_db = self._make_gmail_db(["active@example.com", "expired@example.com", "removed@example.com"])
+        self.stores["gmail"] = gmail_db
+        add_whatsapp(self.wacli, "14155550101@s.whatsapp.net", "c1", RECENT_TS, "hi casey")
+        lock_file = self.root / "refresh" / "sync.lock"
+        events: list[str] = []
+
+        def fake_flock(_handle, op):
+            events.append(f"flock:{op}")
+
+        def fake_wacli_sync(store, *, timeout, idle_exit, max_messages):
+            events.append(f"wacli:{store}:{timeout}:{idle_exit}:{max_messages}")
+            return {"returncode": 0}
+
+        def fake_check(_home, email, *, stored):
+            self.assertTrue(stored)
+            return SimpleNamespace(status="healthy" if email == "active@example.com" else "reauthorization_required")
+
+        def fake_gmail_sync(email, db, query):
+            events.append(f"gmail:{email}:{db}:{query}")
+            return {"status": "completed"}
+
+        real_build = web_logbook.build_logbook
+
+        def spy_build(*args, **kwargs):
+            events.append("build_logbook")
+            return real_build(*args, **kwargs)
+
+        job = web_logbook.PeopleLogbook(self.db, root=self.logbook_root, stores=self.stores)
+        with mock.patch.object(web_logbook, "SYNC_LOCK", lock_file), \
+                mock.patch.object(web_logbook.fcntl, "flock", side_effect=fake_flock), \
+                mock.patch.object(web_logbook, "auth_status", return_value=SimpleNamespace(authenticated=True)), \
+                mock.patch.object(web_logbook, "run_sync", side_effect=fake_wacli_sync), \
+                mock.patch.object(web_logbook, "removed_mailboxes", return_value=frozenset({"removed@example.com"})), \
+                mock.patch.object(web_logbook, "check_account", side_effect=fake_check), \
+                mock.patch.object(
+                    web_logbook,
+                    "resolve_discovery_inputs",
+                    return_value=SimpleNamespace(msgvault_db=str(gmail_db), sync_query="-label:spam"),
+                ), \
+                mock.patch.object(web_logbook, "sync_msgvault_account", side_effect=fake_gmail_sync), \
+                mock.patch.object(web_logbook, "build_logbook", side_effect=spy_build):
+            job.start(["parent-bbbb"])
+            job._thread.join(timeout=10)
+
+        self.assertEqual(job.status()["status"], "completed")
+        self.assertEqual(
+            events,
+            [
+                f"flock:{web_logbook.fcntl.LOCK_EX}",
+                f"wacli:{self.wacli.parent}:{web_logbook.WACLI_SYNC_TIMEOUT}:{web_logbook.WACLI_IDLE_EXIT}:0",
+                f"gmail:active@example.com:{gmail_db}:-label:spam",
+                f"flock:{web_logbook.fcntl.LOCK_UN}",
+                "build_logbook",
+            ],
+        )
+
+    def test_live_sync_failures_log_to_stderr_without_aborting_local_build(self):
+        import io
+        from contextlib import redirect_stderr
+
+        gmail_db = self._make_gmail_db(["active@example.com"])
+        self.stores["gmail"] = gmail_db
+        add_whatsapp(self.wacli, "14155550101@s.whatsapp.net", "c1", RECENT_TS, "still built")
+        lock_file = self.root / "refresh" / "sync.lock"
+        stderr = io.StringIO()
+        job = web_logbook.PeopleLogbook(self.db, root=self.logbook_root, stores=self.stores)
+
+        with redirect_stderr(stderr), \
+                mock.patch.object(web_logbook, "SYNC_LOCK", lock_file), \
+                mock.patch.object(web_logbook, "auth_status", return_value=SimpleNamespace(authenticated=True)), \
+                mock.patch.object(web_logbook, "run_sync", side_effect=RuntimeError("wacli offline")), \
+                mock.patch.object(web_logbook, "removed_mailboxes", return_value=frozenset()), \
+                mock.patch.object(web_logbook, "check_account", return_value=SimpleNamespace(status="healthy")), \
+                mock.patch.object(
+                    web_logbook,
+                    "resolve_discovery_inputs",
+                    return_value=SimpleNamespace(msgvault_db=str(gmail_db), sync_query=""),
+                ), \
+                mock.patch.object(
+                    web_logbook,
+                    "sync_msgvault_account",
+                    return_value={"status": "failed", "error": "gmail timeout"},
+                ):
+            job.start(["parent-bbbb"])
+            job._thread.join(timeout=10)
+
+        status = job.status()
+        self.assertEqual(status["status"], "completed")
+        self.assertEqual(status["result"]["messages"], 1)
+        logged = stderr.getvalue()
+        self.assertIn("wacli offline", logged)
+        self.assertIn("gmail timeout", logged)
+
+    def test_unauthenticated_whatsapp_skips_wacli_sync(self):
+        add_whatsapp(self.wacli, "14155550101@s.whatsapp.net", "c1", RECENT_TS, "hi")
+        lock_file = self.root / "refresh" / "sync.lock"
+        job = web_logbook.PeopleLogbook(self.db, root=self.logbook_root, stores=self.stores)
+        with mock.patch.object(web_logbook, "SYNC_LOCK", lock_file), \
+                mock.patch.object(web_logbook, "auth_status", return_value=SimpleNamespace(authenticated=False)), \
+                mock.patch.object(web_logbook, "run_sync") as mocked_sync:
+            job.start(["parent-bbbb"])
+            job._thread.join(timeout=10)
+
+        mocked_sync.assert_not_called()
+        self.assertEqual(job.status()["status"], "completed")
 
 
 class EmailParticipantsTests(LogbookPeopleFixture):
