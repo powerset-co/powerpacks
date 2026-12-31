@@ -112,10 +112,12 @@ export function RunView({ payload, status, feedback, onToast }: RunViewProps) {
   }, [runId, search.title])
 
   const refined = (search.steps.find((step) => step.id === search.current_step)?.parent ?? null) !== null
+  const workspaceScope = search.set_id?.trim()
   const rowContext = useMemo<RowContext>(
     () => ({
       runId,
       runTitle: search.title,
+      scope: workspaceScope && workspaceScope.length > 0 ? workspaceScope : "local",
       rubric: ratings.rubric,
       tags,
       queued,
@@ -124,7 +126,18 @@ export function RunView({ payload, status, feedback, onToast }: RunViewProps) {
       onSaved: saved,
       onToast,
     }),
-    [runId, search.title, ratings.rubric, tags, queued, refined, feedback.submit, saved, onToast],
+    [
+      runId,
+      search.title,
+      workspaceScope,
+      ratings.rubric,
+      tags,
+      queued,
+      refined,
+      feedback.submit,
+      saved,
+      onToast,
+    ],
   )
 
   return (

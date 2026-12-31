@@ -497,6 +497,32 @@ class SetNotesMirrorServiceTests(unittest.TestCase):
         self.assertEqual(len(listed["notes"]), 1)
         self.assertTrue(listed["notes"][0]["local_only"])
 
+    def test_search_run_set_id_extraction_for_result_drawer(self) -> None:
+        from packs.search.primitives.deep_search.results_web.model import run_set_id
+
+        results_root = self.root / ".powerpacks" / "results"
+        ws_ledger = self.root / ".powerpacks" / "search" / "ws-run" / "pipeline.ledger.json"
+        ws_ledger.parent.mkdir(parents=True, exist_ok=True)
+        ws_ledger.write_text(
+            json.dumps(
+                {
+                    "steps": {
+                        "execute_role_search": {
+                            "command": "python3 cloud_search.py --set-id 2663f70d-2ab7-4371-b871-2cedab5b582f --rerank"
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        local_ledger = self.root / ".powerpacks" / "search" / "local-run" / "pipeline.ledger.json"
+        local_ledger.parent.mkdir(parents=True, exist_ok=True)
+        local_ledger.write_text(json.dumps({"mode": "local_duckdb", "steps": {}}), encoding="utf-8")
+
+        self.assertEqual(run_set_id(results_root, "ws-run"), "2663f70d-2ab7-4371-b871-2cedab5b582f")
+        self.assertIsNone(run_set_id(results_root, "local-run"))
+        self.assertIsNone(run_set_id(results_root, "missing-run"))
+
 
 class AppRoutesNotesTests(unittest.TestCase):
     def setUp(self) -> None:
