@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.90.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.89.0...powerpacks-v3.90.0) (2026-12-31)
+
+
+### Features
+
+* **notes:** workspace copy, Workspace/Local visibility switcher, and Search ResultDrawer notes ([#1401](https://github.com/powerset-co/powerpacks/issues/1401)) ([6bf6c5c](https://github.com/powerset-co/powerpacks/commit/6bf6c5ccdb8ec91750e564f7d53874dacdca8014))
+* **web:** local-first SQLite entity notes with set cloud mirror/relay ([#1394](https://github.com/powerset-co/powerpacks/issues/1394)) ([105774f](https://github.com/powerset-co/powerpacks/commit/105774f59660bd2aec65d5c0feace7fad7f52eea))
+
 ## [3.89.0](https://github.com/powerset-co/powerpacks/compare/powerpacks-v3.88.0...powerpacks-v3.89.0) (2026-12-30)
 
 
