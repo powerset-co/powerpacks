@@ -41,6 +41,7 @@ class Person:
     emails: list[str] = field(default_factory=list)
     phones: list[str] = field(default_factory=list)
     source_channels: list[str] = field(default_factory=list)
+    whatsapp_jids: list[str] = field(default_factory=list)
 
     @property
     def slug(self) -> str:

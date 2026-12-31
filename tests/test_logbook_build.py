@@ -316,6 +316,87 @@ class ReaderCoverageTests(BuildFixture):
         self.assertIn("by email", text)
         self.assertIn("by phone", text)
 
+    def test_bare_digit_lid_map_resolves_and_dedupes_combined_dm_rows(self):
+        # Real whatsmeow writes bare digits (no @s.whatsapp.net) in whatsmeow_lid_map.
+        map_lid(self.wacli, "90001", "15550100")
+        with sqlite3.connect(self.wacli) as con:
+            con.execute("INSERT INTO contacts (jid, phone) VALUES ('15550100@s.whatsapp.net', '+15550100')")
+        add_whatsapp(self.wacli, "90001@lid", "m1", RECENT_TS, "first via lid")
+        add_whatsapp(self.wacli, "15550100@s.whatsapp.net", "m2", RECENT_TS + 30, "mirrored msg")
+        add_whatsapp(self.wacli, "90001@lid", "m2", RECENT_TS + 30, "mirrored msg")
+        add_whatsapp(self.wacli, "15550100@lid", "m3", RECENT_TS + 45, "via phone-digits lid")
+        add_whatsapp(self.wacli, "15550100@s.whatsapp.net", "m4", RECENT_TS + 60, "last via phone")
+
+        self.build()
+
+        text = (self.root / JORDAN.slug / "whatsapp" / "dm.md").read_text(encoding="utf-8")
+        for line in ("first via lid", "mirrored msg", "via phone-digits lid", "last via phone"):
+            self.assertEqual(text.count(line), 1, line)
+        self.assertLess(text.index("first via lid"), text.index("mirrored msg"))
+        self.assertLess(text.index("mirrored msg"), text.index("via phone-digits lid"))
+        self.assertLess(text.index("via phone-digits lid"), text.index("last via phone"))
+        self.assertIn("90001@lid", lx.src.whatsapp_target_jids(self.wacli, JORDAN, []))
+
+    def test_bare_digit_lid_map_hits_contacts_by_jid_alias_lookup(self):
+        # lid_map points to a bare PN whose contacts row holds the person's canonical phone.
+        map_lid(self.wacli, "90002", "19998887777")
+        with sqlite3.connect(self.wacli) as con:
+            con.execute("INSERT INTO contacts (jid, phone) VALUES ('19998887777@s.whatsapp.net', '+15550100')")
+        add_whatsapp(self.wacli, "90002@lid", "alias1", RECENT_TS, "matched via contacts_by_jid")
+
+        self.build()
+
+        text = (self.root / JORDAN.slug / "whatsapp" / "dm.md").read_text(encoding="utf-8")
+        self.assertIn("matched via contacts_by_jid", text)
+
+    def test_person_with_whatsapp_jids_only_and_no_e164_phone_archives_dms_and_groups(self):
+        paul = Person("parent-paul01", "Paul Copplestone", phones=[], whatsapp_jids=["90001:4@lid"])
+        add_whatsapp(self.wacli, "90001@lid", "dm1", RECENT_TS, "direct lid message")
+        add_whatsapp(self.wacli, "777@g.us", "g1", RECENT_TS + 60, "shared channel msg", kind="group",
+                     name="Paul C - Powerset", sender_jid="90001:12@lid")
+
+        build = self.build([paul])
+
+        self.assertIn(paul.slug, build.entries)
+        self.assertIn("paul-c-powerset", build.entries)
+        self.assertIn("direct lid message",
+                      (self.root / paul.slug / "whatsapp" / "dm.md").read_text(encoding="utf-8"))
+        self.assertIn("shared channel msg",
+                      (self.root / "paul-c-powerset" / "whatsapp" / "group.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.manifest()["entries"]["paul-c-powerset"]["member_slugs"], [paul.slug])
+
+    def test_group_only_people_retain_manifest_entry_and_preserve_member_slugs_across_passes_and_builds(self):
+        alice = Person("parent-alice1", "Alice Founder", phones=["+15550201"])
+        bob = Person("parent-bob001", "Bob Co", phones=["+15550202"])
+        carol = Person("parent-carol1", "Carol Third", phones=["+15550203"])
+        add_whatsapp(self.wacli, "888@g.us", "g1", RECENT_TS, "kickoff", kind="group",
+                     name="Paul C - Powerset", sender_jid="15550201:3@s.whatsapp.net")
+        with sqlite3.connect(self.wacli) as con:
+            con.executemany(
+                "INSERT INTO group_participants VALUES (?, ?)",
+                [("888@g.us", "15550202:5@s.whatsapp.net"), ("888@g.us", "15550203:2@s.whatsapp.net")],
+            )
+        target = lc.GroupTarget(name="Paul C - Powerset", member_name="Alice Founder", channel="whatsapp")
+
+        first = lx.build_logbook([alice, bob], [target], paths=self.paths, root=self.root)
+
+        entries = self.manifest()["entries"]
+        self.assertIn(alice.slug, entries)
+        self.assertIn(bob.slug, entries)
+        self.assertIn(alice.slug, first.entries)
+        self.assertIn(bob.slug, first.entries)
+        self.assertEqual(entries[alice.slug]["containers"], {})
+        self.assertEqual(entries["paul-c-powerset"]["member_slugs"], sorted([alice.slug, bob.slug]))
+
+        # A subsequent scoped build for a third member must preserve prior member_slugs.
+        self.build([carol])
+        entries_after = self.manifest()["entries"]
+        self.assertIn(carol.slug, entries_after)
+        self.assertEqual(
+            entries_after["paul-c-powerset"]["member_slugs"],
+            sorted([alice.slug, bob.slug, carol.slug]),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

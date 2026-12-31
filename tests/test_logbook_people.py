@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import tempfile
 import unittest
 import re
@@ -22,7 +23,10 @@ from packs.ingestion.primitives.logbook import logbook_common, logbook_export, l
 from packs.ingestion.primitives.logbook.logbook_people import people_for_parents
 from packs.ingestion.primitives.share.web import logbook as web_logbook
 from packs.ingestion.primitives.share.web.server import share_routes
-from test_logbook_build import RECENT_TS, add_whatsapp, make_wacli
+try:
+    from tests.test_logbook_build import RECENT_TS, add_whatsapp, make_wacli
+except ModuleNotFoundError:
+    from test_logbook_build import RECENT_TS, add_whatsapp, make_wacli
 
 
 LOGBOOK_TYPES = Path(__file__).resolve().parents[1] / "web" / "src" / "lib" / "api" / "logbook.ts"
@@ -114,6 +118,40 @@ class ResolveParentsTests(LogbookPeopleFixture):
         with self.assertRaisesRegex(LookupError, "parent-zzzz"):
             people_for_parents(self.db, ["parent-bbbb", "parent-zzzz"])
 
+    def test_people_for_parents_extracts_whatsapp_jids_and_excludes_owner(self):
+        now = "2026-10-07T20:00:00Z"
+        queries.upsert_candidates(self.db, [
+            ("candidate-lid", "Casey LID", 0, "{}", now),
+            ("candidate-dev", "Casey Dev", 0, "{}", now),
+            ("candidate-bare", "Casey Bare", 0, "{}", now),
+            ("candidate-json", "Casey Json", 0, json.dumps({"whatsapp_jid": "90003:1@lid"}), now),
+            ("candidate-owner-lid", "Me LID", 1, json.dumps({"whatsapp_jid": "99999@lid"}), now),
+        ])
+        self.db.executemany(
+            "INSERT INTO candidate_parent (candidate_id, parent_id, reason, verdict_ref, created_at) "
+            "VALUES (?, 'parent-bbbb', 'human', NULL, ?)",
+            [(cid, now) for cid in (
+                "candidate-lid", "candidate-dev", "candidate-bare", "candidate-json", "candidate-owner-lid"
+            )],
+        )
+        queries.insert_candidate_identifiers(self.db, [
+            ("candidate-lid", "phone", "90001:4@lid", "90001:4@lid"),
+            ("candidate-dev", "phone", "14155550109:2@s.whatsapp.net", "14155550109:2@s.whatsapp.net"),
+            ("candidate-bare", "phone", "90002", "90002"),
+            ("candidate-owner-lid", "phone", "99998@lid", "99998@lid"),
+        ])
+        queries.insert_candidate_sources(self.db, [("candidate-bare", "whatsapp")])
+        self.db.commit()
+
+        (casey,) = people_for_parents(self.db, ["parent-bbbb"])
+        self.assertEqual(
+            sorted(casey.whatsapp_jids),
+            ["14155550109@s.whatsapp.net", "90001@lid", "90002@lid", "90003@lid"],
+        )
+        self.assertIn("+14155550109", casey.phones)
+        self.assertNotIn("99998@lid", casey.whatsapp_jids)
+        self.assertNotIn("99999@lid", casey.whatsapp_jids)
+
 
 class LogbookRoutesTests(LogbookPeopleFixture):
     def setUp(self) -> None:
@@ -196,6 +234,32 @@ class LogbookRoutesTests(LogbookPeopleFixture):
         self.assertEqual(ts_interface("LogbookResult"), tuple(status["result"]))
         self.assertEqual(ts_interface("ChannelCoverage"), tuple(status["result"]["channels"][0]))
 
+    def test_share_routes_anchors_wacli_to_data_root_regardless_of_cwd(self):
+        data_root = self.root / "anchored-data"
+        anchored_wacli = make_wacli(data_root / "messages" / "wacli")
+        add_whatsapp(anchored_wacli, "14155550101@s.whatsapp.net", "c1", RECENT_TS, "anchored dm")
+        with tempfile.TemporaryDirectory() as other_dir, \
+                mock.patch.object(logbook_export, "DEFAULT_MSGVAULT_DB", str(self.root / "no-msgvault.db")), \
+                mock.patch.object(logbook_export, "DEFAULT_CHAT_DB", str(self.root / "no-chat.db")):
+            cwd = os.getcwd()
+            os.chdir(other_dir)
+            try:
+                routes = share_routes(self.db, data_root)
+                self.assertEqual(routes.logbook.stores["whatsapp"], anchored_wacli)
+                routes.logbook.start(["parent-bbbb"])
+                routes.logbook._thread.join(timeout=10)
+                status = routes.logbook.status()
+            finally:
+                os.chdir(cwd)
+        self.assertEqual(status["status"], "completed")
+        self.assertEqual(status["result"]["messages"], 1)
+        by_channel = {row["channel"]: row["status"] for row in status["result"]["channels"]}
+        self.assertEqual(by_channel["whatsapp"], "ok")
+        # 0-arg default_paths() fallback stays intact when PeopleLogbook gets no data_root.
+        with mock.patch.object(web_logbook, "default_paths", return_value=self.stores) as mocked:
+            web_logbook.PeopleLogbook(self.db)
+        mocked.assert_called_once_with()
+
 
 class RefreshLogbooksTests(LogbookPeopleFixture):
     """The scheduled refresh's step: saved person logbooks get what is new, nobody else gets one."""
@@ -246,3 +310,24 @@ class RefreshLogbooksTests(LogbookPeopleFixture):
         manifest.write_text(json.dumps(saved))
         self.assertIsNone(self._refresh())
         self.assertEqual(json.loads(manifest.read_text()), saved)
+
+    def test_refresh_logbooks_anchors_wacli_to_data_root_regardless_of_cwd(self):
+        anchored_wacli = make_wacli(self.app / ".powerpacks" / "messages" / "wacli")
+        add_whatsapp(anchored_wacli, "14155550101@s.whatsapp.net", "c1", RECENT_TS, "hi casey")
+        stores = {**self.stores, "whatsapp": anchored_wacli}
+        logbook_export.build_logbook(people_for_parents(self.db, ["parent-bbbb"]), paths=stores, root=self.archive)
+        add_whatsapp(anchored_wacli, "14155550101@s.whatsapp.net", "c2", RECENT_TS + 60, "from anchored refresh")
+
+        with tempfile.TemporaryDirectory() as other_dir, \
+                mock.patch.object(logbook_export, "DEFAULT_MSGVAULT_DB", str(self.root / "no-msgvault.db")), \
+                mock.patch.object(logbook_export, "DEFAULT_CHAT_DB", str(self.root / "no-chat.db")):
+            cwd = os.getcwd()
+            os.chdir(other_dir)
+            try:
+                build = logbook_refresh.refresh_logbooks(self.app)
+            finally:
+                os.chdir(cwd)
+        self.assertIsNotNone(build)
+        self.assertEqual(build.messages, 1)
+        by_channel = {row.channel: row.status for row in build.channels}
+        self.assertEqual(by_channel["whatsapp"], logbook_export.ChannelStatus.OK)

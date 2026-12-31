@@ -259,12 +259,19 @@ class ShareRoutes:
     def __init__(self, conn: sqlite3.Connection, people: SharePeople,
                  load: Callable[[], tuple[SharePerson, ...]], *,
                  logbook_root: Path = LOGBOOK_ROOT, logbook_stores: dict[str, Path] | None = None,
+                 data_root: Path | None = None,
                  env_file: Path = Path(".env"), store_lock: threading.Lock | None = None) -> None:
         self.conn = conn
         self.people = people
         self.load = load
         self._store_lock = store_lock
-        self.logbook = PeopleLogbook(conn, root=logbook_root, stores=logbook_stores)
+        resolved_data_root = data_root if data_root is not None else getattr(people, "data_root", None)
+        self.logbook = PeopleLogbook(
+            conn,
+            root=logbook_root,
+            stores=logbook_stores,
+            data_root=resolved_data_root,
+        )
         self.signals = PeopleSignals(Path(conn.execute("PRAGMA database_list").fetchone()[2]), people.data_root)
         self.archive = LogbookArchive(conn, logbook_root, gmail_store=self.logbook.stores["gmail"])
 
@@ -544,7 +551,8 @@ def share_routes(conn: sqlite3.Connection, data_root: Path, *, logbook_root: Pat
         return people.load()
 
     return ShareRoutes(conn, people, load, logbook_root=logbook_root or data_root / "logbook",
-                       logbook_stores=logbook_stores, env_file=data_root.parent / ".env",
+                       logbook_stores=logbook_stores, data_root=data_root,
+                       env_file=data_root.parent / ".env",
                        store_lock=store_lock)
 
 

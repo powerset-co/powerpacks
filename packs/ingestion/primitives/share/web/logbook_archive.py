@@ -91,16 +91,26 @@ class Message:
     text: str
 
 
-def _conversation(meta: dict[str, Any]) -> Conversation:
+def _conversation(meta: dict[str, Any], *, fallback_title: str = "") -> Conversation:
     return Conversation(
         path=meta["rel_path"],
         container_id=meta["container_id"],
         channel=meta["channel"],
         kind=meta["kind"],
-        title=meta["container_title"],
+        title=meta.get("container_title") or fallback_title,
         messages=int(meta["messages"]),
         first_at=meta["first_at"] or None,
         last_at=meta["last_at"] or None,
+    )
+
+
+def _is_safe_entry_slug(slug: str) -> bool:
+    return (
+        bool(slug)
+        and slug not in (".", "..")
+        and "/" not in slug
+        and "\\" not in slug
+        and Path(slug).parts == (slug,)
     )
 
 
@@ -120,18 +130,27 @@ class LogbookArchive:
 
     def conversation(self, slug: str, path: str) -> tuple[tuple[Message, ...], tuple[Participant, ...] | None]:
         """One conversation the entry lists; any other path raises ``LookupError``."""
-        conversation = next((row for row in self._find(slug, {}).conversations if row.path == path), None)
+        entry, owners = self._find_with_owners(slug, {})
+        conversation = next((row for row in entry.conversations if row.path == path), None)
         if conversation is None:
             raise LookupError(NO_CONVERSATION)
+        owner_slug = owners.get(path, "")
+        if not _is_safe_entry_slug(owner_slug):
+            raise LookupError(MISSING_FILE)
         root = self.root.resolve()
+        allowed_dir = (root / owner_slug).resolve()
         file = (root / path).resolve()
-        if not file.is_relative_to(root / slug) or not file.is_file():
+        if allowed_dir.parent != root or not file.is_relative_to(allowed_dir) or not file.is_file():
             raise LookupError(MISSING_FILE)
         participants = email_participants(self.gmail_store, conversation.container_id) if conversation.channel == "gmail" else None
         return parse_conversation(file.read_text(encoding="utf-8")), participants
 
     def _find(self, slug: str, parents: dict[str, str]) -> Entry:
-        found = next((entry for entry in self._read(parents) if entry.slug == slug), None)
+        entry, _ = self._find_with_owners(slug, parents)
+        return entry
+
+    def _find_with_owners(self, slug: str, parents: dict[str, str]) -> tuple[Entry, dict[str, str]]:
+        found = next((pair for pair in self._read_with_owners(parents) if pair[0].slug == slug), None)
         if found is None:
             raise LookupError(NO_ENTRY)
         return found
@@ -145,24 +164,62 @@ class LogbookArchive:
         return hidden
 
     def _read(self, parents: dict[str, str]) -> tuple[Entry, ...]:
+        return tuple(entry for entry, _ in self._read_with_owners(parents))
+
+    def _read_with_owners(self, parents: dict[str, str]) -> tuple[tuple[Entry, dict[str, str]], ...]:
         manifest = self.root / MANIFEST_JSON.name
         if not manifest.exists():
             return ()
         hidden = self._hidden_slugs()
         raw = json.loads(manifest.read_text(encoding="utf-8"))["entries"]
-        return tuple(
-            Entry(
-                slug=slug,
-                name=entry["name"] or slug,
-                kind=entry["kind"],
-                parent_id=parents.get(slug) if entry["kind"] == "person" else None,
-                messages=int(entry["messages"]),
-                conversations=tuple(sorted((_conversation(meta) for meta in entry["containers"].values()),
-                                           key=lambda row: row.last_at or "", reverse=True)),
+        linked_groups_by_person: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+        for group_slug, group_entry in raw.items():
+            if group_entry.get("kind") != "group":
+                continue
+            member_slugs = group_entry.get("member_slugs") or ()
+            if not isinstance(member_slugs, list):
+                continue
+            for member_slug in member_slugs:
+                if isinstance(member_slug, str) and member_slug:
+                    linked_groups_by_person.setdefault(member_slug, []).append((group_slug, group_entry))
+
+        result: list[tuple[Entry, dict[str, str]]] = []
+        for slug, entry in raw.items():
+            kind = entry["kind"]
+            if kind == "person" and slug in hidden:
+                continue
+            owners: dict[str, str] = {}
+            conversations: list[Conversation] = []
+            for meta in entry.get("containers", {}).values():
+                conv = _conversation(meta)
+                if conv.path not in owners:
+                    owners[conv.path] = slug
+                    conversations.append(conv)
+            linked_messages = 0
+            if kind == "person":
+                for group_slug, group_entry in linked_groups_by_person.get(slug, ()):
+                    group_name = str(group_entry.get("name") or group_slug)
+                    for meta in group_entry.get("containers", {}).values():
+                        conv = _conversation(meta, fallback_title=group_name)
+                        if conv.path not in owners:
+                            owners[conv.path] = group_slug
+                            conversations.append(conv)
+                            linked_messages += conv.messages
+            sorted_conversations = tuple(
+                sorted(conversations, key=lambda row: row.last_at or "", reverse=True)
             )
-            for slug, entry in raw.items()
-            if not (entry.get("kind") == "person" and slug in hidden)
-        )
+            result.append((
+                Entry(
+                    slug=slug,
+                    name=entry["name"] or slug,
+                    kind=kind,
+                    parent_id=parents.get(slug) if kind == "person" else None,
+                    messages=int(entry["messages"]) + linked_messages,
+                    conversations=sorted_conversations,
+                ),
+                owners,
+            ))
+        return tuple(result)
 
 
 def entries_payload(entries: tuple[Entry, ...]) -> dict[str, Any]:

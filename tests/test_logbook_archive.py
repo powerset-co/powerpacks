@@ -19,8 +19,12 @@ from packs.ingestion.primitives.share.web import logbook as web_logbook
 from packs.ingestion.primitives.share.web import logbook_archive
 from packs.ingestion.primitives.share.web.logbook_archive import parse_conversation
 from packs.ingestion.primitives.share.web.server import share_routes
-from test_logbook_build import RECENT_TS, add_whatsapp
-from test_logbook_people import Handler, LogbookPeopleFixture, ts_interface
+try:
+    from tests.test_logbook_build import RECENT_TS, add_whatsapp
+    from tests.test_logbook_people import Handler, LogbookPeopleFixture, ts_interface
+except ModuleNotFoundError:
+    from test_logbook_build import RECENT_TS, add_whatsapp
+    from test_logbook_people import Handler, LogbookPeopleFixture, ts_interface
 
 LONG = "A long line. " * 20
 
@@ -106,9 +110,10 @@ class LogbookArchiveRoutesTests(LogbookPeopleFixture):
         self.assertEqual(sorted(entries), sorted(built))
         person = next(entry for entry in entries.values() if entry["kind"] == "person")
         group = next(entry for entry in entries.values() if entry["kind"] == "group")
+        # Person entry merges its linked group's message count and channels.
         self.assertEqual((person["parent_id"], person["messages"], person["channels"]),
-                         ("parent-bbbb", 1, ["whatsapp"]))
-        self.assertEqual((group["name"], group["parent_id"]), ("Family", None))
+                         ("parent-bbbb", 2, ["whatsapp"]))
+        self.assertEqual((group["name"], group["parent_id"], group["messages"]), ("Family", None, 1))
         self.assertEqual(person["first_at"][:10], person["last_at"][:10])
 
     def test_an_entry_lists_its_conversations_and_one_reads_back_verbatim(self):
@@ -118,14 +123,22 @@ class LogbookArchiveRoutesTests(LogbookPeopleFixture):
 
         code, entry = self._get(routes, "entry", slug=slug)
         self.assertEqual(code, 200)
-        (conversation,) = entry["conversations"]
-        self.assertEqual((conversation["channel"], conversation["kind"], conversation["messages"]),
-                         ("whatsapp", "dm", 1))
+        by_kind = {conv["kind"]: conv for conv in entry["conversations"]}
+        self.assertEqual(set(by_kind), {"dm", "group"})
+        dm, group = by_kind["dm"], by_kind["group"]
+        self.assertEqual((dm["channel"], dm["kind"], dm["messages"]), ("whatsapp", "dm", 1))
+        self.assertEqual((group["channel"], group["kind"], group["title"], group["messages"]),
+                         ("whatsapp", "group", "Family", 1))
 
-        code, read = self._get(routes, "conversation", slug=slug, path=conversation["path"])
+        code, read = self._get(routes, "conversation", slug=slug, path=dm["path"])
         self.assertEqual(code, 200)
         (message,) = read["messages"]
         self.assertEqual(message["text"], "hi casey\n<b>not bold</b>")
+
+        code, read_group = self._get(routes, "conversation", slug=slug, path=group["path"])
+        self.assertEqual(code, 200)
+        (group_msg,) = read_group["messages"]
+        self.assertEqual(group_msg["text"], "group hello")
 
     def test_no_saved_logbook_lists_nothing_and_reads_nothing(self):
         routes = self._routes()
@@ -136,19 +149,85 @@ class LogbookArchiveRoutesTests(LogbookPeopleFixture):
 
     def test_only_paths_the_manifest_lists_for_that_entry_are_read(self):
         self._build_casey()
+        # Build a second, unlinked group belonging only to Quinn (parent-ffff).
+        add_whatsapp(self.wacli, "456@g.us", "q-g1", RECENT_TS, "quinn only group", kind="group",
+                     name="Quinn Group", sender_jid="15550100@s.whatsapp.net")
         routes = self._routes()
+        routes.logbook.start(["parent-ffff"])
+        routes.logbook._thread.join(timeout=10)
+
         entries = self._get(routes, "entries")[1]["entries"]
-        person = next(entry["slug"] for entry in entries if entry["kind"] == "person")
-        group = next(entry["slug"] for entry in entries if entry["kind"] == "group")
-        group_path = self._get(routes, "entry", slug=group)[1]["conversations"][0]["path"]
+        person = next(entry["slug"] for entry in entries if entry["parent_id"] == "parent-bbbb")
+        unlinked_group_path = self._get(routes, "entry", slug="quinn-group")[1]["conversations"][0]["path"]
         secret = self.root / "deep-context.sqlite"
 
         for path in ("../deep-context.sqlite", str(secret), f"{person}/../../deep-context.sqlite",
-                     group_path, f"{person}/whatsapp/../../manifest.json", ""):
+                     unlinked_group_path, f"{person}/whatsapp/../../manifest.json", ""):
             with self.subTest(path=path):
                 self.assertEqual(self._get(routes, "conversation", slug=person, path=path),
                                  (404, {"error": logbook_archive.NO_CONVERSATION}))
         self.assertEqual(self._get(routes, "conversation", slug="../..", path="deep-context.sqlite")[0], 404)
+
+    def test_group_only_person_surfaces_linked_group_and_reads_group_markdown(self):
+        add_whatsapp(self.wacli, "999@g.us", "q1", RECENT_TS, "first shared msg", kind="group",
+                     name="Quinn - Powerset", sender_jid="15550100:2@s.whatsapp.net")
+        add_whatsapp(self.wacli, "999@g.us", "q2", RECENT_TS + 3600, "second shared msg", kind="group",
+                     name="Quinn - Powerset", sender_jid="15550100:2@s.whatsapp.net")
+        routes = self._routes()
+        routes.logbook.start(["parent-ffff"])
+        routes.logbook._thread.join(timeout=10)
+
+        entries = {entry["slug"]: entry for entry in self._get(routes, "entries")[1]["entries"]}
+        quinn = next(entry for entry in entries.values() if entry["parent_id"] == "parent-ffff")
+        self.assertEqual((quinn["messages"], quinn["channels"]), (2, ["whatsapp"]))
+        self.assertIsNotNone(quinn["first_at"])
+        self.assertLess(quinn["first_at"], quinn["last_at"])
+
+        code, detail = self._get(routes, "entry", slug=quinn["slug"])
+        self.assertEqual(code, 200)
+        (conv,) = detail["conversations"]
+        self.assertEqual((conv["channel"], conv["kind"], conv["title"], conv["messages"]),
+                         ("whatsapp", "group", "Quinn - Powerset", 2))
+
+        code, body = self._get(routes, "conversation", slug=quinn["slug"], path=conv["path"])
+        self.assertEqual(code, 200)
+        self.assertEqual([m["text"] for m in body["messages"]], ["first shared msg", "second shared msg"])
+
+    def test_linked_group_traversal_and_cross_entry_tampering_are_blocked(self):
+        self._build_casey()
+        manifest_path = self.logbook_root / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        person_slug = next(s for s, e in manifest["entries"].items() if e["kind"] == "person")
+        group_slug = next(s for s, e in manifest["entries"].items() if e["kind"] == "group")
+        group_meta = next(iter(manifest["entries"][group_slug]["containers"].values()))
+
+        # (1) Linked group container escaping root/<group_slug>
+        escaped_group_path = f"{group_slug}/../../deep-context.sqlite"
+        manifest["entries"][group_slug]["containers"][escaped_group_path] = {
+            **group_meta, "rel_path": escaped_group_path,
+        }
+        # (2) Person's own container pointing into an unlinked entry's folder on disk
+        other_file = self.logbook_root / "other-group" / "whatsapp" / "group.md"
+        other_file.parent.mkdir(parents=True, exist_ok=True)
+        other_file.write_text("---\nentry: other-group\n---\n\n**2025-09-01 00:00 · Bob:** secret\n", encoding="utf-8")
+        cross_path = "other-group/whatsapp/group.md"
+        manifest["entries"][person_slug]["containers"][cross_path] = {
+            **group_meta, "rel_path": cross_path,
+        }
+        # (3) Malicious group slug with path traversal listing the person as a member
+        bad_slug_path = "../deep-context.sqlite"
+        manifest["entries"]["../evil"] = {
+            "slug": "../evil", "name": "Evil", "kind": "group", "messages": 1, "files": 1,
+            "watermark": {}, "member_slugs": [person_slug],
+            "containers": {bad_slug_path: {**group_meta, "rel_path": bad_slug_path}},
+        }
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        routes = self._routes()
+
+        for path in (escaped_group_path, cross_path, bad_slug_path):
+            with self.subTest(path=path):
+                self.assertEqual(self._get(routes, "conversation", slug=person_slug, path=path),
+                                 (404, {"error": logbook_archive.MISSING_FILE}))
 
     def test_a_manifest_path_outside_its_entry_or_a_missing_file_is_not_read(self):
         (slug, *_) = self._build_casey()

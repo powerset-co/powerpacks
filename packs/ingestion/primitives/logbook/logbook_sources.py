@@ -429,12 +429,14 @@ def stream_whatsapp_dm(person: Person, wacli_db: Path, *, since_rowid: int = 0) 
     except wacli_store.DatabaseError:
         return
     try:
-        rows = wacli_messages.query_whatsapp_messages(con, phones=person.phones, since_rowid=since_rowid)
-        lid_jids = [jid for jid in _person_jids(con, wacli_db, person) if jid.endswith("@lid")]
-        for jid in lid_jids:
-            rows.extend(wacli_messages.query_whatsapp_messages(con, chat_jid=jid, since_rowid=since_rowid))
-        if lid_jids:
-            rows.sort(key=lambda row: float(row["ts"] or 0))
+        chat_jids = _person_jids(con, wacli_db, person)
+        if not chat_jids:
+            return
+        rows = wacli_messages.query_whatsapp_messages(
+            con,
+            chat_jids=chat_jids,
+            since_rowid=since_rowid,
+        )
         for row in rows:
             text = wacli_messages.whatsapp_message_text(row)
             if not text:
@@ -460,20 +462,71 @@ def stream_whatsapp_dm(person: Person, wacli_db: Path, *, since_rowid: int = 0) 
 
 
 def _person_jids(con: Any, wacli_db: Path, person: Person) -> tuple[str, ...]:
-    """Every WhatsApp user id that is this person: the jids of their phones plus the
-    privacy ``@lid`` ids discovery maps to those phones through the session lid map
-    and contacts (``extract_whatsapp.phone_for_jid``). DMs, counts, group membership
-    and deepen targets all read this one set."""
+    """Every WhatsApp user id that is this person: the jids of their phones, any
+    candidate WhatsApp JIDs on ``person.whatsapp_jids``, plus every ``@lid`` or
+    direct JID linked to them through the session lid map and contacts. DMs,
+    counts, group membership and deepen targets all read this one set."""
     phones = {phone for value in person.phones if (phone := canonicalize_phone(value))}
-    if not phones:
+    seed_jids = [
+        jid
+        for raw in person.whatsapp_jids
+        if (jid := wacli_messages._strip_jid_device(raw))
+        and "@" in jid
+        and not jid.endswith(("@g.us", "@newsletter"))
+    ]
+    if not phones and not seed_jids:
         return ()
-    lid_map = wacli_store.load_lid_map(wacli_db.parent)
-    contacts = extract_whatsapp.load_contacts_by_jid(con)
-    lids = sorted({jid for jid in (*lid_map, *contacts) if jid.endswith("@lid")})
-    return (
-        *wacli_store.whatsapp_dm_jids(person.phones),
-        *(jid for jid in lids if extract_whatsapp.phone_for_jid(jid, contacts, lid_map) in phones),
-    )
+
+    lid_map: dict[str, str] = {}
+    for raw_lid, raw_pn in wacli_store.load_lid_map(wacli_db.parent).items():
+        lid = wacli_messages._strip_jid_device(raw_lid)
+        pn = wacli_messages._strip_jid_device(raw_pn)
+        if not lid or not pn:
+            continue
+        normalized_pn = pn if "@" in pn else f"{pn}@s.whatsapp.net"
+        lid_map[lid] = normalized_pn
+        if "@" not in lid:
+            lid_map[f"{lid}@lid"] = normalized_pn
+
+    contacts: dict[str, extract_whatsapp.ContactRow] = {}
+    for raw_jid, contact in extract_whatsapp.load_contacts_by_jid(con).items():
+        jid = wacli_messages._strip_jid_device(raw_jid)
+        if jid and jid not in contacts:
+            contacts[jid] = contact
+
+    expanded_seed_jids: list[str] = []
+    for jid in seed_jids:
+        if jid not in expanded_seed_jids:
+            expanded_seed_jids.append(jid)
+        mapped = lid_map.get(jid)
+        if mapped and not mapped.endswith(("@g.us", "@newsletter")) and mapped not in expanded_seed_jids:
+            expanded_seed_jids.append(mapped)
+        phone = extract_whatsapp.phone_for_jid(jid, contacts, lid_map)
+        if phone:
+            phones.add(phone)
+
+    ordered_phones = list(dict.fromkeys([
+        *(phone for value in person.phones if (phone := canonicalize_phone(value))),
+        *sorted(phones),
+    ]))
+    dm_jids = wacli_store.whatsapp_dm_jids(ordered_phones) if ordered_phones else ()
+    known_targets = set(dm_jids) | set(expanded_seed_jids)
+
+    candidate_store_jids = sorted({
+        jid
+        for jid in (*lid_map, *contacts)
+        if "@" in jid and not jid.endswith(("@g.us", "@newsletter"))
+    })
+    matched_store_jids: list[str] = []
+    for jid in candidate_store_jids:
+        mapped = lid_map.get(jid) or ""
+        resolved_phone = extract_whatsapp.phone_for_jid(jid, contacts, lid_map)
+        if (resolved_phone and resolved_phone in phones) or (mapped and mapped in known_targets):
+            matched_store_jids.append(jid)
+            if mapped and not mapped.endswith(("@g.us", "@newsletter")):
+                matched_store_jids.append(mapped)
+
+    return tuple(dict.fromkeys((*dm_jids, *expanded_seed_jids, *matched_store_jids)))
 
 
 def count_whatsapp_dm(person: Person, wacli_db: Path) -> tuple[int, int]:

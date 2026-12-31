@@ -17,6 +17,52 @@ from typing import Iterable
 
 from packs.ingestion.primitives.discover.messages.wacli import store_db
 
+_JID_DEVICE_RE = re.compile(r":\d+@")
+
+
+def _strip_jid_device(jid: str | None) -> str:
+    """Strip any ``:<device>`` suffix from a WhatsApp JID (e.g. ``123:4@lid`` -> ``123@lid``)."""
+    value = str(jid or "").strip()
+    return _JID_DEVICE_RE.sub("@", value) if value else ""
+
+
+def _normalized_jids(jids: Iterable[str]) -> tuple[str, ...]:
+    """Deduplicate JIDs while preserving order and including stripped-device forms."""
+    out: list[str] = []
+    for raw in jids:
+        value = str(raw or "").strip()
+        if not value:
+            continue
+        stripped = _strip_jid_device(value)
+        for candidate in (stripped, value):
+            if candidate and candidate not in out:
+                out.append(candidate)
+    return tuple(out)
+
+
+def _dedupe_message_rows(rows: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    """Collapse copies of the same message mirrored across direct chat JIDs (e.g. phone + ``@lid``).
+
+    Keeps the copy with body text (and highest rowid on ties) so incremental watermarks advance
+    past every copy. Rows without a ``msg_id`` are never collapsed.
+    """
+    by_msg_id: dict[str, sqlite3.Row] = {}
+    unnamed: list[sqlite3.Row] = []
+    for row in rows:
+        msg_id = str(row["msg_id"] or "").strip()
+        if not msg_id:
+            unnamed.append(row)
+            continue
+        existing = by_msg_id.get(msg_id)
+        if existing is None:
+            by_msg_id[msg_id] = row
+            continue
+        row_has_text = bool(whatsapp_message_text(row))
+        existing_has_text = bool(whatsapp_message_text(existing))
+        if (row_has_text, int(row["rid"])) > (existing_has_text, int(existing["rid"])):
+            by_msg_id[msg_id] = row
+    return [*by_msg_id.values(), *unnamed]
+
 
 def _message_projection(conn: sqlite3.Connection) -> str | None:
     columns = store_db.table_columns(conn, "messages")
@@ -86,6 +132,7 @@ def query_whatsapp_messages(
     *,
     phones: Iterable[str] = (),
     chat_jid: str = "",
+    chat_jids: Iterable[str] = (),
     since_rowid: int = 0,
     limit: int | None = None,
     newest_first: bool = False,
@@ -94,18 +141,26 @@ def query_whatsapp_messages(
     projection = _message_projection(conn)
     if projection is None:
         return []
+    multi_direct = False
     if chat_jid:
         scope, params = "chat_jid = ?", (chat_jid, int(since_rowid))
     else:
-        jids = store_db.whatsapp_dm_jids(tuple(phones))
+        jids = tuple(
+            jid
+            for jid in _normalized_jids((*chat_jids, *store_db.whatsapp_dm_jids(tuple(phones))))
+            if not jid.endswith("@g.us")
+        )
         if not jids:
             return []
+        multi_direct = True
         scope = f"chat_jid IN ({','.join('?' for _ in jids)}) AND chat_jid NOT LIKE '%@g.us'"
         params = (*jids, int(since_rowid))
     rows = conn.execute(
         f"SELECT {projection} FROM messages WHERE {scope} AND rowid > ?",
         params,
     ).fetchall()
+    if multi_direct and len(rows) > 1:
+        rows = _dedupe_message_rows(rows)
     # Timestamp + semantic payload survives re-syncs and VACUUM; ROWID does not.
     rows.sort(key=_message_content_key, reverse=newest_first)
     return rows[:limit] if limit is not None else rows
@@ -115,7 +170,7 @@ def count_whatsapp_direct_messages(conn: sqlite3.Connection, member_jids: Iterab
     """Count direct-message rows in the chats of the supplied member jids."""
     if "chat_jid" not in store_db.table_columns(conn, "messages"):
         return 0
-    jids = tuple(member_jids)
+    jids = _normalized_jids(member_jids)
     if not jids:
         return 0
     placeholders = ",".join("?" for _ in jids)
@@ -141,7 +196,7 @@ def resolve_whatsapp_groups(
             titles[jid] = title
     found = {jid: title for jid, title in titles.items() if re.sub(r"\s+", " ", title.strip().casefold()) in wanted}
     message_columns = store_db.table_columns(conn, "messages")
-    members = frozenset(member_jids)
+    members = frozenset(_strip_jid_device(jid) for jid in member_jids if _strip_jid_device(jid))
     if "chat_jid" in message_columns:
         chat_name = "chat_name" if "chat_name" in message_columns else "NULL AS chat_name"
         sender = "sender_jid" if "sender_jid" in message_columns else "NULL AS sender_jid"
@@ -152,11 +207,11 @@ def resolve_whatsapp_groups(
             jid = str(row["chat_jid"] or "")
             title = titles.get(jid) or str(row["chat_name"] or jid)
             named = re.sub(r"\s+", " ", title.strip().casefold()) in wanted
-            if jid and (named or row["sender_jid"] in members):
+            if jid and (named or _strip_jid_device(row["sender_jid"]) in members):
                 found.setdefault(jid, title)
     for row in store_db.group_participant_rows(conn):
         jid = str(row["group_jid"] or "")
-        if jid and row["user_jid"] in members:
+        if jid and _strip_jid_device(row["user_jid"]) in members:
             found.setdefault(jid, titles.get(jid) or jid)
     return [{"jid": jid, "title": title} for jid, title in found.items()]
 
@@ -165,7 +220,7 @@ def existing_whatsapp_direct_jids(conn: sqlite3.Connection, member_jids: Iterabl
     """Return the member jids that have a direct chat in the message store."""
     if "chat_jid" not in store_db.table_columns(conn, "messages"):
         return []
-    jids = tuple(member_jids)
+    jids = _normalized_jids(member_jids)
     if not jids:
         return []
     placeholders = ",".join("?" for _ in jids)
@@ -197,26 +252,31 @@ class WhatsAppGroups:
             rows = conn.execute(f"SELECT DISTINCT chat_jid, {chat_name}, {sender} FROM messages WHERE chat_jid LIKE '%@g.us'")
             for order, row in enumerate(rows):
                 jid = str(row["chat_jid"] or "")
-                if jid and row["sender_jid"] is not None:
+                sender_jid = _strip_jid_device(row["sender_jid"])
+                if jid and sender_jid:
                     title = self.titles.get(jid) or str(row["chat_name"] or jid)
-                    self.spoke_in.setdefault(row["sender_jid"], []).append((order, jid, title))
+                    self.spoke_in.setdefault(sender_jid, []).append((order, jid, title))
         # user jid -> groups it is a listed participant of, in store order
         self.listed_in: dict[str, list[str]] = {}
         for row in store_db.group_participant_rows(conn):
             jid = str(row["group_jid"] or "")
-            if jid:
-                self.listed_in.setdefault(row["user_jid"], []).append(jid)
+            user_jid = _strip_jid_device(row["user_jid"])
+            if jid and user_jid:
+                self.listed_in.setdefault(user_jid, []).append(jid)
 
     def groups_for(self, member_jids: Iterable[str]) -> dict[str, str]:
         """Group jid -> title for the groups a member jid spoke in or is listed in; the same set and
         titles resolve_whatsapp_groups(conn, (), member_jids) returns."""
+        normalized_members = list(dict.fromkeys(
+            normalized for member in member_jids if (normalized := _strip_jid_device(member))
+        ))
         spoken: dict[str, tuple[int, str]] = {}
-        for member in set(member_jids):
+        for member in normalized_members:
             for order, jid, title in self.spoke_in.get(member, ()):
                 if jid not in spoken or order < spoken[jid][0]:
                     spoken[jid] = (order, title)
         found = {jid: title for jid, (_order, title) in spoken.items()}
-        for member in set(member_jids):
+        for member in normalized_members:
             for jid in self.listed_in.get(member, ()):
                 found.setdefault(jid, self.titles.get(jid) or jid)
         return found
