@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react"
 
 import { ProxiedLinkedinAvatar, Drawer, DrawerClose } from "@/components/shared"
-import { EntityNotes } from "@/components/shared/EntityNotes"
+import { EntityNotes, type AuthorWarmthEntry } from "@/components/shared/EntityNotes"
 import { useDrawerSwap } from "@/hooks/useDrawerSwap"
 import { recordActivity } from "@/lib/activity"
 import { useFeedbackScope, type FeedbackFocus } from "@/lib/feedbackContext"
@@ -110,6 +110,16 @@ function DrawerBody({ result, ranked, labels, context, onClose }: DrawerBodyProp
   const headline = shownHeadline(row, current)
   const similarity = candidate?.team_similarity
   const mutuals = useMutuals(row.linkedin_url)
+  const authorWarmth = useMemo<AuthorWarmthEntry[]>(
+    () =>
+      (candidate?.network_attribution?.operators ?? []).map((op) => ({
+        operator_id: op.operator_id,
+        operator_name: op.operator_name,
+        emails: op.gmail_account_details.map((detail) => detail.email),
+        warmth: op.warmth,
+      })),
+    [candidate?.network_attribution?.operators],
+  )
   return (
     <>
       <div className="drawer-top">
@@ -142,7 +152,12 @@ function DrawerBody({ result, ranked, labels, context, onClose }: DrawerBodyProp
           <JudgeBadges candidate={candidate} shown={labels} />
         </div>
       ) : null}
-      <EntityNotes entityType="person" entityId={row.person_id} scope={context.scope ?? "local"} />
+      <EntityNotes
+        entityType="person"
+        entityId={row.person_id}
+        scope={context.scope ?? "local"}
+        authorWarmth={authorWarmth}
+      />
       <Evidence result={{ ...result, row }} ranked={ranked} />
       <Career row={row} />
       <ConnectedVia operators={candidate?.network_attribution?.operators ?? []} />

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { EntityNotes, type EntityNote } from "./EntityNotes"
+import { EntityNotes, type AuthorWarmthEntry, type EntityNote } from "./EntityNotes"
 
 afterEach(() => {
   cleanup()
@@ -52,7 +52,13 @@ function createClient(): QueryClient {
 }
 
 function renderNotes(
-  props: { entityType?: "person" | "company"; entityId?: string; scope?: string } = {},
+  props: {
+    entityType?: "person" | "company"
+    entityId?: string
+    scope?: string
+    authorWarmth?: readonly AuthorWarmthEntry[]
+    initialVisibleCount?: number
+  } = {},
   client = createClient(),
 ) {
   const entityType = props.entityType ?? "company"
@@ -60,7 +66,13 @@ function renderNotes(
   const scope = props.scope ?? "set-team"
   const view = render(
     <QueryClientProvider client={client}>
-      <EntityNotes entityType={entityType} entityId={entityId} scope={scope} />
+      <EntityNotes
+        entityType={entityType}
+        entityId={entityId}
+        scope={scope}
+        authorWarmth={props.authorWarmth}
+        initialVisibleCount={props.initialVisibleCount}
+      />
     </QueryClientProvider>,
   )
   return { ...view, client }
@@ -420,5 +432,120 @@ describe("EntityNotes", () => {
       expect(screen.queryByText("Pending sync")).toBeNull()
     })
     expect(screen.getByText("Saved locally while offline")).toBeTruthy()
+  })
+
+  it("sorts notes warmest-first by author warmth with recency tiebreaker and matches by name or email", async () => {
+    const notes: EntityNote[] = [
+      makeNote({
+        id: "n-unconnected-newest",
+        body: "Unconnected newest note",
+        author_id: "auth0|arthur",
+        author_name: "Arthur Chen",
+        author_email: "arthur@powerset.co",
+        created_at: "2026-12-31T12:00:00Z",
+        updated_at: "2026-12-31T12:00:00Z",
+      }),
+      makeNote({
+        id: "n-warm-mid",
+        body: "Jake knows them well",
+        author_id: "auth0|jake",
+        author_name: "Jake",
+        author_email: "jake@powerset.co",
+        created_at: "2026-12-29T10:00:00Z",
+        updated_at: "2026-12-29T10:00:00Z",
+      }),
+      makeNote({
+        id: "n-warmest-oldest",
+        body: "Jonathan is closest",
+        author_id: "auth0|jonathan",
+        author_name: "Jonathan Swanson",
+        author_email: "jonathan@powerset.co",
+        created_at: "2026-12-20T08:00:00Z",
+        updated_at: "2026-12-20T08:00:00Z",
+      }),
+    ]
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(jsonResponse({ notes })))
+
+    renderNotes({
+      entityType: "person",
+      entityId: "p-sander",
+      scope: "set-team",
+      authorWarmth: [
+        { operator_id: "op-jon", operator_name: "Jonathan Swanson", warmth: 3.9 },
+        { operator_id: "op-jake", operator_name: "Jake Zeller", emails: ["jake@powerset.co"], warmth: 2.1 },
+      ],
+    })
+
+    await screen.findByText("Jonathan is closest")
+    expect(screen.getByText("· Warmest first")).toBeTruthy()
+    expect(screen.getByText("3.9")).toBeTruthy()
+    expect(screen.getByText("2.1")).toBeTruthy()
+
+    const items = screen.getAllByRole("listitem")
+    expect(items.map((item) => item.textContent)).toEqual([
+      expect.stringContaining("Jonathan is closest"),
+      expect.stringContaining("Jake knows them well"),
+      expect.stringContaining("Unconnected newest note"),
+    ])
+  })
+
+  it("collapses long note lists behind 'Show X more' and 'Show less', and reveals newly created notes", async () => {
+    let notes: EntityNote[] = Array.from({ length: 15 }, (_, idx) =>
+      makeNote({
+        id: `n-${idx + 1}`,
+        body: `Note number ${idx + 1}`,
+        author_name: idx < 3 ? `Warm Author ${idx + 1}` : "Arthur Chen",
+        created_at: `2026-12-${String(25 - idx).padStart(2, "0")}T10:00:00Z`,
+        updated_at: `2026-12-${String(25 - idx).padStart(2, "0")}T10:00:00Z`,
+      }),
+    )
+    const authorWarmth: AuthorWarmthEntry[] = [
+      { operator_name: "Warm Author 1", warmth: 4.0 },
+      { operator_name: "Warm Author 2", warmth: 3.5 },
+      { operator_name: "Warm Author 3", warmth: 3.0 },
+    ]
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = urlOf(input)
+      if (url.startsWith("/api/notes?")) {
+        return Promise.resolve(jsonResponse({ notes }))
+      }
+      if (url === "/api/notes" && init?.method === "POST") {
+        const created = makeNote({
+          id: "n-new-cooler",
+          body: "Brand new note from Arthur",
+          author_name: "Arthur Chen",
+          created_at: "2026-12-31T15:00:00Z",
+          updated_at: "2026-12-31T15:00:00Z",
+        })
+        notes = [created, ...notes]
+        return Promise.resolve(jsonResponse({ note: created }))
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`))
+    })
+
+    renderNotes({ entityType: "person", entityId: "p-busy", scope: "set-team", authorWarmth })
+
+    await screen.findByText("Note number 1")
+    expect(screen.getAllByRole("listitem")).toHaveLength(3)
+    expect(screen.getByRole("button", { name: "Show 10 more (12 left)" })).toBeTruthy()
+    expect(screen.queryByText("Note number 4")).toBeNull()
+
+    // Adding a note by a cooler author expands enough to keep the newly saved note visible.
+    fireEvent.change(screen.getByLabelText("Add a note"), {
+      target: { value: "Brand new note from Arthur" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }))
+    await screen.findByText("Brand new note from Arthur")
+    expect(screen.getAllByRole("listitem")).toHaveLength(4)
+
+    // Stepping through Show more reveals next batch, then remainder, then Show less collapses back to 3.
+    fireEvent.click(screen.getByRole("button", { name: "Show 10 more (12 left)" }))
+    expect(screen.getAllByRole("listitem")).toHaveLength(14)
+    fireEvent.click(screen.getByRole("button", { name: "Show 2 more notes" }))
+    expect(screen.getAllByRole("listitem")).toHaveLength(16)
+    expect(screen.queryByRole("button", { name: /Show .* more/ })).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }))
+    expect(screen.getAllByRole("listitem")).toHaveLength(3)
   })
 })

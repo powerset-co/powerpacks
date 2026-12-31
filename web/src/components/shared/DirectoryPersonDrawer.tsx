@@ -315,7 +315,7 @@ function DrawerContent({
         </div>
       ) : null}
 
-      <EntityNotes entityType="person" entityId={person.person_id} scope={scope} />
+      <EntityNotes entityType="person" entityId={person.person_id} scope={scope} authorWarmth={operators} />
 
       {hasLocalContent ? (
         <div

@@ -10,11 +10,11 @@ import {
   ProxiedLinkedinAvatar,
   WarmthCell,
 } from "@/components/shared"
-import { EntityNotes } from "@/components/shared/EntityNotes"
+import { EntityNotes, type AuthorWarmthEntry } from "@/components/shared/EntityNotes"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { useOperatorAccounts } from "@/hooks/useOperatorAccounts"
+import { lookupOperatorAccounts, useOperatorAccounts } from "@/hooks/useOperatorAccounts"
 import { recordActivity } from "@/lib/activity"
 import { fetchCompanyAttribution, searchCompanies } from "@/lib/api/companies"
 import { errorText } from "@/lib/api/http"
@@ -123,6 +123,42 @@ export function CompanyView({
   const start = page * PEOPLE_PAGE_SIZE
   const where = location(shown)
 
+  const companyAuthorWarmth = useMemo<AuthorWarmthEntry[]>(() => {
+    const byOperator = new Map<
+      string,
+      { operator_id: string; operator_name: string; emails: Set<string>; warmth: number }
+    >()
+    for (const attr of Object.values(attributionQuery.data?.attribution ?? {})) {
+      for (const op of attr.operators) {
+        if (typeof op.warmth !== "number") continue
+        const linked = lookupOperatorAccounts(accountsDirectory, op.operator_id, op.operator_name)
+        const existing = byOperator.get(op.operator_id)
+        if (existing) {
+          existing.warmth = Math.max(existing.warmth, op.warmth)
+          for (const d of op.gmail_account_details) existing.emails.add(d.email)
+          for (const mail of linked?.gmail ?? []) existing.emails.add(mail)
+        } else {
+          const emails = new Set<string>([
+            ...op.gmail_account_details.map((d) => d.email),
+            ...(linked?.gmail ?? []),
+          ])
+          byOperator.set(op.operator_id, {
+            operator_id: op.operator_id,
+            operator_name: op.operator_name,
+            emails,
+            warmth: op.warmth,
+          })
+        }
+      }
+    }
+    return [...byOperator.values()].map((item) => ({
+      operator_id: item.operator_id,
+      operator_name: item.operator_name,
+      emails: [...item.emails],
+      warmth: item.warmth,
+    }))
+  }, [attributionQuery.data?.attribution, accountsDirectory])
+
   const selectedAttribution = selected
     ? buildOperatorAttribution(
         attributionQuery.data?.attribution[selected.id] ?? null,
@@ -166,7 +202,13 @@ export function CompanyView({
         </div>
       </section>
 
-      <EntityNotes entityType="company" entityId={company.id} scope={scope} className={`${CARD} px-5 py-4`} />
+      <EntityNotes
+        entityType="company"
+        entityId={company.id}
+        scope={scope}
+        authorWarmth={companyAuthorWarmth}
+        className={`${CARD} px-5 py-4`}
+      />
 
       <section className={CARD} aria-label="People">
         <CardHead title={`People (${count(shown.people_count)})`}>
