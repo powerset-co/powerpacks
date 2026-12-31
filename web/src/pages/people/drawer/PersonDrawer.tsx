@@ -134,7 +134,7 @@ export function PersonDrawer(props: PersonDrawerProps) {
                   />
                 </div>
               )}
-              <EntityNotes entityType="person" entityId={row.parent_id} scope="local" />
+              <EntityNotes entityType="person" entityId={row.parent_id} entityName={row.name} scope="local" />
               {detail.status === "loading" ? <DetailLoading /> : null}
               {detail.status === "failed" ? <DetailFailed onRetry={onRetry} /> : null}
               {ready ? (
