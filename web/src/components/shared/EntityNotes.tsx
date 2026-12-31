@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { CloudOff, Lock, Pencil, RefreshCw, Trash2, Users } from "lucide-react"
-import { type FormEvent, type KeyboardEvent, useId, useState } from "react"
+import { type FormEvent, type KeyboardEvent, useState } from "react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -35,7 +35,7 @@ export interface EntityNote {
 export interface EntityNotesProps {
   entityType: EntityNoteType
   entityId: string
-  /** "local" or a Powerset set id. */
+  /** "local" or a Powerset workspace id. */
   scope: string
   className?: string
 }
@@ -146,6 +146,69 @@ function isSubmitShortcut(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
   return event.key === "Enter" && (event.metaKey || event.ctrlKey)
 }
 
+interface VisibilityToggleProps {
+  localOnly: boolean
+  lockedLocal: boolean
+  disabled?: boolean
+  label: string
+  onChange: (localOnly: boolean) => void
+}
+
+function VisibilityToggle({ localOnly, lockedLocal, disabled, label, onChange }: VisibilityToggleProps) {
+  if (lockedLocal) {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 rounded-md border border-line bg-background px-2 py-1 text-xs text-muted-foreground select-none"
+        title="Only visible on this Mac"
+      >
+        <Lock className="size-3" aria-hidden="true" />
+        <span>Local only</span>
+      </span>
+    )
+  }
+
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="inline-flex items-center rounded-md border border-line bg-background p-0.5 text-xs"
+    >
+      <button
+        type="button"
+        role="radio"
+        aria-checked={!localOnly}
+        disabled={disabled}
+        onClick={() => onChange(false)}
+        className={cn(
+          "inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] border-0 px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+          !localOnly
+            ? "bg-info-soft text-info"
+            : "bg-transparent text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <Users className="size-3" aria-hidden="true" />
+        <span>Workspace</span>
+      </button>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={localOnly}
+        disabled={disabled}
+        onClick={() => onChange(true)}
+        className={cn(
+          "inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] border-0 px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+          localOnly
+            ? "bg-surface-2 text-foreground"
+            : "bg-transparent text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <Lock className="size-3" aria-hidden="true" />
+        <span>Local only</span>
+      </button>
+    </div>
+  )
+}
+
 export function EntityNotes({ entityType, entityId, scope, className }: EntityNotesProps) {
   return (
     <EntityNotesContent
@@ -160,13 +223,13 @@ export function EntityNotes({ entityType, entityId, scope, className }: EntityNo
 
 function EntityNotesContent({ entityType, entityId, scope, className }: EntityNotesProps) {
   const queryClient = useQueryClient()
-  const checkboxId = useId()
   const isLocalScope = scope === "local"
 
   const [draft, setDraft] = useState("")
   const [localOnlyChoice, setLocalOnlyChoice] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingBody, setEditingBody] = useState("")
+  const [editingLocalOnly, setEditingLocalOnly] = useState(false)
 
   const localOnly = isLocalScope || localOnlyChoice
   const queryKey = ["entity-notes", scope, entityType, entityId] as const
@@ -208,6 +271,7 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
     onSuccess: (updated) => {
       setEditingId(null)
       setEditingBody("")
+      setEditingLocalOnly(false)
       queryClient.setQueryData<NotesListResponse>(queryKey, (previous) => ({
         ...previous,
         notes: (previous?.notes ?? []).map((item) => (item.id === updated.id ? updated : item)),
@@ -227,6 +291,7 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
       if (editingId === variables.id) {
         setEditingId(null)
         setEditingBody("")
+        setEditingLocalOnly(false)
       }
       queryClient.setQueryData<NotesListResponse>(queryKey, (previous) => ({
         ...previous,
@@ -258,7 +323,7 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
     updateMutation.mutate({
       id: note.id,
       body: cleaned,
-      local_only: note.local_only || note.visibility === "local",
+      local_only: isLocalScope ? true : editingLocalOnly,
     })
   }
 
@@ -275,7 +340,7 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
           Notes{notes.length > 0 ? ` (${notes.length})` : ""}
         </h3>
         <span className="text-[11px] text-muted-foreground">
-          {localOnly ? "Only visible on this Mac" : "Visible to everyone in this set"}
+          {localOnly ? "Only visible on this Mac" : "Visible to everyone in this workspace"}
         </span>
       </div>
 
@@ -290,28 +355,18 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
           }}
           rows={2}
           aria-label="Add a note"
-          placeholder={localOnly ? "Add a local-only note…" : "Add a note for this set…"}
+          placeholder={localOnly ? "Add a local-only note…" : "Add a note for this workspace…"}
           disabled={createMutation.isPending}
           className="min-h-[68px] resize-y text-[13px]"
         />
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <label
-            htmlFor={checkboxId}
-            className={cn(
-              "inline-flex items-center gap-2 text-xs text-foreground select-none",
-              isLocalScope ? "cursor-not-allowed text-muted-foreground" : "cursor-pointer",
-            )}
-          >
-            <input
-              id={checkboxId}
-              type="checkbox"
-              checked={localOnly}
-              disabled={isLocalScope || createMutation.isPending}
-              onChange={(event) => setLocalOnlyChoice(event.target.checked)}
-              className="h-3.5 w-3.5 rounded-sm border border-border accent-primary disabled:cursor-not-allowed disabled:opacity-60"
-            />
-            <span>Local only</span>
-          </label>
+          <VisibilityToggle
+            localOnly={localOnly}
+            lockedLocal={isLocalScope}
+            disabled={createMutation.isPending}
+            label="Note visibility"
+            onChange={setLocalOnlyChoice}
+          />
           <Button
             type="submit"
             variant="primary"
@@ -376,7 +431,7 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
 
             return (
               <li
-                key={`${isLocal ? "local" : "set"}:${note.id}`}
+                key={note.id}
                 className="flex flex-col gap-2 rounded-md border border-line bg-background p-2.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -387,7 +442,7 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
                       ) : (
                         <Users className="size-3" aria-hidden="true" />
                       )}
-                      <span>{isLocal ? "Local only" : "Set visible"}</span>
+                      <span>{isLocal ? "Local only" : "Workspace"}</span>
                     </Badge>
                     {!isLocal && note.sync_state === "pending_upsert" ? (
                       <Badge variant="muted" title={note.sync_error ?? undefined}>
@@ -413,6 +468,7 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
                         onClick={() => {
                           setEditingId(note.id)
                           setEditingBody(note.body)
+                          setEditingLocalOnly(isLocal)
                         }}
                       >
                         <Pencil className="size-3" aria-hidden="true" />
@@ -447,6 +503,7 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
                         if (event.key === "Escape") {
                           setEditingId(null)
                           setEditingBody("")
+                          setEditingLocalOnly(false)
                           return
                         }
                         if (!isSubmitShortcut(event)) return
@@ -458,28 +515,38 @@ function EntityNotesContent({ entityType, entityId, scope, className }: EntityNo
                       disabled={updateMutation.isPending}
                       className="min-h-[60px] resize-y text-[13px]"
                     />
-                    <div className="flex items-center justify-end gap-1.5">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <VisibilityToggle
+                        localOnly={isLocalScope ? true : editingLocalOnly}
+                        lockedLocal={isLocalScope}
                         disabled={updateMutation.isPending}
-                        onClick={() => {
-                          setEditingId(null)
-                          setEditingBody("")
-                        }}
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        disabled={!editingBody.trim() || updateMutation.isPending}
-                        onClick={() => submitEdit(note)}
-                      >
-                        {updateMutation.isPending ? "Saving…" : "Save"}
-                      </Button>
+                        label="Edit note visibility"
+                        onChange={setEditingLocalOnly}
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={updateMutation.isPending}
+                          onClick={() => {
+                            setEditingId(null)
+                            setEditingBody("")
+                            setEditingLocalOnly(false)
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          disabled={!editingBody.trim() || updateMutation.isPending}
+                          onClick={() => submitEdit(note)}
+                        >
+                          {updateMutation.isPending ? "Saving…" : "Save"}
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 ) : (

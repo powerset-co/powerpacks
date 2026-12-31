@@ -102,6 +102,9 @@ function tagServer(initial: Tagged | null) {
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/api/notes")) {
+        return Promise.resolve(new Response(JSON.stringify({ notes: [] })))
+      }
       if (url.includes("/api/search/person")) {
         personCalls.push(url)
         return personAnswer(url)
@@ -606,6 +609,19 @@ describe("RunView", () => {
     fireEvent.click(main("p-jordan"))
     expect(within(drawer() ?? document.body).getByText("Ten years of payments infrastructure.")).toBeTruthy()
     expect(personCalls).toHaveLength(1)
+  })
+
+  it("mounts workspace entity notes inside the candidate drawer when the run carries a workspace set_id", async () => {
+    renderRun(null, NOT_STOPPED, {
+      ...RUN,
+      search: { ...RUN.search, set_id: "ws-powerset-1" },
+    })
+    fireEvent.click(screen.getByRole("button", { pressed: true, name: /Kept/ }))
+    fireEvent.click(main("p-jordan"))
+    const panel = within(drawer() ?? document.body)
+    const notesRegion = await panel.findByRole("region", { name: "Notes" })
+    expect(within(notesRegion).getByText("Visible to everyone in this workspace")).toBeTruthy()
+    expect(within(notesRegion).getByRole("radiogroup", { name: "Note visibility" })).toBeTruthy()
   })
 
   it("shows the person a fast switch landed on, whichever answer comes last", async () => {

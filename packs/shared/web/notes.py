@@ -68,6 +68,15 @@ CREATE TABLE IF NOT EXISTS entity_notes_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS entity_notes_pending_deletes (
+    set_id TEXT NOT NULL,
+    note_id TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    sync_error TEXT,
+    PRIMARY KEY (set_id, note_id)
+);
 """
 
 
@@ -415,10 +424,10 @@ def _open_db(base_root: Path) -> Iterator[sqlite3.Connection]:
 
 def _relay_error_message(error: BaseException) -> str:
     if isinstance(error, SystemExit):
-        return "Sign in to Powerset to sync set notes."
+        return "Sign in to Powerset to sync workspace notes."
     if isinstance(error, urllib.error.HTTPError):
         if error.code == 401:
-            return "Sign in to Powerset to sync set notes."
+            return "Sign in to Powerset to sync workspace notes."
         if error.code == 404:
             return "Cloud notes relay unavailable (HTTP 404)."
         return f"Cloud notes relay error (HTTP {error.code})."
@@ -513,6 +522,39 @@ def _flush_pending_mutations(
                 (set_id, entity_type, entity_id),
             ).fetchall()
         ]
+        pending_demote_deletes = [
+            dict(row)
+            for row in conn.execute(
+                """
+                SELECT * FROM entity_notes_pending_deletes
+                WHERE set_id = ? AND entity_type = ? AND entity_id = ?
+                ORDER BY created_at ASC
+                """,
+                (set_id, entity_type, entity_id),
+            ).fetchall()
+        ]
+
+    for row in pending_demote_deletes:
+        note_id = str(row["note_id"])
+        try:
+            _mirror_delete(base_root, set_id=set_id, note_id=note_id)
+            with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+                conn.execute(
+                    "DELETE FROM entity_notes_pending_deletes WHERE set_id = ? AND note_id = ?",
+                    (set_id, note_id),
+                )
+        except BaseException as exc:
+            if isinstance(exc, urllib.error.HTTPError) and exc.code == 403:
+                raise
+            if _is_soft_relay_failure(exc):
+                reason = _relay_error_message(exc)
+                with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+                    conn.execute(
+                        "UPDATE entity_notes_pending_deletes SET sync_error = ? WHERE set_id = ? AND note_id = ?",
+                        (reason, set_id, note_id),
+                    )
+                return True, reason
+            raise
 
     for row in pending_rows:
         note_id = str(row["id"])
@@ -625,14 +667,24 @@ def _pull_remote_notes(
                 (deleted_id, set_id),
             )
 
+        pending_demote_ids = {
+            str(r["note_id"])
+            for r in conn.execute(
+                "SELECT note_id FROM entity_notes_pending_deletes WHERE set_id = ?",
+                (set_id,),
+            ).fetchall()
+        }
+
         for note in remote_notes:
-            if not note["id"]:
+            if not note["id"] or note["id"] in pending_demote_ids:
                 continue
             existing = conn.execute(
-                "SELECT sync_state FROM entity_notes WHERE id = ?",
+                "SELECT local_only, sync_state FROM entity_notes WHERE id = ?",
                 (note["id"],),
             ).fetchone()
-            if existing is not None and existing["sync_state"] in {"pending_upsert", "pending_delete"}:
+            if existing is not None and (
+                bool(existing["local_only"]) or existing["sync_state"] in {"pending_upsert", "pending_delete"}
+            ):
                 continue
             _insert_or_replace_row(
                 conn,
@@ -744,8 +796,17 @@ def list_notes(
             """,
             (clean_type, clean_id, clean_scope),
         ).fetchone()
+        pending_demote_row = conn.execute(
+            """
+            SELECT COUNT(*) AS cnt FROM entity_notes_pending_deletes
+            WHERE entity_type = ? AND entity_id = ? AND set_id = ?
+            """,
+            (clean_type, clean_id, clean_scope),
+        ).fetchone()
 
-    pending_sync_count = int(pending_count_row["cnt"]) if pending_count_row is not None else 0
+    pending_sync_count = (int(pending_count_row["cnt"]) if pending_count_row is not None else 0) + (
+        int(pending_demote_row["cnt"]) if pending_demote_row is not None else 0
+    )
     if relay_offline:
         sync_status = "offline"
     elif pending_sync_count > 0:
@@ -867,15 +928,15 @@ def create_note(
 
 def update_note(
     note_id: str,
-    body: str,
+    body: str | None = None,
     scope: str = "local",
     *,
     local_only: bool | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Update a note in local SQLite first, then mirror set-visible edits best-effort."""
+    """Update a note's body and/or visibility in local SQLite first, then mirror best-effort."""
     clean_note_id = _require_identifier(note_id, "id")
-    clean_body = _require_body(body)
+    clean_body = _require_body(body) if body is not None else None
     clean_scope = _require_identifier(scope, "scope")
     parsed_local_only = _parse_local_only(local_only)
     base_root = _root_dir(root)
@@ -888,6 +949,8 @@ def update_note(
         existing = dict(existing_row) if existing_row is not None else None
 
     if existing is None:
+        if clean_body is None:
+            raise ValueError("Note body is required.")
         if clean_scope == "local" or parsed_local_only is True:
             raise KeyError(f"Note not found: {clean_note_id}")
         now = _now_iso()
@@ -922,47 +985,102 @@ def update_note(
             )
         return {"note": synced}
 
-    is_local = bool(existing["local_only"])
-    if clean_scope == "local" and not is_local:
+    was_local = bool(existing["local_only"])
+    if clean_scope == "local" and not was_local:
         raise KeyError(f"Note not found: {clean_note_id}")
-    if not is_local and clean_scope != "local" and existing["set_id"] and existing["set_id"] != clean_scope:
+    if not was_local and clean_scope != "local" and existing["set_id"] and existing["set_id"] != clean_scope:
         raise KeyError(f"Note not found: {clean_note_id}")
     if not bool(existing["can_edit"]):
-        raise PermissionError("Only the note author or set admin can edit this note.")
+        raise PermissionError("Only the note author or workspace admin can edit this note.")
 
+    next_body = clean_body if clean_body is not None else str(existing["body"])
+    want_local = True if clean_scope == "local" else (was_local if parsed_local_only is None else parsed_local_only)
     now = _now_iso()
-    if is_local:
+
+    # Case 1: Stay local-only (never touches cloud).
+    if was_local and want_local:
         with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
             conn.execute(
                 "UPDATE entity_notes SET body = ?, updated_at = ? WHERE id = ?",
-                (clean_body, now, clean_note_id),
+                (next_body, now, clean_note_id),
             )
             updated_row = conn.execute("SELECT * FROM entity_notes WHERE id = ?", (clean_note_id,)).fetchone()
         return {"note": _row_to_note(updated_row)}
 
-    target_set_id = str(existing["set_id"] or clean_scope)
+    # Case 2: Demote Workspace -> Local only (keep locally, delete cloud mirror if previously synced).
+    if not was_local and want_local:
+        old_set_id = str(existing["set_id"] or clean_scope)
+        with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+            conn.execute(
+                """
+                UPDATE entity_notes
+                SET body = ?, local_only = 1, set_id = NULL, updated_at = ?,
+                    sync_state = 'local', sync_error = NULL, synced_at = NULL
+                WHERE id = ?
+                """,
+                (next_body, now, clean_note_id),
+            )
+            local_row = conn.execute("SELECT * FROM entity_notes WHERE id = ?", (clean_note_id,)).fetchone()
+
+        if existing.get("synced_at"):
+            try:
+                _mirror_delete(base_root, set_id=old_set_id, note_id=clean_note_id)
+            except BaseException as exc:
+                if isinstance(exc, urllib.error.HTTPError) and exc.code == 403:
+                    with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+                        _insert_or_replace_row(conn, existing)
+                    raise
+                if _is_soft_relay_failure(exc):
+                    reason = _relay_error_message(exc)
+                    with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO entity_notes_pending_deletes (
+                                set_id, note_id, entity_type, entity_id, created_at, sync_error
+                            ) VALUES (?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                old_set_id,
+                                clean_note_id,
+                                str(existing["entity_type"]),
+                                str(existing["entity_id"]),
+                                now,
+                                reason,
+                            ),
+                        )
+                else:
+                    raise
+        return {"note": _row_to_note(local_row)}
+
+    # Case 3 (Promote Local -> Workspace) or Case 4 (Stay Workspace):
+    target_set_id = clean_scope if was_local else str(existing["set_id"] or clean_scope)
     with _LOCAL_STORE_LOCK, _open_db(base_root) as conn, conn:
+        conn.execute(
+            "DELETE FROM entity_notes_pending_deletes WHERE set_id = ? AND note_id = ?",
+            (target_set_id, clean_note_id),
+        )
         conn.execute(
             """
             UPDATE entity_notes
-            SET body = ?, updated_at = ?, sync_state = 'pending_upsert', sync_error = NULL
+            SET body = ?, local_only = 0, set_id = ?, updated_at = ?,
+                sync_state = 'pending_upsert', sync_error = NULL
             WHERE id = ?
             """,
-            (clean_body, now, clean_note_id),
+            (next_body, target_set_id, now, clean_note_id),
         )
         updated_local_row = dict(
             conn.execute("SELECT * FROM entity_notes WHERE id = ?", (clean_note_id,)).fetchone()
         )
 
     try:
-        if not existing.get("synced_at"):
+        if was_local or not existing.get("synced_at"):
             synced = _mirror_upsert(base_root, updated_local_row)
         else:
             synced = _mirror_patch(
                 base_root,
                 set_id=target_set_id,
                 note_id=clean_note_id,
-                body=clean_body,
+                body=next_body,
                 updated_at=now,
             )
     except BaseException as exc:
@@ -987,13 +1105,27 @@ def update_note(
             """
             UPDATE entity_notes
             SET body = ?,
+                author_id = COALESCE(?, author_id),
+                author_name = COALESCE(?, author_name),
+                author_email = COALESCE(?, author_email),
+                can_edit = ?,
                 updated_at = CASE WHEN ? != '' THEN ? ELSE updated_at END,
                 sync_state = 'synced',
                 sync_error = NULL,
                 synced_at = ?
             WHERE id = ?
             """,
-            (synced["body"], synced["updated_at"], synced["updated_at"], synced_at, clean_note_id),
+            (
+                synced["body"],
+                synced["author_id"],
+                synced["author_name"],
+                synced["author_email"],
+                1 if synced["can_edit"] else 0,
+                synced["updated_at"],
+                synced["updated_at"],
+                synced_at,
+                clean_note_id,
+            ),
         )
         final_row = conn.execute("SELECT * FROM entity_notes WHERE id = ?", (clean_note_id,)).fetchone()
     return {"note": _row_to_note(final_row)}
@@ -1031,7 +1163,7 @@ def delete_note(
     if not is_local and clean_scope != "local" and existing["set_id"] and existing["set_id"] != clean_scope:
         raise KeyError(f"Note not found: {clean_note_id}")
     if not bool(existing["can_edit"]):
-        raise PermissionError("Only the note author or set admin can delete this note.")
+        raise PermissionError("Only the note author or workspace admin can delete this note.")
 
     # Local-only notes and never-synced set notes can be removed immediately without calling cloud.
     if is_local or not existing.get("synced_at"):

@@ -24,6 +24,7 @@ import gzip
 import json
 import math
 import os
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
@@ -371,6 +372,8 @@ class SearchResult:
     bad_count: int = 0
     # The first good people of a Powerset-ranked search are in and the rest are still downloading.
     partial: bool = False
+    # Workspace (Powerset set) id when the search ran against a cloud workspace; None for local runs.
+    set_id: str | None = None
 
     @property
     def queries(self) -> tuple[str, ...]:
@@ -534,10 +537,35 @@ def person_profile(context: dict[str, Any]) -> PersonProfile:
                          positions=_positions(context.get("positions")), education=_education(context.get("education")))
 
 
+_SET_ID_FLAG_RE = re.compile(r"--set-id(?:=|\s+)([^\s'\"`]+)")
+
+
 def set_run(root: Path, run_id: str) -> bool:
     """A search of a Powerset set: its rows hold only what the list shows."""
     ledger = _payload(root.parent / "search" / run_id / "pipeline.ledger.json")
     return ledger is not None and ledger.get("mode") != "local_duckdb"
+
+
+def run_set_id(root: Path, run_id: str) -> str | None:
+    """Resolve the workspace (set) id recorded for a cloud search run, or None for local runs."""
+    ledger = _payload(root.parent / "search" / run_id / "pipeline.ledger.json")
+    if ledger is None or ledger.get("mode") == "local_duckdb":
+        return None
+    direct = _text(ledger.get("set_id"))
+    if direct:
+        return direct
+    steps = ledger.get("steps")
+    if isinstance(steps, dict):
+        for step in steps.values():
+            if not isinstance(step, dict):
+                continue
+            step_set = _text(step.get("set_id"))
+            if step_set:
+                return step_set
+            match = _SET_ID_FLAG_RE.search(_text(step.get("command")))
+            if match:
+                return match.group(1)
+    return None
 
 
 def _pond_candidates(root: Path, iteration: dict[str, Any], *, set_run: bool = False) -> tuple[PondCandidate, ...]:
@@ -758,6 +786,7 @@ def _search(root: Path, run_id: str, payload: dict[str, Any],
         current_step=payload.get("current_step"),
         bad_count=int((payload.get("bad_results") or {}).get("count") or 0),
         partial=bool(payload.get("partial")),
+        set_id=run_set_id(root, run_id),
         team=tuple(TeamMember(**row) for row in team.get("members", [])),
         team_fetched_at=team.get("fetched_at", ""),
         team_status=str(status.get("reason") or

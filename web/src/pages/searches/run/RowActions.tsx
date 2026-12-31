@@ -16,6 +16,8 @@ import { PinButton } from "./PinButton"
 export interface RowContext {
   runId: string
   runTitle: string
+  /** Workspace id or "local" for entity notes in the candidate drawer. */
+  scope?: string
   rubric: Ratings["rubric"]
   tags: SearchTags
   queued: ReadonlyMap<string, QueuedScore>
