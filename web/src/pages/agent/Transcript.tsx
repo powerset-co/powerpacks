@@ -45,7 +45,7 @@ type Turn =
   | { kind: "failed"; id: string; failed: FailedRefine; retried: boolean }
 
 function isVisibleWorkEntry(entry: WorkEntry): boolean {
-  return entry.kind !== "reasoning" || entry.text.trim() !== ""
+  return entry.kind !== "reasoning"
 }
 
 function isWork(entry: Entry): entry is WorkEntry {
@@ -185,20 +185,7 @@ function WorkRow({ entry }: { entry: WorkEntry }) {
         </div>
       )
     case "reasoning":
-      if (!entry.text.trim()) return null
-      return (
-        <details>
-          <summary className={cn(SUMMARY, "text-muted-foreground")}>
-            <SparkIcon className="size-3.5 shrink-0 text-faint" />
-            <span className="min-w-0 flex-1 truncate italic">
-              {entry.text.split("\n")[0]?.replace(/\*\*/g, "")}
-            </span>
-          </summary>
-          <div className="border-t border-line px-3 py-2.5 text-xs text-muted-foreground">
-            <Markdown text={entry.text} />
-          </div>
-        </details>
-      )
+      return null
   }
 }
 

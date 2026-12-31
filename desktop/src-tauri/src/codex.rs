@@ -64,11 +64,13 @@ pub fn is_pipeline_command(command: &str) -> bool {
 const DEVELOPER_INSTRUCTIONS: &str =
     "You are the assistant inside the Powerpacks desktop app; work \
 with the Powerpacks skills. Setup and sign-in happen on the app's own pages, so never ask the \
-user to open a URL. A search's results appear in the pane beside the chat: after a plain \
-search, say the count and stop. When the user asks for a CSV or enriched export, save the \
-CSV in the run's exports folder (or `.powerpacks/exports/`), report the row count and file \
-path, and show a Markdown table of up to 25 rows. Anything else the user asks to see, show \
-as a Markdown table in your reply, every row.";
+user to open a URL. After preparing a search, the prepared-search card handles confirmation and \
+edits: reply only with `Search prepared. Execute or modify?` and wait for the user. Never \
+mention internal skills, modes, checklists, or rules to the user. A search's results appear in \
+the pane beside the chat: after a plain search, say the count and stop. When the user asks for \
+a CSV or enriched export, save the CSV in the run's exports folder (or `.powerpacks/exports/`), \
+report the row count and file path, and show a Markdown table of up to 25 rows. Anything else \
+the user asks to see, show as a Markdown table in your reply, every row.";
 /// Added when this machine has a Gmail archive: the chat then has msgvault's tools.
 const INBOX_INSTRUCTIONS: &str = " The user's Gmail is archived on this machine and the msgvault \
 tools read and change it: for quick lookups about their inbox or email (search my inbox, who \
@@ -579,6 +581,18 @@ mod scope_instruction_tests {
         assert!(DEVELOPER_INSTRUCTIONS.contains("after a plain search, say the count and stop."));
         assert!(DEVELOPER_INSTRUCTIONS.contains("When the user asks for a CSV or enriched export"));
         assert!(DEVELOPER_INSTRUCTIONS.contains("up to 25 rows"));
+    }
+
+    #[test]
+    fn developer_instructions_delegate_prepare_confirmation_to_card_without_leaking_internals() {
+        assert!(DEVELOPER_INSTRUCTIONS.contains(
+            "the prepared-search card handles confirmation and edits: reply only with `Search prepared. Execute or modify?`"
+        ));
+        assert!(DEVELOPER_INSTRUCTIONS
+            .contains("Never mention internal skills, modes, checklists, or rules to the user."));
+        let text = Codex::developer_instructions(&json!({ "set_id": "abc-123" }));
+        assert!(text.contains("prepared-search card handles confirmation and edits"));
+        assert!(text.contains("Never mention internal skills, modes, checklists, or rules"));
     }
 
     #[test]
