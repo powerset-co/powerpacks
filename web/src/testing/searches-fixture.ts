@@ -330,6 +330,7 @@ export const RUN: SearchRunPayload = {
     current_step: null,
     bad_count: 0,
     partial: false,
+    set_id: null,
   },
   ratings: RATINGS,
 }
@@ -376,6 +377,7 @@ export const QUICK_RUN: SearchRunPayload = {
     current_step: null,
     bad_count: 0,
     partial: false,
+    set_id: null,
   },
   ratings: RATINGS,
 }

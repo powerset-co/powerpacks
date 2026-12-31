@@ -254,8 +254,8 @@ export interface SearchResult {
   bad_count: number
   /** Its first good people are in and the rest are still downloading. */
   partial: boolean
-  /** Workspace id when the search ran against a cloud workspace; omitted/null for local runs. */
-  set_id?: string | null
+  /** Workspace id when the search ran against a cloud workspace; null for local runs. */
+  set_id: string | null
 }
 
 /** The people a Powerset-ranked search turned down; "loading" while they download, "failed" when
