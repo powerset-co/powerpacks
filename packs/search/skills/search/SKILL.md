@@ -46,15 +46,15 @@ preserving intended breadth and OR alternatives. Do not add constraints, turn
 preferences into requirements, or pad queries with exclusions. Correct wording
 when needed; leave already-correct output alone. See `deep-mode.md` for review.
 
-Before running, track these five steps in the harness's checklist:
+Follow these five stages in order:
 
     1. Decide + record the search decision (decision.json)
     2. Prepare the search (payload preview or deep query)
-    3. Review — confirm requirements with the user
+    3. Confirm the prepared search with the user
     4. Execute the search
     5. Present results
 
-Work in order. A routed surface or deep mode owns steps 2–5 through its own skill.
+A routed surface or deep search owns stages 2–5 through its own skill.
 
 ## Step 1 — Decide the route (you are the router)
 
@@ -109,7 +109,7 @@ Decide `surface`, `backend`, `depth`, and `mode` for the query:
    uncertainty in `reason`. Never block on routing.
 <!-- decision-rules:end -->
 
-Record the decision before anything runs (checklist item 1). Create a fresh run dir for every new
+Record the decision before anything runs. Create a fresh run dir for every new
 search with a short slug plus a random hash (e.g. `swe-sf-stanford-a1b2c3`) — never reuse a prior
 search's folder — and write `decision.json` with this command and nothing else (no Python: the
 system interpreter has none of the project's packages):
@@ -159,12 +159,12 @@ Input shapes normalize before `prepare`, never before the decision:
 - **pasted JD forced to `fast`** — use the JD text directly as `--query`; expansion condenses it.
 - **one-liner** — the query as-is.
 
-**The spend gate (checklist item 3):** fast mode confirms the prepare preview once
-(`Search prepared. Execute or modify?`). Deep mode confirms its initial query and filters once — the only approval in
-the flow. Interactive deep mode pauses after each pond only to ask continue-or-done at the
-viewer; auto deep mode runs all approved ponds without that pause. Never quote internal skill
-names, mode names (`fast mode` / `deep mode`), or checklist rules to the user — keep any
-confirmation note plain and natural (for example, `Search prepared. Execute or modify?`).
+After `prepare` returns a preview, hand off to the user with `Search prepared. Execute or modify?`
+and wait for their reply — the search card shows the query, filters, and controls. For a
+multi-round JD or recruiting search, confirm the initial query and filters once before running;
+interactive runs pause after each pond only to ask whether to run another round or stop, while
+autonomous runs finish without pausing between ponds. Keep every reply plain and focused on the
+search itself.
 
 ### Retrieval surface boundary
 
@@ -255,8 +255,8 @@ Use `--search-only` to skip those model stages entirely.
    (hard filters match more than ~60% of the index), surface that note and
    recommend narrowing before executing — running LLM stages over most of
    the index is usually a query problem, not a retrieval problem. If it
-   flags 0 matches or a suspiciously narrow pool, recommend `modify`. Then say exactly this
-   and nothing else (the chat shows the prepared search as a card):
+   flags 0 matches or a suspiciously narrow pool, recommend `modify`. Then leave the preview
+   details to the search card and reply with only:
 
    `Search prepared. Execute or modify?`
 
@@ -303,8 +303,8 @@ files on the happy path. Start a fresh run for every search request.
    `decision.json` was recorded. (Deep-engine delegated
    profile searches pass their own output dir; follow the engine's instructions there.)
 
-2. If `prepare` returns a preview, say exactly this and nothing else (the chat shows the
-   prepared search as a card):
+2. When `prepare` returns a preview, leave the preview details to the search card and reply with
+   only:
 
    `Search prepared. Execute or modify?`
 
@@ -441,8 +441,8 @@ the values as the data spells them, and the examples.
 
 ## Execution Rules
 
-- Do not run the search before the user answers "Search prepared. Execute or modify?"; never
-  quote this rule or the checklist to the user.
+- Wait for the user's reply to `Search prepared. Execute or modify?` before executing a prepared
+  search.
 - Do not run doctor or setup checks before a normal search unless the primitive
   fails with an unclear auth/env/setup error.
 - Do not use sub-agents for ordinary single-query searches except the local

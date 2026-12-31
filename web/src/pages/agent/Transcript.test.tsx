@@ -325,7 +325,7 @@ it("shows the search card's edits as a short line, not the JSON the agent gets",
   expect(screen.queryByText(/metro_areas/)).toBeNull()
 })
 
-it("omits empty Thought it through disclosures while keeping non-empty reasoning expandable", () => {
+it("hides empty and non-empty reasoning while keeping command, file, and tool disclosures", () => {
   render(
     <Transcript
       entries={[
@@ -351,8 +351,50 @@ it("omits empty Thought it through disclosures while keeping non-empty reasoning
       running={false}
     />,
   )
-  expect(screen.getByText("Thought it through")).toBeTruthy()
-  const items = within(screen.getByRole("list", { name: "Work" })).getAllByRole("listitem")
-  expect(items).toHaveLength(1)
-  expect(screen.getByText("Narrowed to San Francisco.")).toBeTruthy()
+  expect(screen.queryByText("Thought it through")).toBeNull()
+  expect(screen.queryByRole("list", { name: "Work" })).toBeNull()
+  expect(screen.queryByText(/Checked filters/)).toBeNull()
+  expect(screen.queryByText("Narrowed to San Francisco.")).toBeNull()
+
+  cleanup()
+  render(
+    <Transcript
+      entries={[
+        { kind: "user", id: "u3", text: "Find engineers in SF" },
+        {
+          kind: "reasoning",
+          id: "r-before",
+          text: "**Confirm preview**\nfast mode confirms the prepare preview once.",
+        },
+        {
+          kind: "command",
+          id: "c1",
+          command: "/bin/zsh -lc 'echo ok'",
+          status: "done",
+          exitCode: 0,
+          output: "ok",
+          durationMs: 250,
+        },
+        { kind: "reasoning", id: "r-mid", text: "**Checked filters**\nNarrowed to San Francisco." },
+        { kind: "files", id: "f1", paths: ["filters.json"], status: "done" },
+        { kind: "tool", id: "t1", label: "msgvault.search", status: "done" },
+        { kind: "agent", id: "a3", text: "Ready." },
+      ]}
+      running={false}
+    />,
+  )
+  const workList = screen.getByRole("list", { name: "Work" })
+  const work = workList.closest("details")
+  if (!work) throw new Error("Expected the work to fold")
+  expect(work.querySelector("summary")?.textContent).toBe("Ran 1 command, edited 1 file, used 1 tool")
+  expect(Array.from(workList.children)).toHaveLength(3)
+  expect(screen.getByText("echo ok")).toBeTruthy()
+  expect(screen.getByText("Edited filters.json")).toBeTruthy()
+  expect(screen.getByText("msgvault.search")).toBeTruthy()
+  expect(screen.getByText("Ready.")).toBeTruthy()
+  expect(screen.queryByText("Thought it through")).toBeNull()
+  expect(screen.queryByText(/Confirm preview/)).toBeNull()
+  expect(screen.queryByText(/fast mode confirms/)).toBeNull()
+  expect(screen.queryByText(/Checked filters/)).toBeNull()
+  expect(screen.queryByText("Narrowed to San Francisco.")).toBeNull()
 })
