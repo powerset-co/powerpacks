@@ -442,6 +442,235 @@ class RefineTest(unittest.TestCase):
                          [(self.ids[n], "San Francisco, California") for n in (0, 2, 4, 6)])
         self.assertEqual(self.requests, [])
 
+    def test_workspace_sql_skips_hydrate_for_persisted_fields_and_hydrates_for_missing_fields(self):
+        state = json.loads(self.state.read_text())
+        state["steps"].append({"id": "execute_role_search", "output": {"set_id": "s1"}})
+        self.state.write_text(json.dumps(state))
+        full = [json.loads(line) for line in self.profiles.read_text().splitlines()]
+        # Reverse ages so sorting youngest-first visibly reorders candidates vs base_score.
+        for idx, profile in enumerate(full):
+            profile["inferred_age"] = 40 - idx
+        light = [
+            dict(profile, positions=[dict(profile["positions"][0], position_index=0)], education=[], summary=None)
+            for profile in full
+        ]
+        self.profiles.write_text("".join(json.dumps(profile) + "\n" for profile in light))
+        responses = {profile["person_id"]: profile for profile in full}
+
+        with patch.object(hydrate_people.powerset_api, "call", return_value={"profiles": responses}) as fetch:
+            output = rerank(
+                self.run, criteria="youngest first", use=None, model="unused", env={}, env_file=self.env_file,
+                sql="SELECT person_id, inferred_age AS reasoning FROM candidates "
+                    "ORDER BY inferred_age ASC NULLS LAST, base_score DESC",
+            )
+            fetch.assert_not_called()
+            self.assertEqual(output["step"]["query_type"], "sort")
+            self.assertEqual([row["person_id"] for row in self.step_rows()], list(reversed(self.ids)))
+            # Joining candidates + trait_scores also stays local without /v2/hydrate.
+            rerank(
+                self.run, criteria="strong engineer trait", use=None, model="unused", env={}, env_file=self.env_file,
+                sql="SELECT c.person_id FROM candidates c JOIN trait_scores t USING (person_id) "
+                    "WHERE t.trait_name = 'engineer' AND t.score >= 0.5 ORDER BY c.person_id",
+            )
+            fetch.assert_not_called()
+            self.assertEqual([row["person_id"] for row in self.step_rows()], self.ids[:7])
+            # Columns derived from full positions (all_current_titles) still trigger /v2/hydrate.
+            rerank(self.run, criteria=None, use="s1", model="unused", env={})
+            rerank(
+                self.run, criteria="founders", use=None, model="unused", env={}, env_file=self.env_file,
+                sql="SELECT person_id FROM candidates WHERE all_current_titles ILIKE '%founder%'",
+            )
+            fetch.assert_called_once()
+            self.assertEqual([row["person_id"] for row in self.step_rows()], [self.ids[7]])
+
+        # When persisted profiles/rows do not populate inferred_age at all, age SQL hydrates.
+        rerank(self.run, criteria=None, use="s1", model="unused", env={})
+        for cached in (self.run / "people").glob("*.json"):
+            cached.unlink()
+        no_age = [dict(profile, inferred_age=None, inferred_birth_year=None) for profile in light]
+        self.profiles.write_text("".join(json.dumps(profile) + "\n" for profile in no_age))
+        with patch.object(hydrate_people.powerset_api, "call", return_value={"profiles": responses}) as fetch:
+            rerank(
+                self.run, criteria="youngest hydrated", use=None, model="unused", env={}, env_file=self.env_file,
+                sql="SELECT person_id FROM candidates ORDER BY inferred_age ASC NULLS LAST",
+            )
+            fetch.assert_called_once()
+            self.assertEqual([row["person_id"] for row in self.step_rows()], list(reversed(self.ids)))
+
+    def test_workspace_sql_hydrates_on_mixed_age_coverage_so_matching_candidate_is_not_excluded(self):
+        state = json.loads(self.state.read_text())
+        state["steps"].append({"id": "execute_role_search", "output": {"set_id": "s1"}})
+        self.state.write_text(json.dumps(state))
+        rows = self.rows[:2]
+        self.jsonl.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        full = [
+            {"person_id": self.ids[0], "name": "Older", "inferred_age": 40, "positions": [], "education": []},
+            {"person_id": self.ids[1], "name": "Younger", "inferred_age": 25, "positions": [], "education": []},
+        ]
+        responses = {profile["person_id"]: profile for profile in full}
+
+        for case, persisted in (
+            ("missing_age_field", [full[0], dict(full[1], inferred_age=None)]),
+            ("missing_persisted_profile", [full[0]]),
+        ):
+            with self.subTest(case=case):
+                rerank(self.run, criteria=None, use="s1", model="unused", env={})
+                for cached in (self.run / "people").glob("*.json"):
+                    cached.unlink()
+                self.profiles.write_text("".join(json.dumps(profile) + "\n" for profile in persisted))
+                with patch.object(hydrate_people.powerset_api, "call", return_value={"profiles": responses}) as fetch:
+                    output = rerank(
+                        self.run, criteria="under 30", use=None, model="unused", env={}, env_file=self.env_file,
+                        sql="SELECT person_id FROM candidates WHERE inferred_age < 30",
+                    )
+                    fetch.assert_called_once()
+                    self.assertEqual(output["step"]["shown"], 1)
+                    self.assertEqual([row["person_id"] for row in self.step_rows()], [self.ids[1]])
+
+    def test_workspace_sql_fast_path_falls_back_to_row_when_profile_age_is_blank_or_invalid(self):
+        state = json.loads(self.state.read_text())
+        state["steps"].append({"id": "execute_role_search", "output": {"set_id": "s1"}})
+        self.state.write_text(json.dumps(state))
+        rows = [dict(self.rows[0]), dict(self.rows[1], inferred_age=25)]
+        self.jsonl.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        for raw_profile_age in ("", "   ", "unknown"):
+            with self.subTest(raw_profile_age=raw_profile_age):
+                rerank(self.run, criteria=None, use="s1", model="unused", env={})
+                persisted = [
+                    {"person_id": self.ids[0], "name": "Older", "inferred_age": 40, "positions": [], "education": []},
+                    {"person_id": self.ids[1], "name": "Younger", "inferred_age": raw_profile_age, "positions": [], "education": []},
+                ]
+                self.profiles.write_text("".join(json.dumps(profile) + "\n" for profile in persisted))
+                with patch.object(hydrate_people.powerset_api, "call") as fetch:
+                    output = rerank(
+                        self.run, criteria="under 30 via row fallback", use=None, model="unused", env={}, env_file=self.env_file,
+                        sql="SELECT person_id FROM candidates WHERE inferred_age < 30",
+                    )
+                    fetch.assert_not_called()
+                    self.assertEqual(output["step"]["shown"], 1)
+                    self.assertEqual([row["person_id"] for row in self.step_rows()], [self.ids[1]])
+
+    def test_set_refine_handles_missing_hydrated_and_persisted_profiles_without_keyerror(self):
+        state = json.loads(self.state.read_text())
+        state["steps"].append({"id": "execute_role_search", "output": {"set_id": "s1"}})
+        self.state.write_text(json.dumps(state))
+        full = [json.loads(line) for line in self.profiles.read_text().splitlines()]
+        for idx, profile in enumerate(full):
+            profile["total_interactions"] = idx + 1
+        # Omit self.ids[1] from persisted profiles.jsonl while keeping it in query_results.jsonl.
+        self.rows[1]["inferred_age"] = 27
+        self.rows[1]["location"] = "Austin, TX"
+        self.jsonl.write_text("".join(json.dumps(row) + "\n" for row in self.rows))
+        self.profiles.write_text("".join(json.dumps(profile) + "\n" for profile in full if profile["person_id"] != self.ids[1]))
+        # /v2/hydrate omits both self.ids[0] (in profiles) and self.ids[1] (missing from profiles).
+        partial = {profile["person_id"]: profile for profile in full[2:]}
+        with patch.object(hydrate_people.powerset_api, "call", return_value={"profiles": partial}) as fetch:
+            output = rerank(
+                self.run, criteria="all with left join", use=None, model="unused", env={}, env_file=self.env_file,
+                sql="SELECT c.person_id FROM candidates c LEFT JOIN positions p USING (person_id) "
+                    "GROUP BY c.person_id, c.inferred_age ORDER BY c.inferred_age ASC NULLS LAST",
+            )
+            fetch.assert_called_once()
+            self.assertEqual(output["step"]["shown"], len(self.ids))
+            # self.ids[1] came from fallback row (age 27) -> sorted first, followed by ids[0] (30), ids[2..7] (32..37).
+            self.assertEqual([row["person_id"] for row in self.step_rows()], [self.ids[1], self.ids[0], *self.ids[2:]])
+
+    def test_table_rows_coerces_dirty_cloud_types_for_duckdb_read_json(self):
+        dirty_profiles = [
+            {
+                "person_id": self.ids[0],
+                "name": 12345,
+                "location": ["San Francisco", "CA"],
+                "inferred_age": "31.0",
+                "inferred_birth_year": 1995.0,
+                "linkedin_followers": "1,250",
+                "total_interactions": "",
+                "years_of_experience": "6.5",
+                "tech_skills": '["Python", "Rust"]',
+                "positions": [{
+                    "position_index": "0",
+                    "position_title": "Staff Engineer",
+                    "company_name": "Acme",
+                    "is_current": "true",
+                    "seniority_band": "STAFF",
+                    "company_headcount": "500",
+                    "company_funding_total": "2500000.5",
+                    "company_stage": "SERIES_B",
+                    "company_sector_types": "AI_ML",
+                    "company_entity_types": '["VENTURE_BACKED_STARTUP"]',
+                    "investor_names": ["Sequoia", None, ""],
+                    "start_date": 2021,
+                    "tenure_years": "3.5",
+                }],
+                "education": [
+                    {"school_name": "Stanford University", "start_year": "2014", "end_year": 2018.0, "graduation_year": "Expected 2018"},
+                    "ignored-non-dict",
+                ],
+            },
+            {
+                "person_id": self.ids[1],
+                "name": "Jordan Two",
+                "inferred_age": "unknown",
+                "inferred_birth_year": 999999999999,
+                "linkedin_followers": True,
+                "years_of_experience": float("nan"),
+                "tech_skills": "Go",
+                "positions": [{
+                    "position_index": 0,
+                    "position_title": "Engineer",
+                    "company_name": "Beta",
+                    "is_current": "false",
+                    "company_headcount": "50-100",
+                    "company_funding_total": "$10M",
+                    "company_sector_types": [None, ""],
+                }],
+                "education": [],
+            },
+        ]
+        self.rows = [
+            {**self.rows[0], "trait_scores": json.dumps({"engineer": {"score": "0.9"}, "bad_bool": True, "bad_str": "n/a", "overall_reasoning": "skip"})},
+            {**self.rows[1], "final_score": "", "trait_scores": json.dumps({"engineer": {"score": 0.4}})},
+        ]
+        self.jsonl.write_text("".join(json.dumps(row) + "\n" for row in self.rows))
+        self.profiles.write_text("".join(json.dumps(profile) + "\n" for profile in dirty_profiles))
+        output, _ = self.cli(
+            "--criteria", "coerced cloud schema",
+            "--sql",
+            "SELECT DISTINCT c.person_id FROM candidates c "
+            "JOIN positions p USING (person_id) "
+            "JOIN education e USING (person_id) "
+            "JOIN trait_scores t USING (person_id) "
+            "WHERE c.inferred_age = 31 AND c.linkedin_followers = 1250 AND c.total_years_experience = 6.5 "
+            "AND list_contains(c.tech_skills, 'Python') AND p.is_current AND p.company_headcount = 500 "
+            "AND p.company_stage = 'series_b' AND list_contains(p.company_sector_types, 'ai_ml') "
+            "AND list_contains(p.company_entity_types, 'venture_backed_startup') "
+            "AND e.end_year = 2018 AND t.trait_name = 'engineer' AND t.score >= 0.85",
+        )
+        self.assertEqual(output["step"]["shown"], 1)
+        self.assertEqual([row["person_id"] for row in self.step_rows()], [self.ids[0]])
+
+    def test_cmd_rerank_catches_system_exit_and_emits_non_empty_error(self):
+        from packs.search.primitives.search_network_pipeline import search_network_pipeline as pipeline
+
+        args = pipeline.build_parser().parse_args([
+            "rerank", "--run-dir", str(self.run), "--criteria", "youngest first", "--env-file", str(self.env_file),
+        ])
+        for exc, expected_substring in (
+            (SystemExit("signed out"), "signed out"),
+            (SystemExit(1), "code 1"),
+            (SystemExit(), "exited"),
+            (TimeoutError(), "TimeoutError"),
+        ):
+            with self.subTest(exc=repr(exc)), \
+                    patch.object(pipeline, "rerank", side_effect=exc), \
+                    patch.object(pipeline, "emit") as emit:
+                self.assertEqual(pipeline.cmd_rerank(args), 1)
+                payload = emit.call_args.args[0]
+                self.assertEqual(payload["primitive"], "search_network_pipeline")
+                self.assertEqual(payload["status"], "failed")
+                self.assertTrue(payload["error"].strip())
+                self.assertIn(expected_substring, payload["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

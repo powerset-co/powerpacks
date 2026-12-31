@@ -59,9 +59,14 @@ def _call_with_retry(
 ) -> Any:
     """Call the Powerset API, retrying transient 5xx/429 and transport failures."""
     attempts = max(1, int(tries))
+    kwargs: dict[str, Any] = {}
+    if method is not None:
+        kwargs["method"] = method
+    if timeout != 60:
+        kwargs["timeout"] = timeout
     for attempt in range(attempts):
         try:
-            return call(env_file, path, body, method=method, timeout=timeout)
+            return call(env_file, path, body, **kwargs)
         except Exception as exc:
             if attempt + 1 >= attempts or not _is_retryable_error(exc):
                 raise

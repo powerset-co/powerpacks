@@ -97,20 +97,26 @@ function lines(value: unknown): string[] {
   return Array.isArray(value) ? value.map(String) : []
 }
 
-/** What the search primitive printed last, or null for any other command or output still arriving. */
-function printed(entry: Entry): Record<string, unknown> | null {
-  if (entry.kind !== "command") return null
+/** The last printed search-primitive JSON object and its character span in `output`, or null. */
+function printedRange(output: string): [number, number, Record<string, unknown>] | null {
   // The object runs from its `{` line to its `}` line (nested ones are indented); the command's
   // stderr can land after it ("search: the first 172 are on the results page; …").
-  const start = entry.output.lastIndexOf("\n{") + 1
-  const end = entry.output.indexOf("\n}", start)
+  const start = output.lastIndexOf("\n{") + 1
+  const end = output.indexOf("\n}", start)
+  const sliceEnd = end === -1 ? output.length : end + 2
   let value: unknown
   try {
-    value = JSON.parse(end === -1 ? entry.output.slice(start) : entry.output.slice(start, end + 2))
+    value = JSON.parse(output.slice(start, sliceEnd))
   } catch {
     return null
   }
-  return isRecord(value) && value.primitive === PRIMITIVE ? value : null
+  return isRecord(value) && value.primitive === PRIMITIVE ? [start, sliceEnd, value] : null
+}
+
+/** What the search primitive printed last, or null for any other command or output still arriving. */
+function printed(entry: Entry): Record<string, unknown> | null {
+  if (entry.kind !== "command") return null
+  return printedRange(entry.output)?.[2] ?? null
 }
 
 /** True once the command that ran the search printed its result (its summary; a prepare prints a preview). */
@@ -258,6 +264,57 @@ export interface FailedRefine {
   command: string
 }
 
+const MAX_FALLBACK_ERROR_CHARS = 200
+const PURE_PUNCTUATION = /^[{}[\],^~`'"\\-]+$/
+const PYTHON_EXCEPTION_LINE =
+  /^(?:[A-Za-z_][\w.]*(?:Error|Exception)|SystemExit|KeyboardInterrupt|BaseException)\b(?::.*)?$/
+const TRACEBACK_NOISE = /^(?:Traceback \(most recent call last\):|File ".*", line \d+|LINE \d+:)/
+
+function stripAnsi(text: string): string {
+  return text
+    .split("\u001b[")
+    .map((part, index) => (index === 0 ? part : part.replace(/^[0-9;]*[a-zA-Z]/, "")))
+    .join("")
+}
+
+function isJsonContainer(text: string): boolean {
+  if (!(text.startsWith("{") && text.endsWith("}")) && !(text.startsWith("[") && text.endsWith("]"))) {
+    return false
+  }
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return isRecord(parsed) || Array.isArray(parsed)
+  } catch {
+    return false
+  }
+}
+
+function clampError(line: string): string {
+  const compact = line.replace(/\s+/g, " ").trim()
+  return compact.length <= MAX_FALLBACK_ERROR_CHARS
+    ? compact
+    : `${compact.slice(0, MAX_FALLBACK_ERROR_CHARS - 1).trimEnd()}…`
+}
+
+/** Concise non-JSON error line from command output when no structured `error` string was printed. */
+function fallbackError(output: string): string | null {
+  const range = printedRange(output)
+  const withoutPrinted = range ? `${output.slice(0, range[0])}\n${output.slice(range[1])}` : output
+  const cleaned = stripAnsi(withoutPrinted).trim()
+  if (!cleaned || isJsonContainer(cleaned)) return null
+
+  const reversed = cleaned
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !PURE_PUNCTUATION.test(line) && !isJsonContainer(line))
+    .reverse()
+  const chosen =
+    reversed.find((line) => PYTHON_EXCEPTION_LINE.test(line)) ??
+    reversed.find((line) => !TRACEBACK_NOISE.test(line)) ??
+    reversed[0]
+  return chosen === undefined ? null : clampError(chosen)
+}
+
 /** The command's failed refinement, or null for any other command or one still running. */
 export function failedRefine(entry: Entry): FailedRefine | null {
   if (entry.kind !== "command" || !RERANK.test(entry.command) || USE.test(entry.command)) return null
@@ -266,11 +323,12 @@ export function failedRefine(entry: Entry): FailedRefine | null {
   if (!failed || !runId) return null
   const command = unwrapped(entry.command)
   const match = CRITERIA.exec(command)
-  const error = printed(entry)?.error
+  const rawError = printed(entry)?.error
+  const printedError = typeof rawError === "string" && rawError.trim() !== "" ? rawError.trim() : null
   return {
     runId,
     criteria: match?.[1] ?? match?.[2] ?? match?.[3] ?? null,
-    error: typeof error === "string" ? error : null,
+    error: printedError ?? fallbackError(entry.output),
     command,
   }
 }

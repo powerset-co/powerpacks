@@ -778,10 +778,12 @@ def fetch_api_person_rows(
     contexts: dict[str, dict[str, Any]] = {}
     if cache_dir is not None:
         contexts = {pid: read_json(cache_dir / f"{pid}.json") for pid in person_ids if (cache_dir / f"{pid}.json").is_file()}
-    batches = list(chunked([pid for pid in person_ids if pid not in contexts], 500))
+    batches = list(chunked(list(dict.fromkeys(pid for pid in person_ids if pid not in contexts)), 500))
 
     def _fetch_batch(batch: list[str]) -> dict[str, Any]:
-        return powerset_api.call(env_file, "/v2/hydrate", {"person_ids": batch}).get("profiles") or {}
+        response = powerset_api._call_with_retry(env_file, "/v2/hydrate", {"person_ids": batch})
+        profiles = response.get("profiles") if isinstance(response, dict) else None
+        return profiles if isinstance(profiles, dict) else {}
 
     def _store_profiles(profiles: dict[str, Any]) -> None:
         for person_id, context in profiles.items():
@@ -791,10 +793,10 @@ def fetch_api_person_rows(
             if cache_dir is not None:
                 write_json(cache_dir / f"{person_id}.json", context)
 
-    # Preserve sequential crash-resumable writes when a per-person cache_dir is active;
-    # for ephemeral multi-batch hydrations, run batch 0 first to serialize any OAuth token
-    # refresh before fanning out remaining batches up to 4 workers.
-    workers = (1 if cache_dir is not None else 4) if max_workers is None else max(1, max_workers)
+    # Run batch 0 first to serialize any OAuth token refresh and persist its cache entries
+    # immediately, then fan out remaining batches up to 4 workers while keeping per-person
+    # cache writes strictly on the main thread.
+    workers = 4 if max_workers is None else max(1, max_workers)
     if len(batches) > 1 and workers > 1:
         _store_profiles(_fetch_batch(batches[0]))
         with ThreadPoolExecutor(max_workers=min(workers, len(batches) - 1)) as pool:
