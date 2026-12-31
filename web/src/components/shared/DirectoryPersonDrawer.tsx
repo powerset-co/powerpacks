@@ -97,7 +97,9 @@ export function DirectoryPersonDrawer({
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose()
+      if (event.key !== "Escape" || event.defaultPrevented) return
+      if (document.querySelector("[role='dialog']")) return
+      onClose()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
@@ -315,7 +317,13 @@ function DrawerContent({
         </div>
       ) : null}
 
-      <EntityNotes entityType="person" entityId={person.person_id} scope={scope} authorWarmth={operators} />
+      <EntityNotes
+        entityType="person"
+        entityId={person.person_id}
+        entityName={name}
+        scope={scope}
+        authorWarmth={operators}
+      />
 
       {hasLocalContent ? (
         <div

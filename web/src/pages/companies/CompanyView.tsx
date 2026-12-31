@@ -205,6 +205,7 @@ export function CompanyView({
       <EntityNotes
         entityType="company"
         entityId={company.id}
+        entityName={shown.name}
         scope={scope}
         authorWarmth={companyAuthorWarmth}
         className={`${CARD} px-5 py-4`}

@@ -155,6 +155,7 @@ function DrawerBody({ result, ranked, labels, context, onClose }: DrawerBodyProp
       <EntityNotes
         entityType="person"
         entityId={row.person_id}
+        entityName={row.name}
         scope={context.scope ?? "local"}
         authorWarmth={authorWarmth}
       />

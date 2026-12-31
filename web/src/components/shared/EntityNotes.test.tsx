@@ -55,6 +55,7 @@ function renderNotes(
   props: {
     entityType?: "person" | "company"
     entityId?: string
+    entityName?: string
     scope?: string
     authorWarmth?: readonly AuthorWarmthEntry[]
     initialVisibleCount?: number
@@ -69,6 +70,7 @@ function renderNotes(
       <EntityNotes
         entityType={entityType}
         entityId={entityId}
+        entityName={props.entityName}
         scope={scope}
         authorWarmth={props.authorWarmth}
         initialVisibleCount={props.initialVisibleCount}
@@ -547,5 +549,118 @@ describe("EntityNotes", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Show less" }))
     expect(screen.getAllByRole("listitem")).toHaveLength(3)
+  })
+
+  it("clamps long notes inline with Read more/Show less and shows a character counter past 8,000 chars", async () => {
+    const longBody = "Line 1\nLine 2\nLine 3\nLine 4\nLine 5 with extra meeting details"
+    vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      Promise.resolve(
+        jsonResponse({
+          notes: [makeNote({ id: "n-long", body: longBody })],
+        }),
+      ),
+    )
+
+    renderNotes({ entityType: "person", entityId: "p-long", scope: "set-team" })
+
+    const paragraph = await screen.findByText(/Line 5 with extra meeting details/)
+    expect(paragraph.className).toContain("line-clamp-4")
+    fireEvent.click(screen.getByRole("button", { name: "Read more" }))
+    expect(paragraph.className).not.toContain("line-clamp-4")
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }))
+    expect(paragraph.className).toContain("line-clamp-4")
+
+    const textarea = screen.getByLabelText("Add a note")
+    expect(textarea.getAttribute("maxlength")).toBe("10000")
+    expect(screen.queryByText(/\/ 10,000/)).toBeNull()
+    fireEvent.change(textarea, { target: { value: "a".repeat(8500) } })
+    expect(screen.getByText("8,500 / 10,000")).toBeTruthy()
+  })
+
+  it("opens the searchable, filterable 'View all' modal with unclamped notes and sort switching", async () => {
+    const notes: EntityNote[] = [
+      makeNote({
+        id: "m-1",
+        body: "Jonathan diligence memo about Series B",
+        author_name: "Jonathan Swanson",
+        visibility: "set",
+        local_only: false,
+        created_at: "2026-12-20T10:00:00Z",
+        updated_at: "2026-12-20T10:00:00Z",
+      }),
+      makeNote({
+        id: "m-2",
+        body: "Jake intro call takeaway",
+        author_name: "Jake Zeller",
+        visibility: "set",
+        local_only: false,
+        created_at: "2026-12-22T10:00:00Z",
+        updated_at: "2026-12-22T10:00:00Z",
+      }),
+      makeNote({
+        id: "m-3",
+        body: "Arthur private salary reminder",
+        author_name: "Arthur Chen",
+        visibility: "local",
+        local_only: true,
+        scope: "local",
+        set_id: null,
+        created_at: "2026-12-31T10:00:00Z",
+        updated_at: "2026-12-31T10:00:00Z",
+      }),
+      makeNote({
+        id: "m-4",
+        body: "Amir technical reference check\nLine 2\nLine 3\nLine 4\nLine 5",
+        author_name: "Amir",
+        visibility: "set",
+        local_only: false,
+        created_at: "2026-12-25T10:00:00Z",
+        updated_at: "2026-12-25T10:00:00Z",
+      }),
+    ]
+    const authorWarmth: AuthorWarmthEntry[] = [
+      { operator_name: "Jonathan Swanson", warmth: 3.9 },
+      { operator_name: "Jake Zeller", warmth: 2.0 },
+    ]
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(jsonResponse({ notes })))
+
+    renderNotes({
+      entityType: "person",
+      entityId: "p-modal",
+      entityName: "Sander Daniels",
+      scope: "set-team",
+      authorWarmth,
+    })
+
+    await screen.findByText("Jonathan diligence memo about Series B")
+    fireEvent.click(screen.getByRole("button", { name: "View all (4)" }))
+
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByText("Notes · Sander Daniels (4)")).toBeTruthy()
+    // Long note inside modal is NOT line-clamped.
+    const amirText = within(dialog).getByText(/Amir technical reference check/)
+    expect(amirText.className).not.toContain("line-clamp-4")
+
+    // Default modal sort is Warmest (Jonathan first).
+    const initialItems = within(dialog).getAllByRole("listitem")
+    expect(initialItems[0]?.textContent).toContain("Jonathan diligence memo")
+
+    // Flipping modal sort to Newest moves Arthur's Dec 31 note to the top.
+    const sortGroup = within(dialog).getByRole("radiogroup", { name: "Sort notes" })
+    fireEvent.click(within(sortGroup).getByRole("radio", { name: "Newest" }))
+    expect(within(dialog).getAllByRole("listitem")[0]?.textContent).toContain(
+      "Arthur private salary reminder",
+    )
+
+    // Filtering by Local only shows only Arthur's private note.
+    const visGroup = within(dialog).getByRole("radiogroup", { name: "Filter notes by visibility" })
+    fireEvent.click(within(visGroup).getByRole("radio", { name: "Local only" }))
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(1)
+
+    // Back to All + search by author/body narrows to matching note.
+    fireEvent.click(within(visGroup).getByRole("radio", { name: "All" }))
+    fireEvent.change(within(dialog).getByLabelText("Search notes"), { target: { value: "Series B" } })
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(1)
+    expect(within(dialog).getByText("Jonathan diligence memo about Series B")).toBeTruthy()
   })
 })
