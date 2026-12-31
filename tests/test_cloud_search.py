@@ -440,6 +440,103 @@ from packs.search.primitives.search_network_pipeline import search_network_pipel
             self.assertEqual(hydrate_people.fetch_api_person_rows(ids[:1], None, cache_dir=cache), rows[:1])
             self.assertEqual(len(sent), 3)
 
+    def test_call_with_retry_forwards_only_non_default_kwargs(self):
+        from packs.shared import powerset_api
+
+        seen = []
+
+        def three_arg_call(env_file, path, body):
+            seen.append((env_file, path, body))
+            return {"ok": True}
+
+        with mock.patch.object(powerset_api, "call", side_effect=three_arg_call):
+            self.assertEqual(powerset_api._call_with_retry(None, "/v2/hydrate", {"person_ids": ["p1"]}), {"ok": True})
+        self.assertEqual(seen, [(None, "/v2/hydrate", {"person_ids": ["p1"]})])
+
+        with mock.patch.object(powerset_api, "call", return_value={"ok": True}) as mocked:
+            powerset_api._call_with_retry(None, "/v2/items/1", None, method="DELETE", timeout=15)
+            mocked.assert_called_once_with(None, "/v2/items/1", None, method="DELETE", timeout=15)
+
+    def test_fetch_api_person_rows_retries_transient_errors_and_fails_fast_on_auth(self):
+        import urllib.error
+        from packs.shared import powerset_api
+
+        attempts = 0
+
+        def flaky(env_file, path, body):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise urllib.error.HTTPError(path, 503, "Service Unavailable", {}, None)
+            if attempts == 2:
+                raise urllib.error.URLError("connection reset")
+            return {"profiles": {pid: {"name": f"Person {pid}"} for pid in body["person_ids"]}}
+
+        with mock.patch.object(powerset_api, "call", side_effect=flaky), mock.patch.object(powerset_api.time, "sleep"):
+            rows = hydrate_people.fetch_api_person_rows(["p1", "p2"], None)
+        self.assertEqual(attempts, 3)
+        self.assertEqual([row["id"] for row in rows], ["p1", "p2"])
+
+        auth_attempts = 0
+
+        def unauthorized(env_file, path, body):
+            nonlocal auth_attempts
+            auth_attempts += 1
+            raise urllib.error.HTTPError(path, 401, "Unauthorized", {}, None)
+
+        with mock.patch.object(powerset_api, "call", side_effect=unauthorized), mock.patch.object(powerset_api.time, "sleep"):
+            with self.assertRaises(urllib.error.HTTPError):
+                hydrate_people.fetch_api_person_rows(["p1"], None)
+        self.assertEqual(auth_attempts, 1)
+
+    def test_fetch_api_person_rows_concurrent_after_batch_zero_with_main_thread_cache_writes(self):
+        import threading
+
+        ids = [f"p{index}" for index in range(1501)]
+        lock = threading.Lock()
+        batch0_done = threading.Event()
+        barrier = threading.Barrier(3, timeout=5)
+        active = 0
+        peak_active = 0
+        saw_batch0_before_rest = True
+        write_threads: set[int] = set()
+        main_thread_id = threading.get_ident()
+        real_write_json = hydrate_people.write_json
+
+        def tracked_write_json(path, value):
+            write_threads.add(threading.get_ident())
+            return real_write_json(path, value)
+
+        def api(env_file, path, body):
+            nonlocal active, peak_active, saw_batch0_before_rest
+            batch = body["person_ids"]
+            if batch[0] == "p0":
+                out = {"profiles": {pid: {"name": f"Person {pid}"} for pid in batch}}
+                batch0_done.set()
+                return out
+            if not batch0_done.is_set():
+                saw_batch0_before_rest = False
+            with lock:
+                active += 1
+                peak_active = max(peak_active, active)
+            try:
+                barrier.wait()
+                return {"profiles": {pid: {"name": f"Person {pid}"} for pid in batch}}
+            finally:
+                with lock:
+                    active -= 1
+
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(hydrate_people.powerset_api, "call", side_effect=api), \
+                mock.patch.object(hydrate_people, "write_json", side_effect=tracked_write_json):
+            cache = Path(directory) / "people"
+            rows = hydrate_people.fetch_api_person_rows(ids, None, cache_dir=cache)
+            self.assertEqual([row["id"] for row in rows], ids)
+            self.assertEqual(len(list(cache.glob("*.json"))), len(ids))
+        self.assertTrue(saw_batch0_before_rest)
+        self.assertEqual(peak_active, 3)
+        self.assertEqual(write_threads, {main_thread_id})
+
     def test_set_refine_keeps_follower_and_connection_counts_from_fetched_profiles(self):
         from packs.search.primitives.deep_search.results_web.model import record_quick_search
         from packs.search.primitives.search_network_pipeline.refine import rerank

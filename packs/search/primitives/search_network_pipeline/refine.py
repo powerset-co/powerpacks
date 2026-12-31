@@ -8,6 +8,7 @@ showing, free and exact; a qualitative one is the OpenAI judge.
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -52,6 +53,15 @@ TABLES = {
 }
 LOWER = ("seniority_band", "company_stage", "role_track")
 LOWER_LISTS = ("company_sector_types", "company_entity_types")
+_INT32_MIN = -(2**31)
+_INT32_MAX = 2**31 - 1
+_ALWAYS_LOCAL_CANDIDATE_COLS = frozenset({"person_id", "total_interactions", "base_score"})
+_ROW_BACKED_CANDIDATE_COLS = frozenset({"name", "headline", "location", "inferred_age", "inferred_birth_year"})
+_POPULATED_LOCAL_CANDIDATE_COLS = (
+    "name", "headline", "location",
+    "inferred_age", "inferred_birth_year", "summary",
+    "linkedin_followers", "linkedin_connections", "x_twitter_followers", "tech_skills",
+)
 
 
 def _decoded(value, default):
@@ -103,34 +113,214 @@ def _score_batch(client, model, batch, query, criteria, summary):
     return scores, query_type, (row_cost_usd(usage, PRICES) or 0) if usage else 0
 
 
+def _coerce_varchar(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        return None if not math.isfinite(value) else str(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, (list, tuple)):
+        parts = [_coerce_varchar(item) for item in value]
+        joined = ", ".join(part for part in parts if part)
+        return joined or None
+    if isinstance(value, dict):
+        return json.dumps(value, sort_keys=True)
+    return str(value)
+
+
+def _coerce_int(value):
+    if value is None or isinstance(value, bool):
+        return None
+    num = None
+    if isinstance(value, int):
+        num = value
+    elif isinstance(value, float):
+        if math.isfinite(value):
+            num = int(value)
+    elif isinstance(value, str):
+        text = value.strip().replace(",", "")
+        if text:
+            try:
+                num = int(text)
+            except ValueError:
+                try:
+                    parsed = float(text)
+                except ValueError:
+                    return None
+                if math.isfinite(parsed):
+                    num = int(parsed)
+    if num is None or num < _INT32_MIN or num > _INT32_MAX:
+        return None
+    return num
+
+
+def _coerce_double(value):
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        num = float(value)
+        return num if math.isfinite(num) else None
+    if isinstance(value, str):
+        text = value.strip().replace(",", "")
+        if not text:
+            return None
+        try:
+            num = float(text)
+        except ValueError:
+            return None
+        return num if math.isfinite(num) else None
+    return None
+
+
+def _coerce_bool(value):
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
+        if value == 1:
+            return True
+        if value == 0:
+            return False
+        return None
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("true", "t", "1", "yes", "y"):
+            return True
+        if text in ("false", "f", "0", "no", "n"):
+            return False
+        return None
+    return None
+
+
+def _coerce_varchar_list(value, *, lower=False):
+    if value is None or isinstance(value, (bool, dict)):
+        return []
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return []
+        if stripped.startswith("["):
+            try:
+                parsed = json.loads(stripped)
+            except json.JSONDecodeError:
+                items = [stripped]
+            else:
+                items = parsed if isinstance(parsed, list) else [stripped]
+        else:
+            items = [stripped]
+    elif isinstance(value, (list, tuple, set)):
+        items = list(value)
+    else:
+        items = [value]
+    out = []
+    for item in items:
+        text = _coerce_varchar(item)
+        if text is None:
+            continue
+        cleaned = text.strip()
+        if not cleaned:
+            continue
+        out.append(cleaned.lower() if lower else cleaned)
+    return out
+
+
+def _coerce_value(value, duck_type):
+    if duck_type == "VARCHAR":
+        return _coerce_varchar(value)
+    if duck_type == "INTEGER":
+        return _coerce_int(value)
+    if duck_type == "DOUBLE":
+        return _coerce_double(value)
+    if duck_type == "BOOLEAN":
+        return _coerce_bool(value)
+    if duck_type == "VARCHAR[]":
+        return _coerce_varchar_list(value)
+    return value
+
+
+def _coerce_row(table, row):
+    return {key: _coerce_value(row.get(key), duck_type) for key, duck_type in TABLES[table].items()}
+
+
 def _lower(value):
-    return str(value).strip().lower() if value else None
+    text = _coerce_varchar(value)
+    if text is None:
+        return None
+    cleaned = text.strip().lower()
+    return cleaned or None
 
 
 def _table_rows(inputs):
-    """The four tables' rows, one profile at a time."""
+    """The four tables' rows, one profile at a time, coerced to declared TABLES DuckDB types."""
     rows = {name: [] for name in TABLES}
     for profile in inputs:
-        pid = profile["person_id"]
-        positions = profile.get("positions") or []
-        current = [" at ".join(str(part) for part in (position.get("position_title"), position.get("company_name")) if part)
-                   for position in positions if position.get("is_current")]
-        rows["candidates"].append({**{key: profile.get(key) for key in TABLES["candidates"]}, "person_id": pid,
-                                   "all_current_titles": " | ".join(title for title in current if title) or None,
-                                   "total_years_experience": profile.get("years_of_experience")})
-        matched = set(profile.get("matched_position_indexes") or [])
-        for index, position in enumerate(positions):
-            index = position.get("position_index", index)
+        pid = _coerce_varchar(profile.get("person_id")) or ""
+        raw_positions = profile.get("positions")
+        positions = [pos for pos in raw_positions if isinstance(pos, dict)] if isinstance(raw_positions, list) else []
+        current = [
+            " at ".join(
+                part
+                for part in (_coerce_varchar(position.get("position_title")), _coerce_varchar(position.get("company_name")))
+                if part and part.strip()
+            )
+            for position in positions
+            if _coerce_bool(position.get("is_current")) is True
+        ]
+        years_exp = profile.get("years_of_experience")
+        if years_exp is None:
+            years_exp = profile.get("total_years_experience")
+        rows["candidates"].append(_coerce_row("candidates", {
+            **{key: profile.get(key) for key in TABLES["candidates"]},
+            "person_id": pid,
+            "all_current_titles": " | ".join(title for title in current if title) or None,
+            "total_years_experience": years_exp,
+        }))
+        matched = set()
+        raw_matched = profile.get("matched_position_indexes")
+        if isinstance(raw_matched, (list, tuple, set)):
+            for item in raw_matched:
+                idx = _coerce_int(item)
+                if idx is not None:
+                    matched.add(idx)
+        for fallback_index, position in enumerate(positions):
+            pos_index = _coerce_int(position.get("position_index"))
+            if pos_index is None:
+                pos_index = fallback_index
             row = {key: position.get(key) for key in TABLES["positions"]}
             row.update({key: _lower(row[key]) for key in LOWER})
-            row.update({key: [_lower(item) for item in row[key] or []] for key in LOWER_LISTS})
-            rows["positions"].append({**row, "person_id": pid, "position_index": index, "is_matched": index in matched})
-        for school in profile.get("education") or []:
-            rows["education"].append({**{key: school.get(key) for key in TABLES["education"]}, "person_id": pid})
-        for trait, value in (profile.get("trait_scores") or {}).items():
-            score = value.get("score") if isinstance(value, dict) else value
-            if isinstance(score, (int, float)):
-                rows["trait_scores"].append({"person_id": pid, "trait_name": trait, "score": score})
+            row.update({key: _coerce_varchar_list(row[key], lower=True) for key in LOWER_LISTS})
+            row.update(person_id=pid, position_index=pos_index, is_matched=pos_index in matched)
+            rows["positions"].append(_coerce_row("positions", row))
+        raw_education = profile.get("education")
+        if isinstance(raw_education, list):
+            for school in raw_education:
+                if not isinstance(school, dict):
+                    continue
+                rows["education"].append(_coerce_row("education", {
+                    **{key: school.get(key) for key in TABLES["education"]},
+                    "person_id": pid,
+                }))
+        raw_traits = profile.get("trait_scores")
+        if isinstance(raw_traits, dict):
+            for trait, value in raw_traits.items():
+                if trait in ("overall_reasoning", "matched_position_indexes", "vertical_sources"):
+                    continue
+                score = value.get("score") if isinstance(value, dict) else value
+                coerced_score = _coerce_double(score)
+                if coerced_score is not None:
+                    rows["trait_scores"].append(_coerce_row("trait_scores", {
+                        "person_id": pid,
+                        "trait_name": trait,
+                        "score": coerced_score,
+                    }))
     return rows
 
 
@@ -140,7 +330,7 @@ def _sql_rows(inputs, sql):
     with tempfile.TemporaryDirectory() as raw, duckdb.connect() as conn:
         for name, rows in _table_rows(inputs).items():
             path = Path(raw) / f"{name}.jsonl"
-            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            path.write_text("".join(json.dumps(row, allow_nan=False) + "\n" for row in rows))
             conn.execute(f"CREATE TABLE {name} AS SELECT * FROM read_json(?, format='newline_delimited', columns=?)",
                          [str(path), TABLES[name]])
         result = conn.execute(sql)
@@ -154,7 +344,85 @@ def _sql_rows(inputs, sql):
         return ordered
 
 
-def _pool(project, ledger, current, *, screened, run_dir, env_file):
+def _is_populated(value, duck_type):
+    if duck_type == "VARCHAR[]":
+        return bool(value)
+    if duck_type == "VARCHAR":
+        return value is not None and bool(value.strip())
+    return value is not None
+
+
+def _resolved_candidate_value(col, profile, row):
+    duck_type = TABLES["candidates"][col]
+    raw = profile.get(col) if isinstance(profile, dict) else None
+    coerced = _coerce_value(raw, duck_type)
+    if not _is_populated(coerced, duck_type) and col in _ROW_BACKED_CANDIDATE_COLS:
+        row_coerced = _coerce_value(row.get(col), duck_type)
+        if _is_populated(row_coerced, duck_type):
+            return row_coerced
+    return coerced
+
+
+def _candidate_column_populated(col, profiles, rows):
+    if not rows:
+        return True
+    duck_type = TABLES["candidates"][col]
+    for row in rows:
+        value = _resolved_candidate_value(col, profiles.get(row["person_id"]), row)
+        if not _is_populated(value, duck_type):
+            return False
+    return True
+
+
+def _bind_sql(tables, sql):
+    with duckdb.connect() as conn:
+        for name, columns in tables.items():
+            col_defs = ", ".join(f"{col} {dtype}" for col, dtype in columns.items())
+            conn.execute(f"CREATE TABLE {name} ({col_defs})")
+        conn.sql(sql)
+
+
+def _can_skip_api_hydration(sql, profiles, rows):
+    if not sql or not sql.strip():
+        return False
+    local_candidates = {col: TABLES["candidates"][col] for col in _ALWAYS_LOCAL_CANDIDATE_COLS}
+    for col in _POPULATED_LOCAL_CANDIDATE_COLS:
+        if _candidate_column_populated(col, profiles, rows):
+            local_candidates[col] = TABLES["candidates"][col]
+    local_tables = {
+        "candidates": local_candidates,
+        "trait_scores": TABLES["trait_scores"],
+    }
+    try:
+        _bind_sql(local_tables, sql)
+        return True
+    except (duckdb.BinderException, duckdb.CatalogException):
+        try:
+            _bind_sql(TABLES, sql)
+        except (duckdb.BinderException, duckdb.CatalogException):
+            return True
+        except duckdb.Error:
+            return False
+        return False
+    except duckdb.Error:
+        return False
+
+
+def _fallback_profile(row):
+    return {
+        "person_id": row["person_id"],
+        "name": _resolved_candidate_value("name", None, row) or "",
+        "headline": _resolved_candidate_value("headline", None, row),
+        "location": _resolved_candidate_value("location", None, row),
+        "inferred_birth_year": _resolved_candidate_value("inferred_birth_year", None, row),
+        "inferred_age": _resolved_candidate_value("inferred_age", None, row),
+        "positions": [],
+        "education": [],
+        "tech_skills": [],
+    }
+
+
+def _pool(project, ledger, current, *, screened, run_dir, env_file, sql=None):
     """The rows showing and each one's hydrated profile, the judge's and the SQL tables' input.
     `screened` drops the first step's rows the page hides: under the 0.3 cut or with a zero trait."""
     state = json.loads((project / ledger["state"]).read_text())
@@ -163,19 +431,47 @@ def _pool(project, ledger, current, *, screened, run_dir, env_file):
         raise ValueError("quick run has no hydrated profiles")
     rows = read_jsonl(project / current["jsonl"])
     if screened:
-        rows = [row for row in rows if float(row["final_score"]) >= MIN_INITIAL_SCORE and not _has_zero_trait_score(row.get("trait_scores"))]
-    if step_output(state, "execute_role_search").get("set_id"):
-        full = {person["id"]: normalize_hydrated_context(person) for person in
-                fetch_api_person_rows([row["person_id"] for row in rows], env_file, cache_dir=run_dir / "people")}
+        rows = [
+            row for row in rows
+            if (_coerce_double(row.get("final_score")) or 0.0) >= MIN_INITIAL_SCORE
+            and not _has_zero_trait_score(row.get("trait_scores"))
+        ]
+    if step_output(state, "execute_role_search").get("set_id") and rows and not _can_skip_api_hydration(sql, profiles, rows):
+        full = {}
+        for person in fetch_api_person_rows([row["person_id"] for row in rows], env_file, cache_dir=run_dir / "people"):
+            pid = person.get("id") or person.get("person_id")
+            if pid:
+                full[str(pid)] = normalize_hydrated_context(person)
         for row in rows:
             pid = row["person_id"]
-            profiles[pid] = dict(full[pid], total_interactions=profiles[pid].get("total_interactions"))
+            hydrated = full.get(pid)
+            if hydrated is None:
+                continue
+            existing = profiles.get(pid)
+            total_interactions = existing.get("total_interactions") if isinstance(existing, dict) else None
+            if total_interactions is None:
+                total_interactions = hydrated.get("total_interactions")
+            profiles[pid] = dict(hydrated, total_interactions=total_interactions)
     inputs = []
     for row in rows:
-        profile = dict(profiles[row["person_id"]], person_id=row["person_id"], base_score=float(row["final_score"]))
+        pid = row["person_id"]
+        existing = profiles.get(pid)
+        if isinstance(existing, dict):
+            base = dict(existing)
+            for key in _ROW_BACKED_CANDIDATE_COLS:
+                resolved = _resolved_candidate_value(key, base, row)
+                if _is_populated(resolved, TABLES["candidates"][key]):
+                    base[key] = resolved
+        else:
+            base = _fallback_profile(row)
+        base_score = _coerce_double(row.get("final_score"))
+        profile = dict(base, person_id=pid, base_score=0.0 if base_score is None else base_score)
         for key, default in (("matched_position_indexes", []), ("trait_scores", {}), ("vertical_sources", [])):
-            profile[key] = _decoded(row.get(key), default)
-        profile["trait_scores"] = profile["trait_scores"].get("trait_scores", profile["trait_scores"])
+            decoded = _decoded(row.get(key), default)
+            profile[key] = decoded if isinstance(decoded, type(default)) else default
+        nested_traits = profile["trait_scores"].get("trait_scores")
+        if isinstance(nested_traits, dict):
+            profile["trait_scores"] = nested_traits
         inputs.append(profile)
     return rows, inputs
 
@@ -229,7 +525,7 @@ def rerank(run_dir: Path, *, criteria: str | None, use: str | None, model: str, 
     current = next(step for step in steps if step["id"] == parent)
     if sql is None and not env.get("OPENAI_API_KEY"):
         raise ValueError("OPENAI_API_KEY is required")
-    rows, inputs = _pool(project, ledger, current, screened=parent == "s1" and sql is None, run_dir=run_dir, env_file=env_file)
+    rows, inputs = _pool(project, ledger, current, screened=parent == "s1" and sql is None, run_dir=run_dir, env_file=env_file, sql=sql)
     if sql is not None:
         kept, query_type, cost = _sql_step(rows, inputs, sql)
     else:

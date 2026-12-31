@@ -1537,13 +1537,25 @@ def cmd_status(args):
     lp=ledger_path_for(Path(args.state) if args.state else None, Path(args.ledger) if args.ledger else None); l=load_ledger(lp)
     emit({"primitive":"search_network_pipeline","status":"ok","ledger":str(lp),"state":l.get("state"),"mode":l.get("mode"),"current_block":l.get("current_block"),"artifacts":l.get("artifacts",{}),"summary":pipeline_summary(l),"step_counts":{s:sum(1 for r in l.get('steps',{}).values() if r.get('status')==s) for s in sorted({r.get('status') for r in l.get('steps',{}).values()})}}); return 0
 
+def _error_message(error: BaseException) -> str:
+    if isinstance(error, SystemExit):
+        code = error.code
+        if isinstance(code, str) and code.strip():
+            return code.strip()
+        if isinstance(code, int):
+            return f"Process exited with code {code}"
+        return "Process exited unexpectedly"
+    text = str(error).strip()
+    return text or type(error).__name__
+
+
 def cmd_rerank(args):
     try:
         emit(rerank(Path(args.run_dir), criteria=args.criteria, use=args.use, model=args.model,
                     env=_run_env(env_file=args.env_file), env_file=ROOT / args.env_file, sql=args.sql))
         return 0
-    except Exception as error:
-        emit({"primitive": "search_network_pipeline", "status": "failed", "error": str(error)})
+    except (Exception, SystemExit) as error:  # a signed-out bearer_token() raises SystemExit
+        emit({"primitive": "search_network_pipeline", "status": "failed", "error": _error_message(error)})
         return 1
 
 def cmd_approve(args):

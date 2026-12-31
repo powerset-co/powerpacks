@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { Entry } from "@/types/agent"
 
 import {
+  failedRefine,
   isRunNote,
   preparedSearch,
   ranSearch,
@@ -221,5 +222,96 @@ describe("runNote", () => {
     expect(runNote(command({ output: "no result printed" }))).toBeNull()
     expect(runNote(undefined)).toBeNull()
     expect(isRunNote({ kind: "user", id: "u", text: "Run Search again please" })).toBe(false)
+  })
+})
+
+describe("failedRefine", () => {
+  const rerankEntry = (over: Partial<Extract<Entry, { kind: "command" }>> = {}): Entry => ({
+    kind: "command",
+    id: "f1",
+    command: `${RERANK} --criteria 'youngest first'`,
+    status: "failed",
+    exitCode: 1,
+    output: "",
+    durationMs: 1200,
+    ...over,
+  })
+
+  it("prefers a non-empty structured error printed by the primitive", () => {
+    const json = JSON.stringify(
+      { primitive: "search_network_pipeline", status: "failed", error: "  signed out  " },
+      null,
+      2,
+    )
+    const failed = failedRefine(rerankEntry({ output: `traceback noise\n${json}\n` }))
+    expect(failed).toEqual({
+      runId: "ml-infra",
+      criteria: "youngest first",
+      error: "signed out",
+      command: `${RERANK} --criteria 'youngest first'`,
+    })
+  })
+
+  it("falls back to the root Python or DuckDB exception line from non-JSON output", () => {
+    const keyError = failedRefine(
+      rerankEntry({
+        status: "done",
+        exitCode: 1,
+        output: [
+          "Traceback (most recent call last):",
+          '  File "/repo/refine.py", line 178, in _pool',
+          "    profiles[pid] = full[pid]",
+          "KeyError: 'p-missing'",
+        ].join("\n"),
+      }),
+    )
+    expect(keyError?.error).toBe("KeyError: 'p-missing'")
+
+    const duckdbError = failedRefine(
+      rerankEntry({
+        output: [
+          "Traceback (most recent call last):",
+          '  File "/repo/refine.py", line 154, in _sql_rows',
+          "    result = conn.execute(sql)",
+          'duckdb.duckdb.BinderException: Binder Error: Referenced column "nope" not found',
+          "LINE 1: SELECT nope FROM candidates",
+          "               ^",
+        ].join("\n"),
+      }),
+    )
+    expect(duckdbError?.error).toBe(
+      'duckdb.duckdb.BinderException: Binder Error: Referenced column "nope" not found',
+    )
+  })
+
+  it("extracts a concise non-JSON line when printed JSON error is empty or absent", () => {
+    const blankJson = JSON.stringify(
+      { primitive: "search_network_pipeline", status: "failed", error: "   " },
+      null,
+      2,
+    )
+    const failed = failedRefine(
+      rerankEntry({
+        output: `\u001b[31mHTTP Error 503: Service Unavailable\u001b[0m\n${blankJson}`,
+      }),
+    )
+    expect(failed?.error).toBe("HTTP Error 503: Service Unavailable")
+
+    const longLine = failedRefine(rerankEntry({ output: `Error: ${"x".repeat(300)}\n` }))
+    expect(longLine?.error?.endsWith("…")).toBe(true)
+    expect((longLine?.error?.length ?? 0) <= 200).toBe(true)
+  })
+
+  it("returns null error for empty/JSON-only output and null for ok or --use runs", () => {
+    const emptyJson = JSON.stringify(
+      { primitive: "search_network_pipeline", status: "failed", error: "" },
+      null,
+      2,
+    )
+    expect(failedRefine(rerankEntry({ output: "   \n" }))?.error).toBeNull()
+    expect(failedRefine(rerankEntry({ output: emptyJson }))?.error).toBeNull()
+    expect(failedRefine(rerankEntry({ status: "done", exitCode: 0 }))).toBeNull()
+    expect(failedRefine(rerankEntry({ status: "running" }))).toBeNull()
+    expect(failedRefine(rerankEntry({ command: `${RERANK} --use s1` }))).toBeNull()
   })
 })
